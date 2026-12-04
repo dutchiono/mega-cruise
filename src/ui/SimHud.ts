@@ -24,7 +24,7 @@ import {
 } from '@/sim/types';
 import { soundFx } from '@/systems/SoundFx';
 
-export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
+export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
 type BottomMenuId =
   | 'cabins'
@@ -180,6 +180,14 @@ export class SimHud {
       this.openTopMenu = null;
       this.openBottomMenu = null;
       this.bridge.onSelectTool('wall');
+      this.forceRefresh();
+    }, { signal });
+
+    document.getElementById('dock-tool-door')?.addEventListener('click', () => {
+      this.toolMode = 'door';
+      this.openTopMenu = null;
+      this.openBottomMenu = null;
+      this.bridge.onSelectTool('door');
       this.forceRefresh();
     }, { signal });
 
@@ -453,6 +461,7 @@ export class SimHud {
 
     document.getElementById('dock-tool-select')?.classList.toggle('active', this.toolMode === 'select');
     document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
+    document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
     if (demBtn) {
       demBtn.classList.toggle('active', this.toolMode === 'demolish');
@@ -502,9 +511,15 @@ export class SimHud {
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached('active-tool-pill', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
+      } else if (this.toolMode === 'door') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached(
+          'active-tool-pill',
+          'Doors — click an edge to place a cabin door · rooms stay separate · crew can walk through · Clear removes doors'
+        );
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Clear Tool — click any red-highlighted wall edge to delete wall, or click a room tile to remove · Esc to finish');
+        this.setTextCached('active-tool-pill', 'Clear Tool — drag to clear walls, doors, and whole rooms · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }
@@ -576,10 +591,6 @@ export class SimHud {
     const v = VESSEL_CLASSES[snap.vesselClassId];
     const nextIdx = VESSEL_ORDER.indexOf(snap.vesselClassId) + 1;
     const nextV = nextIdx < VESSEL_ORDER.length ? VESSEL_CLASSES[VESSEL_ORDER[nextIdx]] : null;
-    const hullMaxed = snap.hullWidth >= v.maxWidth && snap.hullHeight >= v.maxHeight;
-    const decksMaxed = snap.deckCount >= v.maxDecks;
-    const canWiden = inDrydock && !hullMaxed && snap.funds >= v.widenHullCost;
-    const canStamp = inDrydock && !decksMaxed && snap.funds >= v.stampDeckCost;
 
     const sc = snap.serviceCapacity;
     const pl = snap.projectedPL;
@@ -661,19 +672,17 @@ export class SimHud {
     const hullPct = Math.round(((snap.hullWidth * snap.hullHeight) / (v.maxWidth * v.maxHeight)) * 100);
     const berthPct = Math.round((snap.capacity / Math.max(1, v.maxCapacity)) * 100);
 
-    const nextVesselBtn = nextV
+    const nextVesselHint = nextV
       ? (() => {
           const net = Math.max(0, nextV.purchaseCost - v.tradeInValue);
           const reqOk = snap.stars >= nextV.minStars && snap.voyageNumber >= nextV.minVoyages;
-          const canBuy = inDrydock && reqOk && snap.funds >= net;
           const lockReason =
             snap.voyageNumber < nextV.minVoyages
               ? `Finish ${nextV.minVoyages} voyage`
               : `Need ${nextV.minStars}★ rating`;
-          return `
-            <button type="button" class="primary-btn rail-btn-sm" data-upgrade-vessel="${nextV.id}" ${!canBuy ? 'disabled' : ''}>
-              ${!reqOk ? `Buy ${nextV.name} (${lockReason})` : `Buy ${nextV.name} ($${net.toLocaleString()})`}
-            </button>`;
+          return `<div class="card-sub">Next vessel: <strong>${nextV.name}</strong> · ${
+            reqOk ? `$${net.toLocaleString()} net` : lockReason
+          } — open Ship Upgrades</div>`;
         })()
       : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
 
@@ -687,8 +696,8 @@ export class SimHud {
 
       <div class="rail-block gold-edge">
         <div class="rail-title">
-          <span>🔧 Ship Upgrades</span>
-          <button type="button" class="mini-act" data-open-top="shipyard">All Upgrades</button>
+          <span>🔧 Progress</span>
+          <button type="button" class="mini-act" data-open-top="shipyard">Ship Upgrades</button>
         </div>
         <div class="mini-bar-row">
           <span><strong>${v.name}</strong> (${'★'.repeat(snap.stars)})</span>
@@ -698,13 +707,9 @@ export class SimHud {
         <div class="tier-ladder">${ladderHtml}</div>
         <div class="mini-bar-row"><span>Size · Max Guests</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}</strong></div>
         <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
-        <div class="row">
-          <button type="button" class="rail-btn-sm" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>${hullMaxed ? 'Hull Max' : `Widen $${v.widenHullCost.toLocaleString()}`}</button>
-          <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost.toLocaleString()}`}</button>
-        </div>
-        ${nextVesselBtn}
-        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Borrow cash anytime to upgrade faster">🏦 Quick Loan +$5,000</button>
+        ${nextVesselHint}
         ${nextTier ? `<div class="card-sub">Next unlock: <strong>${nextTier.name}</strong> (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
+        <div class="card-sub">Hull, decks, vessels &amp; tech live in <strong>Ship Upgrades</strong>. Loans live in <strong>Finance</strong>.</div>
       </div>
 
       <div class="rail-block">

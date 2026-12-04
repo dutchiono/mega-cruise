@@ -167,8 +167,107 @@ export class DeckRenderer {
     this.drawWallSegment(graphics, c.startX, c.startY, c.endX, c.endY, options);
   }
 
+  static drawDoorOnEdge(
+    graphics: Phaser.GameObjects.Graphics,
+    cellX: number,
+    cellY: number,
+    edge: WallEdge,
+    gridOffsetX: number,
+    gridOffsetY: number,
+    options?: { ghost?: boolean }
+  ): void {
+    const c = this.getEdgeCoords(cellX, cellY, edge, gridOffsetX, gridOffsetY);
+    this.drawDoorSegment(graphics, c.startX, c.startY, c.endX, c.endY, options);
+  }
+
   /**
-   * Draw all walls for the active deck into per-segment graphics (depth-sorted by screen Y).
+   * Door = same bulkhead material as walls, with a framed opening cut out.
+   * Just enough geometry to read as a doorway (side jambs + lintel), not a full wall.
+   */
+  static drawDoorSegment(
+    graphics: Phaser.GameObjects.Graphics,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    options?: { ghost?: boolean }
+  ): void {
+    const a = options?.ghost ? 0.45 : 1;
+    const dx = endX - startX;
+    const dy = endY - startY;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-3) return;
+
+    const h = WALL_HEIGHT_PX;
+    const openH = h * 0.82; // opening height; lintel fills the rest
+    const jamb = 0.16; // each side jamb as fraction of edge
+    const t0 = jamb;
+    const t1 = 1 - jamb;
+
+    const isSunlit = (dx > 0 && dy < 0) || (dx < 0 && dy > 0);
+    const wallFill = isSunlit ? 0xedf3f8 : 0xc5d3e0;
+    const kickFill = isSunlit ? 0x7e94aa : 0x5c7288;
+    const mold = isSunlit ? 0xb4c4d4 : 0x8fa3b8;
+
+    const point = (t: number, elev: number) => ({
+      x: startX + dx * t,
+      y: startY + dy * t - elev,
+    });
+
+    const drawPanel = (ta: number, tb: number, elevBot: number, elevTop: number) => {
+      const b0 = point(ta, elevBot);
+      const b1 = point(tb, elevBot);
+      const u0 = point(ta, elevTop);
+      const u1 = point(tb, elevTop);
+      graphics.fillStyle(wallFill, 0.94 * a);
+      graphics.fillTriangle(b0.x, b0.y, b1.x, b1.y, u1.x, u1.y);
+      graphics.fillTriangle(b0.x, b0.y, u1.x, u1.y, u0.x, u0.y);
+    };
+
+    // Left / right jambs (full wall height) + kickplate on each
+    drawPanel(0, t0, 0, h);
+    drawPanel(t1, 1, 0, h);
+    const kickH = 5.5;
+    for (const [ta, tb] of [
+      [0, t0],
+      [t1, 1],
+    ] as const) {
+      const b0 = point(ta, 0);
+      const b1 = point(tb, 0);
+      graphics.fillStyle(kickFill, 0.92 * a);
+      graphics.fillTriangle(b0.x, b0.y, b1.x, b1.y, b1.x, b1.y - kickH);
+      graphics.fillTriangle(b0.x, b0.y, b1.x, b1.y - kickH, b0.x, b0.y - kickH);
+    }
+
+    // Lintel across the top of the opening
+    drawPanel(t0, t1, openH, h);
+
+    // Cap rail across full edge + jamb posts (same accents as walls)
+    const ux0 = point(0, h);
+    const ux1 = point(1, h);
+    graphics.lineStyle(2.2, 0xffffff, 0.96 * a);
+    graphics.lineBetween(ux0.x, ux0.y, ux1.x, ux1.y);
+    graphics.lineStyle(2.2, 0x53687e, 0.92 * a);
+    const jL = point(t0, 0);
+    const jLu = point(t0, h);
+    const jR = point(t1, 0);
+    const jRu = point(t1, h);
+    graphics.lineBetween(jL.x, jL.y, jLu.x, jLu.y);
+    graphics.lineBetween(jR.x, jR.y, jRu.x, jRu.y);
+
+    // Opening header line (reads as door frame)
+    const o0 = point(t0, openH);
+    const o1 = point(t1, openH);
+    graphics.lineStyle(1.4, mold, 0.7 * a);
+    graphics.lineBetween(o0.x, o0.y, o1.x, o1.y);
+    graphics.lineStyle(1.2, 0x26384c, 0.55 * a);
+    graphics.lineBetween(point(0, 0).x, point(0, 0).y, point(t0, 0).x, point(t0, 0).y);
+    graphics.lineBetween(point(t1, 0).x, point(t1, 0).y, point(1, 0).x, point(1, 0).y);
+  }
+
+  /**
+   * Draw all walls + doors with shared iso depth: higher on screen (smaller Y) first,
+   * lower on screen (larger Y) on top — same formula for both.
    */
   static drawWalls(
     deckManager: DeckManager,
@@ -177,15 +276,48 @@ export class DeckRenderer {
     gridOffsetY: number
   ): Set<string> {
     const activeKeys = new Set<string>();
+    type Seg = {
+      kind: 'wall' | 'door';
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      bottomY: number;
+      coordKey: string;
+    };
+    const segs: Seg[] = [];
     for (const seg of deckManager.getWallSegments()) {
       const c = this.getEdgeCoords(seg.x, seg.y, seg.edge, gridOffsetX, gridOffsetY);
-      const coordKey = `${Math.round(c.startX)},${Math.round(c.startY)}-${Math.round(c.endX)},${Math.round(c.endY)}`;
       const bottomY = Math.max(c.startY, c.endY);
-      const depth = 3 + bottomY * 0.0001;
-      const g = acquireGraphics(coordKey, depth);
+      segs.push({
+        kind: 'wall',
+        ...c,
+        bottomY,
+        coordKey: `w:${Math.round(c.startX)},${Math.round(c.startY)}-${Math.round(c.endX)},${Math.round(c.endY)}`,
+      });
+    }
+    for (const seg of deckManager.getDoorSegments()) {
+      const c = this.getEdgeCoords(seg.x, seg.y, seg.edge, gridOffsetX, gridOffsetY);
+      const bottomY = Math.max(c.startY, c.endY);
+      segs.push({
+        kind: 'door',
+        ...c,
+        bottomY,
+        coordKey: `d:${Math.round(c.startX)},${Math.round(c.startY)}-${Math.round(c.endX)},${Math.round(c.endY)}`,
+      });
+    }
+    segs.sort((a, b) => a.bottomY - b.bottomY);
+    for (const seg of segs) {
+      // Identical depth scale for walls and doors (no door bias).
+      const depth = 3 + seg.bottomY * 0.0001;
+      const g = acquireGraphics(seg.coordKey, depth);
       g.clear();
-      this.drawWallSegment(g, c.startX, c.startY, c.endX, c.endY);
-      activeKeys.add(coordKey);
+      if (seg.kind === 'door') {
+        this.drawDoorSegment(g, seg.startX, seg.startY, seg.endX, seg.endY);
+      } else {
+        this.drawWallSegment(g, seg.startX, seg.startY, seg.endX, seg.endY);
+      }
+      activeKeys.add(seg.coordKey);
     }
     return activeKeys;
   }

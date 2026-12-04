@@ -53,6 +53,8 @@ export interface DeckSyncCallbacks {
   ) => boolean;
   /** Wall checker used by Noise / Hygiene / Ocean View field solver. */
   hasWall?: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean;
+  /** True when neighboring cells are separated by a wall (blocks room merge). */
+  hasWallBetween?: (x: number, y: number, nx: number, ny: number, z: number) => boolean;
   /** Wall-aware BFS from Boarding Gangway / Deck Stairs across empty hallway tiles. */
   evaluateHallwayConnectivity?: (
     roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
@@ -1230,7 +1232,11 @@ export class GameSim {
       [0, -1],
     ];
     for (const [dx, dy] of dirs) {
-      const neighbor = this.getRoomAt(x + dx, y + dy, z);
+      const nx = x + dx;
+      const ny = y + dy;
+      // Walls fully separate rooms — no bleed-through merge across a shared edge.
+      if (this.deckCallbacks.hasWallBetween?.(x, y, nx, ny, z)) continue;
+      const neighbor = this.getRoomAt(nx, ny, z);
       if (neighbor && neighbor.typeId === typeId) return neighbor;
     }
     return undefined;
@@ -1290,7 +1296,11 @@ export class GameSim {
     return { ok: true };
   }
 
-  removeRoom(x: number, y: number, z: number): { ok: boolean; message?: string } {
+  /**
+   * Clear tool: hitting any cell of a room removes the entire room
+   * (not a single cell). Returns the removed room id when successful.
+   */
+  removeRoom(x: number, y: number, z: number): { ok: boolean; message?: string; roomId?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Can only remodel in Drydock.' };
     }
@@ -1298,30 +1308,24 @@ export class GameSim {
     if (!room) return { ok: false, message: 'No room on that tile.' };
     const def = ROOM_CATALOG[room.typeId];
 
-    if (room.cells.length > 1) {
-      room.cells = room.cells.filter((c) => !(c.x === x && c.y === y));
-      room.x = room.cells[0].x;
-      room.y = room.cells[0].y;
-      const refund = Math.round(def.costPerCell * 0.5);
-      this.funds += refund;
-      this.pushLog(`Shrank ${def.name} (${room.code}) to ${room.cells.length} cells (+$${refund}).`, 'info');
-      this.deckCallbacks.onRoomsChanged?.();
-      this.emit();
-      return { ok: true };
-    }
-
     const idx = this.rooms.indexOf(room);
     if (idx !== -1) this.rooms.splice(idx, 1);
-    const refund = Math.round(def.cost * 0.5);
+    const cellCount = Math.max(1, room.cells.length);
+    const refund = Math.round(
+      (def.cost + Math.max(0, cellCount - 1) * def.costPerCell) * 0.5
+    );
     this.funds += refund;
     for (const s of this.staff) {
       if (s.assignedRoomId === room.id) s.assignedRoomId = null;
       if (s.activeRoomId === room.id) s.activeRoomId = null;
     }
-    this.pushLog(`Demolished ${def.name} (${room.code}) — salvaged $${refund}.`, 'info');
+    this.pushLog(
+      `Cleared ${def.name} (${room.code}, ${cellCount} cell${cellCount === 1 ? '' : 's'}) — salvaged $${refund}.`,
+      'info'
+    );
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
-    return { ok: true };
+    return { ok: true, roomId: room.id };
   }
 
   private createRoomInternal(typeId: RoomTypeId, x: number, y: number, z: number): RoomInstance {

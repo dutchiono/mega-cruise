@@ -37,8 +37,10 @@ export class DeckManager {
   private footprint: DeckFootprint;
   /** Per-deck cell maps keyed `"x,y"`. */
   private decks: Map<string, DeckCell>[] = [];
-  /** Per-deck wall segments keyed `"x,y,edge"`. */
+  /** Per-deck solid wall segments keyed `"x,y,edge"`. Block pathfinding. */
   private walls: Map<string, true>[] = [];
+  /** Per-deck cabin doors keyed like walls. Block room merge; walkable. */
+  private doors: Map<string, true>[] = [];
   private activeDeck = 0;
 
   constructor(width: number, height: number, deckCount: number) {
@@ -52,6 +54,7 @@ export class DeckManager {
     for (let i = 0; i < deckCount; i++) {
       this.decks.push(new Map());
       this.walls.push(new Map());
+      this.doors.push(new Map());
     }
   }
 
@@ -99,6 +102,7 @@ export class DeckManager {
   addDeck(): number {
     this.decks.push(new Map());
     this.walls.push(new Map());
+    this.doors.push(new Map());
     return this.decks.length - 1;
   }
 
@@ -137,6 +141,15 @@ export class DeckManager {
         wallMap.delete(key);
       }
     }
+    const doorMap = this.doors[z];
+    for (const key of [...doorMap.keys()]) {
+      const [xs, ys] = key.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      if (x < 0 || y < 0 || x >= width || y >= height) {
+        doorMap.delete(key);
+      }
+    }
   }
 
   getCell(x: number, y: number, z = this.activeDeck): DeckCell | undefined {
@@ -163,9 +176,39 @@ export class DeckManager {
     return keys;
   }
 
+  /** Solid bulkhead — blocks pathfinding and room merge. */
   hasWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     const map = this.walls[z];
     return this.allWallKeys(x, y, edge).some((k) => map.has(k));
+  }
+
+  /** Cabin door — blocks room merge/overlap; walkable for passengers & staff. */
+  hasDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    const map = this.doors[z];
+    return this.allWallKeys(x, y, edge).some((k) => map.has(k));
+  }
+
+  /** Wall or door — room boundary / zone bleed / adjacency merge. */
+  hasBarrier(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    return this.hasWall(x, y, edge, z) || this.hasDoor(x, y, edge, z);
+  }
+
+  /**
+   * True when an orthogonal neighboring cell pair is separated by a wall or door.
+   * (dx,dy) must be a unit step: (±1,0) or (0,±1).
+   */
+  hasWallBetween(x: number, y: number, nx: number, ny: number, z = this.activeDeck): boolean {
+    const dx = nx - x;
+    const dy = ny - y;
+    if (dx === 1 && dy === 0) return this.hasBarrier(x, y, 1, z);
+    if (dx === -1 && dy === 0) return this.hasBarrier(x, y, 3, z);
+    if (dx === 0 && dy === 1) return this.hasBarrier(x, y, 2, z);
+    if (dx === 0 && dy === -1) return this.hasBarrier(x, y, 0, z);
+    return false;
+  }
+
+  private clearEdgeKeys(map: Map<string, true>, x: number, y: number, edge: WallEdge): void {
+    for (const k of this.allWallKeys(x, y, edge)) map.delete(k);
   }
 
   toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
@@ -176,6 +219,8 @@ export class DeckManager {
       map.delete(existing);
       return false;
     }
+    // Solid wall replaces a door on the same edge.
+    this.clearEdgeKeys(this.doors[z], x, y, edge);
     map.set(this.wallKey(x, y, edge), true);
     return true;
   }
@@ -184,7 +229,35 @@ export class DeckManager {
   addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y);
     if (this.hasWall(x, y, edge, z)) return false;
+    this.clearEdgeKeys(this.doors[z], x, y, edge);
     this.walls[z].set(this.wallKey(x, y, edge), true);
+    return true;
+  }
+
+  /**
+   * Single-click door: toggle on this edge. Replaces a solid wall if present.
+   * Returns true when a door now exists on the edge.
+   */
+  toggleDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    this.assertInBounds(x, y);
+    const map = this.doors[z];
+    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    if (existing) {
+      map.delete(existing);
+      return false;
+    }
+    this.clearEdgeKeys(this.walls[z], x, y, edge);
+    map.set(this.wallKey(x, y, edge), true);
+    return true;
+  }
+
+  /** Remove door if present. Returns true when something was removed. */
+  removeDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    this.assertInBounds(x, y);
+    const map = this.doors[z];
+    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    if (!existing) return false;
+    map.delete(existing);
     return true;
   }
 
@@ -223,7 +296,17 @@ export class DeckManager {
 
   /** Unique wall segments for the active (or given) deck, deduped by shared edges. */
   getWallSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
-    const map = this.walls[z];
+    return this.collectEdgeSegments(this.walls[z]);
+  }
+
+  /** Unique door segments for the active (or given) deck, deduped by shared edges. */
+  getDoorSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
+    return this.collectEdgeSegments(this.doors[z]);
+  }
+
+  private collectEdgeSegments(
+    map: Map<string, true>
+  ): { x: number; y: number; edge: WallEdge }[] {
     const seen = new Set<string>();
     const result: { x: number; y: number; edge: WallEdge }[] = [];
     for (const key of map.keys()) {
@@ -256,17 +339,17 @@ export class DeckManager {
   }
 
   /**
-   * Interior walls (shared by two cells inside the rect) block placement.
-   * Perimeter / bordering walls are allowed.
+   * Interior walls or doors (shared by two cells inside the rect) block placement.
+   * Perimeter / bordering barriers are allowed.
    */
   hasInteriorWallInRect(rect: GridRect, z = this.activeDeck): boolean {
     const { x0, y0, x1, y1 } = rect;
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
-        if (y > y0 && this.hasWall(x, y, 0, z)) return true;
-        if (x < x1 && this.hasWall(x, y, 1, z)) return true;
-        if (y < y1 && this.hasWall(x, y, 2, z)) return true;
-        if (x > x0 && this.hasWall(x, y, 3, z)) return true;
+        if (y > y0 && this.hasBarrier(x, y, 0, z)) return true;
+        if (x < x1 && this.hasBarrier(x, y, 1, z)) return true;
+        if (y < y1 && this.hasBarrier(x, y, 2, z)) return true;
+        if (x > x0 && this.hasBarrier(x, y, 3, z)) return true;
       }
     }
     return false;
@@ -472,23 +555,41 @@ export class DeckManager {
     return out;
   }
 
+  exportAllDoors(): { x: number; y: number; edge: WallEdge; z: number }[] {
+    const out: { x: number; y: number; edge: WallEdge; z: number }[] = [];
+    for (let z = 0; z < this.decks.length; z++) {
+      for (const seg of this.getDoorSegments(z)) {
+        out.push({ ...seg, z });
+      }
+    }
+    return out;
+  }
+
   importAllWalls(
     width: number,
     height: number,
     deckCount: number,
-    walls: { x: number; y: number; edge: WallEdge; z: number }[]
+    walls: { x: number; y: number; edge: WallEdge; z: number }[],
+    doors: { x: number; y: number; edge: WallEdge; z: number }[] = []
   ): void {
     this.footprint = { width, height };
     this.decks = [];
     this.walls = [];
+    this.doors = [];
     for (let i = 0; i < deckCount; i++) {
       this.decks.push(new Map());
       this.walls.push(new Map());
+      this.doors.push(new Map());
     }
     this.activeDeck = 0;
     for (const w of walls) {
       if (w.z >= 0 && w.z < deckCount && w.x >= 0 && w.x < width && w.y >= 0 && w.y < height) {
         this.addWall(w.x, w.y, w.edge, w.z);
+      }
+    }
+    for (const d of doors) {
+      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < width && d.y >= 0 && d.y < height) {
+        this.toggleDoor(d.x, d.y, d.edge, d.z);
       }
     }
   }
