@@ -1,5 +1,10 @@
 import * as Phaser from 'phaser';
-import { TILE_HEIGHT, TILE_WIDTH } from '@/config/game.config';
+import {
+  DECK_STORY_HEIGHT_PX,
+  HULL_KEEL_HEIGHT_PX,
+  TILE_HEIGHT,
+  TILE_WIDTH,
+} from '@/config/game.config';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomInstance, SimSnapshot, StaffRole } from '@/sim/types';
 import { isoToScreen } from '@/utils/isometric';
@@ -130,7 +135,8 @@ export class ShipLifeRenderer {
     width: number,
     height: number,
     offsetX: number,
-    offsetY: number
+    activeOffsetY: number,
+    baseOffsetY: number
   ): void {
     const dt = Math.min(rawDtSec, 0.1);
     const isSailing = snap.phase === 'sailing';
@@ -140,146 +146,436 @@ export class ShipLifeRenderer {
       this.oceanScroll = (this.oceanScroll + dt * 74 * simSpeed) % 160;
     }
 
-    // 1. Static/refitted hull silhouette (only redraws on resize / deck change / sailing state)
-    const hullKey = `${width}x${height}|${Math.round(offsetX)},${Math.round(offsetY)}|${activeDeck}|${isSailing ? 1 : 0}`;
+    // 1. Stacked multi-deck cruise hull & illuminated lower-deck windows (cached by layout sig!)
+    const lowerRoomsSig = snap.rooms
+      .filter((r) => r.z < activeDeck)
+      .map((r) => `${r.id}:${r.z}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}`)
+      .join(',');
+    const hullKey = `${width}x${height}|${Math.round(offsetX)},${Math.round(baseOffsetY)}|${activeDeck}/${snap.deckCount}|${isSailing ? 1 : 0}|${lowerRoomsSig}`;
     if (hullKey !== this.lastHullKey) {
       this.lastHullKey = hullKey;
-      this.drawHullShell(width, height, offsetX, offsetY, activeDeck, isSailing);
+      this.drawHullShell(snap, width, height, offsetX, baseOffsetY, activeDeck, isSailing);
     }
 
-    // 2. Animated ocean swells, harbor pier (Drydock) or moving wake (Sailing)
-    this.drawOceanAndWake(width, height, offsetX, offsetY, isSailing, snap.inInternationalWaters);
+    // 2. Animated ocean swells, bow spray & stern wake — ALWAYS anchored at Deck 0 waterline!
+    this.drawOceanAndWake(width, height, offsetX, baseOffsetY, isSailing, snap.inInternationalWaters);
 
-    // 3. Simulate & draw walking passengers + uniformed crew on active deck
+    // 3. Simulate & draw walking passengers + uniformed crew on the active deck's elevation
     const roomsOnDeck = snap.rooms.filter((r) => r.z === activeDeck);
-    this.updatePassengers(dt * (simSpeed || 0.2), snap, roomsOnDeck, width, height, offsetX, offsetY);
+    this.updatePassengers(dt * (simSpeed || 0.2), snap, roomsOnDeck, width, height, offsetX, activeOffsetY);
     this.updateCrew(dt * (simSpeed || 0.2), snap, roomsOnDeck, width, height);
-    this.drawAgentsAndEffects(roomsOnDeck, offsetX, offsetY);
+    this.drawAgentsAndEffects(roomsOnDeck, offsetX, activeOffsetY);
 
     // 4. Update pooled floating cash/emote pops
     this.updatePops(dt);
   }
 
   private drawHullShell(
+    snap: SimSnapshot,
     width: number,
     height: number,
     offsetX: number,
-    offsetY: number,
+    baseOffsetY: number,
     activeDeck: number,
     isSailing: boolean
   ): void {
     const g = this.hullGraphics;
     g.clear();
 
-    // Four outer corners of the W×H isometric deck diamond
-    const top = isoToScreen(0, 0);
-    const right = isoToScreen(width - 1, 0);
-    const bottom = isoToScreen(width - 1, height - 1);
-    const left = isoToScreen(0, height - 1);
+    const deckY = (z: number) => baseOffsetY - z * DECK_STORY_HEIGHT_PX;
 
-    const pTop = { x: top.x + offsetX, y: top.y - TILE_HEIGHT / 2 + offsetY };
-    const pRight = { x: right.x + TILE_WIDTH / 2 + offsetX, y: right.y + offsetY };
-    const pBottom = { x: bottom.x + offsetX, y: bottom.y + TILE_HEIGHT / 2 + offsetY };
-    const pLeft = { x: left.x - TILE_WIDTH / 2 + offsetX, y: left.y + offsetY };
+    // Four outer corners of the W×H isometric deck diamond at Deck 0 (waterline base)
+    const top0 = isoToScreen(0, 0);
+    const right0 = isoToScreen(width - 1, 0);
+    const bottom0 = isoToScreen(width - 1, height - 1);
+    const left0 = isoToScreen(0, height - 1);
 
-    // Pointed ship bow extending along +X (front-right axis) & rounded stern at -X
-    const bowTip = {
-      x: (pRight.x + pBottom.x) / 2 + TILE_WIDTH * 1.15,
-      y: (pRight.y + pBottom.y) / 2 + TILE_HEIGHT * 1.15,
+    const cornersAt = (z: number) => {
+      const yOff = deckY(z);
+      const pTop = { x: top0.x + offsetX, y: top0.y - TILE_HEIGHT / 2 + yOff };
+      const pRight = { x: right0.x + TILE_WIDTH / 2 + offsetX, y: right0.y + yOff };
+      const pBottom = { x: bottom0.x + offsetX, y: bottom0.y + TILE_HEIGHT / 2 + yOff };
+      const pLeft = { x: left0.x - TILE_WIDTH / 2 + offsetX, y: left0.y + yOff };
+      // Pointed bow tapers inward slightly on higher superstructure decks for classic liner stepping!
+      const bowFactor = Math.max(0.32, 1.18 - z * 0.14);
+      const bowTip = {
+        x: (pRight.x + pBottom.x) / 2 + TILE_WIDTH * bowFactor,
+        y: (pRight.y + pBottom.y) / 2 + TILE_HEIGHT * bowFactor,
+      };
+      const sternMid = {
+        x: (pTop.x + pLeft.x) / 2 - TILE_WIDTH * 0.42,
+        y: (pTop.y + pLeft.y) / 2 - TILE_HEIGHT * 0.42,
+      };
+      return { pTop, pRight, pBottom, pLeft, bowTip, sternMid };
     };
-    const sternMid = {
-      x: (pTop.x + pLeft.x) / 2 - TILE_WIDTH * 0.42,
-      y: (pTop.y + pLeft.y) / 2 - TILE_HEIGHT * 0.42,
-    };
 
-    const hullDrop = 24 + activeDeck * 8;
+    const c0 = cornersAt(0);
+    const keel = HULL_KEEL_HEIGHT_PX;
 
-    // Waterline shadow under ship
-    g.fillStyle(0x040b14, 0.55);
-    g.beginPath();
-    g.moveTo(pLeft.x - 8, pLeft.y + hullDrop + 8);
-    g.lineTo(pBottom.x, pBottom.y + hullDrop + 12);
-    g.lineTo(bowTip.x + 8, bowTip.y + hullDrop + 6);
-    g.lineTo(pRight.x + 8, pRight.y + hullDrop + 2);
-    g.lineTo(pTop.x, pTop.y + 4);
-    g.closePath();
-    g.fillPath();
-
-    // Outer white hull deck flange (bow & stern apron)
-    g.fillStyle(0xdbe5ef, 0.92);
-    g.beginPath();
-    g.moveTo(sternMid.x, sternMid.y);
-    g.lineTo(pTop.x, pTop.y - 3);
-    g.lineTo(pRight.x + 4, pRight.y);
-    g.lineTo(bowTip.x, bowTip.y);
-    g.lineTo(pBottom.x, pBottom.y + 4);
-    g.lineTo(pLeft.x - 4, pLeft.y);
-    g.closePath();
-    g.fillPath();
-
-    // Starboard lower hull side (pLeft -> pBottom -> bowTip)
-    g.fillStyle(0xc4d2e0, 1);
-    g.fillTriangle(
-      pLeft.x - 4, pLeft.y,
-      pBottom.x, pBottom.y + 4,
-      pBottom.x, pBottom.y + hullDrop
-    );
-    g.fillTriangle(
-      pLeft.x - 4, pLeft.y,
-      pBottom.x, pBottom.y + hullDrop,
-      pLeft.x - 4, pLeft.y + hullDrop - 4
-    );
-
-    // Bow keel face (pBottom -> bowTip)
-    g.fillStyle(0x9fb2c6, 1);
-    g.fillTriangle(
-      pBottom.x, pBottom.y + 4,
-      bowTip.x, bowTip.y,
-      bowTip.x, bowTip.y + hullDrop - 6
-    );
-    g.fillTriangle(
-      pBottom.x, pBottom.y + 4,
-      bowTip.x, bowTip.y + hullDrop - 6,
-      pBottom.x, pBottom.y + hullDrop
-    );
-
-    // Navy & crimson cruise waterline stripe
-    g.lineStyle(4, 0x1e3f66, 0.95);
-    g.lineBetween(pLeft.x - 4, pLeft.y + hullDrop - 9, pBottom.x, pBottom.y + hullDrop - 5);
-    g.lineBetween(pBottom.x, pBottom.y + hullDrop - 5, bowTip.x, bowTip.y + hullDrop - 10);
-
-    g.lineStyle(2.5, 0xc84343, 0.95);
-    g.lineBetween(pLeft.x - 4, pLeft.y + hullDrop - 4, pBottom.x, pBottom.y + hullDrop);
-    g.lineBetween(pBottom.x, pBottom.y + hullDrop, bowTip.x, bowTip.y + hullDrop - 6);
-
-    // Deck outer gunwale rim
-    g.lineStyle(2, 0xffffff, 0.85);
-    g.lineBetween(pLeft.x - 4, pLeft.y, pBottom.x, pBottom.y + 4);
-    g.lineBetween(pBottom.x, pBottom.y + 4, bowTip.x, bowTip.y);
-    g.lineBetween(bowTip.x, bowTip.y, pRight.x + 4, pRight.y);
-
-    // Wooden Pier 9 dock alongside port-back side when in Drydock!
+    // ── A. WOODEN PIER 9 & GANGPLANK (Drydock only, anchored cleanly at Deck 0 waterline) ──
     if (!isSailing) {
-      const pierOffX = -32;
-      const pierOffY = -16;
-      const a = { x: pTop.x + pierOffX - 18, y: pTop.y + pierOffY - 10 };
-      const b = { x: pRight.x + pierOffX + 12, y: pRight.y + pierOffY - 22 };
-      const c = { x: b.x + 26, y: b.y - 13 };
-      const d = { x: a.x + 26, y: a.y - 13 };
+      const pierOffX = -30;
+      const pierOffY = -15;
+      const a = { x: c0.pTop.x + pierOffX - 20, y: c0.pTop.y + pierOffY - 10 };
+      const b = { x: c0.pRight.x + pierOffX + 14, y: c0.pRight.y + pierOffY - 22 };
+      const c = { x: b.x + 28, y: b.y - 14 };
+      const d = { x: a.x + 28, y: a.y - 14 };
 
-      g.fillStyle(0x5c4330, 0.92);
+      // Pier pilings down into the harbor water
+      g.lineStyle(3, 0x3b2a1c, 0.9);
+      for (let t = 0.1; t <= 0.95; t += 0.28) {
+        const px = a.x + (b.x - a.x) * t;
+        const py = a.y + (b.y - a.y) * t;
+        g.lineBetween(px, py, px, py + 24);
+      }
+
+      g.fillStyle(0x5c4330, 0.94);
       g.fillTriangle(a.x, a.y, b.x, b.y, c.x, c.y);
       g.fillTriangle(a.x, a.y, c.x, c.y, d.x, d.y);
       g.lineStyle(2, 0x8b6748, 0.9);
       g.lineBetween(a.x, a.y, b.x, b.y);
       g.lineBetween(c.x, c.y, d.x, d.y);
 
-      // Mooring cleats / gangplank ramp to the ship
-      const gx = (pTop.x + pRight.x) / 2;
-      const gy = (pTop.y + pRight.y) / 2;
-      g.lineStyle(6, 0x9b7a58, 0.95);
-      g.lineBetween(gx + pierOffX + 8, gy + pierOffY - 12, gx - 2, gy + 4);
+      // Boarding gangplank connecting Pier 9 straight to Deck 0's Gangway tile!
+      const gwTile = isoToScreen(Math.floor(width / 2), 0);
+      const gx = gwTile.x + offsetX;
+      const gy = gwTile.y - TILE_HEIGHT * 0.25 + deckY(0);
+      g.lineStyle(7, 0x9b7a58, 0.96);
+      g.lineBetween(gx + pierOffX + 12, gy + pierOffY - 14, gx, gy);
+      g.lineStyle(1.5, 0xffe082, 0.75);
+      g.lineBetween(gx + pierOffX + 12, gy + pierOffY - 18, gx, gy - 4);
     }
+
+    // ── B. WATERLINE SHADOW & DEEP LOWER STEEL HULL (below Deck 0) ──
+    g.fillStyle(0x040b14, 0.58);
+    g.beginPath();
+    g.moveTo(c0.pLeft.x - 10, c0.pLeft.y + keel + 8);
+    g.lineTo(c0.pBottom.x, c0.pBottom.y + keel + 13);
+    g.lineTo(c0.bowTip.x + 10, c0.bowTip.y + keel + 5);
+    g.lineTo(c0.pRight.x + 10, c0.pRight.y + keel);
+    g.lineTo(c0.pTop.x, c0.pTop.y + 4);
+    g.closePath();
+    g.fillPath();
+
+    // Deck 0 outer white hull apron (bow & stern foredeck)
+    g.fillStyle(0xdbe5ef, 0.95);
+    g.beginPath();
+    g.moveTo(c0.sternMid.x, c0.sternMid.y);
+    g.lineTo(c0.pTop.x, c0.pTop.y - 3);
+    g.lineTo(c0.pRight.x + 4, c0.pRight.y);
+    g.lineTo(c0.bowTip.x, c0.bowTip.y);
+    g.lineTo(c0.pBottom.x, c0.pBottom.y + 4);
+    g.lineTo(c0.pLeft.x - 4, c0.pLeft.y);
+    g.closePath();
+    g.fillPath();
+
+    // Starboard lower hull side (pLeft -> pBottom, dropping down keel px to waterline)
+    this.fillQuad(
+      g,
+      c0.pLeft.x - 4, c0.pLeft.y,
+      c0.pBottom.x, c0.pBottom.y + 4,
+      c0.pBottom.x, c0.pBottom.y + keel,
+      c0.pLeft.x - 4, c0.pLeft.y + keel - 4,
+      0x1d3b5c,
+      1
+    );
+    // Upper white hull sheer band along starboard
+    this.fillQuad(
+      g,
+      c0.pLeft.x - 4, c0.pLeft.y,
+      c0.pBottom.x, c0.pBottom.y + 4,
+      c0.pBottom.x, c0.pBottom.y + 13,
+      c0.pLeft.x - 4, c0.pLeft.y + 9,
+      0xcbd8e6,
+      1
+    );
+
+    // Bow lower hull face (pBottom -> bowTip)
+    this.fillQuad(
+      g,
+      c0.pBottom.x, c0.pBottom.y + 4,
+      c0.bowTip.x, c0.bowTip.y,
+      c0.bowTip.x, c0.bowTip.y + keel - 6,
+      c0.pBottom.x, c0.pBottom.y + keel,
+      0x152c47,
+      1
+    );
+    this.fillQuad(
+      g,
+      c0.pBottom.x, c0.pBottom.y + 4,
+      c0.bowTip.x, c0.bowTip.y,
+      c0.bowTip.x, c0.bowTip.y + 11,
+      c0.pBottom.x, c0.pBottom.y + 13,
+      0xa7bacd,
+      1
+    );
+
+    // Lower-deck brass portholes along the dark navy hull band
+    const portholeCount = Math.max(3, width);
+    for (let i = 0; i < portholeCount; i++) {
+      const t = (i + 0.5) / portholeCount;
+      const px = (c0.pLeft.x - 4) + (c0.pBottom.x - (c0.pLeft.x - 4)) * t;
+      const py = c0.pLeft.y + (c0.pBottom.y + 4 - c0.pLeft.y) * t + 19;
+      g.fillStyle(0xffe082, 0.85);
+      g.fillCircle(px, py, 2.3);
+      g.lineStyle(1, 0x0e1c2e, 0.9);
+      g.strokeCircle(px, py, 2.6);
+    }
+
+    // Crimson antifouling waterline boot stripe
+    g.lineStyle(3.5, 0xc84343, 0.98);
+    g.lineBetween(c0.pLeft.x - 4, c0.pLeft.y + keel - 5, c0.pBottom.x, c0.pBottom.y + keel - 1);
+    g.lineBetween(c0.pBottom.x, c0.pBottom.y + keel - 1, c0.bowTip.x, c0.bowTip.y + keel - 7);
+
+    // ── C. STACKED LOWER DECK SUPERSTRUCTURE STORIES (z = 0 .. activeDeck - 1) ──
+    // Every lower deck rises 42px tall with REAL lit windows/balconies showing the rooms inside!
+    for (let z = 0; z < activeDeck; z++) {
+      const yBot = deckY(z);
+      const yTop = deckY(z + 1);
+      const cBot = cornersAt(z);
+      const cTop = cornersAt(z + 1);
+
+      // 1. Starboard exterior superstructure wall (pLeft -> pBottom, bright cruise white)
+      this.fillQuad(
+        g,
+        cBot.pLeft.x - 2, cBot.pLeft.y,
+        cBot.pBottom.x, cBot.pBottom.y + 2,
+        cTop.pBottom.x, cTop.pBottom.y + 2,
+        cTop.pLeft.x - 2, cTop.pLeft.y,
+        0xe4edf5,
+        1
+      );
+
+      // 2. Bow-front exterior superstructure wall (pBottom -> pRight, shaded cruise white)
+      this.fillQuad(
+        g,
+        cBot.pBottom.x, cBot.pBottom.y + 2,
+        cBot.pRight.x + 2, cBot.pRight.y,
+        cTop.pRight.x + 2, cTop.pRight.y,
+        cTop.pBottom.x, cTop.pBottom.y + 2,
+        0xc6d4e2,
+        1
+      );
+
+      // 3. Per-tile illuminated windows, balconies & open promenade galleries!
+      const roomsOnZ = snap.rooms.filter((r) => r.z === z);
+      const findRoom = (gx: number, gy: number) =>
+        roomsOnZ.find((r) => r.cells.some((cell) => cell.x === gx && cell.y === gy));
+
+      // Starboard side tiles: y = height - 1, x = 0 .. width - 1
+      for (let x = 0; x < width; x++) {
+        const scr = isoToScreen(x, height - 1);
+        const ax = scr.x - TILE_WIDTH / 2 + offsetX;
+        const ay = scr.y + yBot;
+        const bx = scr.x + offsetX;
+        const by = scr.y + TILE_HEIGHT / 2 + yBot;
+        const room = findRoom(x, height - 1);
+        this.drawSuperstructureBay(g, ax, ay, bx, by, DECK_STORY_HEIGHT_PX, room, false);
+      }
+
+      // Bow-front side tiles: x = width - 1, y = height - 1 .. 0
+      for (let y = height - 1; y >= 0; y--) {
+        const scr = isoToScreen(width - 1, y);
+        const ax = scr.x + offsetX;
+        const ay = scr.y + TILE_HEIGHT / 2 + yBot;
+        const bx = scr.x + TILE_WIDTH / 2 + offsetX;
+        const by = scr.y + yBot;
+        const room = findRoom(width - 1, y);
+        this.drawSuperstructureBay(g, ax, ay, bx, by, DECK_STORY_HEIGHT_PX, room, true);
+      }
+
+      // 4. Deck ceiling overhang shadow & crisp white promenade cornice at yTop
+      g.lineStyle(2.5, 0x2a4059, 0.72);
+      g.lineBetween(cTop.pLeft.x - 3, cTop.pLeft.y + 3, cTop.pBottom.x, cTop.pBottom.y + 5);
+      g.lineBetween(cTop.pBottom.x, cTop.pBottom.y + 5, cTop.pRight.x + 3, cTop.pRight.y + 3);
+
+      g.lineStyle(3, 0xffffff, 0.96);
+      g.lineBetween(cTop.pLeft.x - 3, cTop.pLeft.y, cTop.pBottom.x, cTop.pBottom.y + 2);
+      g.lineBetween(cTop.pBottom.x, cTop.pBottom.y + 2, cTop.pRight.x + 3, cTop.pRight.y);
+
+      // Subtle navy accent trim line on each deck level
+      g.lineStyle(1.5, 0x2b5580, 0.8);
+      g.lineBetween(cBot.pLeft.x - 2, cBot.pLeft.y - 3, cBot.pBottom.x, cBot.pBottom.y - 1);
+      g.lineBetween(cBot.pBottom.x, cBot.pBottom.y - 1, cBot.pRight.x + 2, cBot.pRight.y - 3);
+
+      // Orange-and-white cruise lifeboats slung along Deck 1's starboard rail!
+      if (z === 0 && width >= 4) {
+        const boats = Math.min(4, Math.floor(width / 2));
+        for (let bIdx = 0; bIdx < boats; bIdx++) {
+          const t = (bIdx + 0.55) / (boats + 0.15);
+          const lx = cTop.pLeft.x + (cTop.pBottom.x - cTop.pLeft.x) * t;
+          const ly = cTop.pLeft.y + (cTop.pBottom.y - cTop.pLeft.y) * t + 7;
+          // Lifeboat hull (white bottom, bright orange canopy)
+          g.fillStyle(0xff7043, 0.95);
+          g.fillEllipse(lx, ly - 1.5, 16, 6.5);
+          g.fillStyle(0xf5f8fb, 0.95);
+          g.fillEllipse(lx, ly + 1.5, 15, 4.2);
+          g.lineStyle(1, 0x3b4d61, 0.85);
+          g.strokeEllipse(lx, ly, 16, 7);
+        }
+      }
+
+      // Vertical corner seam accent at pBottom separating starboard & bow faces
+      g.lineStyle(1.5, 0x8ea3b8, 0.85);
+      g.lineBetween(cBot.pBottom.x, cBot.pBottom.y + 2, cTop.pBottom.x, cTop.pBottom.y + 2);
+      void yTop;
+    }
+
+    // ── D. ACTIVE DECK OUTER GUNWALE RIM (crisp white deck lip around active floor) ──
+    const cAct = cornersAt(activeDeck);
+    g.lineStyle(2.4, 0xffffff, 0.94);
+    g.lineBetween(cAct.pLeft.x - 3, cAct.pLeft.y, cAct.pBottom.x, cAct.pBottom.y + 3);
+    if (activeDeck === 0) {
+      g.lineBetween(cAct.pBottom.x, cAct.pBottom.y + 3, cAct.bowTip.x, cAct.bowTip.y);
+      g.lineBetween(cAct.bowTip.x, cAct.bowTip.y, cAct.pRight.x + 3, cAct.pRight.y);
+    } else {
+      // Upper decks keep a clean unobstructed vertical cruise-ship bridge/bow front above Deck 0's pointed forecastle!
+      g.lineBetween(cAct.pBottom.x, cAct.pBottom.y + 3, cAct.pRight.x + 3, cAct.pRight.y);
+    }
+
+    // If upper decks exist ABOVE the currently viewed deck, show subtle corner deck-stack columns
+    if (activeDeck < snap.deckCount - 1) {
+      g.lineStyle(2, 0xd8e8f8, 0.35);
+      g.lineBetween(cAct.pTop.x, cAct.pTop.y, cAct.pTop.x, cAct.pTop.y - DECK_STORY_HEIGHT_PX);
+      g.lineBetween(cAct.pRight.x + 2, cAct.pRight.y, cAct.pRight.x + 2, cAct.pRight.y - DECK_STORY_HEIGHT_PX);
+      g.lineBetween(cAct.pLeft.x - 2, cAct.pLeft.y, cAct.pLeft.x - 2, cAct.pLeft.y - DECK_STORY_HEIGHT_PX);
+    }
+  }
+
+  /**
+   * Draws one isometric tile-width bay on a lower deck's exterior wall:
+   * - If a room is built behind this hull tile: glowing window/balcony tinted by the actual room inside!
+   * - If empty hallway: recessed shadowed open promenade gallery with crisp white deck railings!
+   */
+  private drawSuperstructureBay(
+    g: Phaser.GameObjects.Graphics,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    storyH: number,
+    room: RoomInstance | undefined,
+    shadedSide: boolean
+  ): void {
+    const lerpX = (t: number) => ax + (bx - ax) * t;
+    const lerpY = (t: number) => ay + (by - ay) * t;
+
+    if (!room) {
+      // Open promenade corridor: dark interior recess visible above white safety railing!
+      const t0 = 0.08;
+      const t1 = 0.92;
+      const hBot = 13;
+      const hTop = storyH - 8;
+      this.fillQuad(
+        g,
+        lerpX(t0), lerpY(t0) - hBot,
+        lerpX(t1), lerpY(t1) - hBot,
+        lerpX(t1), lerpY(t1) - hTop,
+        lerpX(t0), lerpY(t0) - hTop,
+        shadedSide ? 0x122234 : 0x1a2e45,
+        0.92
+      );
+      // Warm corridor ceiling light strip inside the shadowed walkway
+      g.lineStyle(1.5, 0x8ecae6, 0.35);
+      g.lineBetween(lerpX(t0 + 0.08), lerpY(t0 + 0.08) - (hTop - 2), lerpX(t1 - 0.08), lerpY(t1 - 0.08) - (hTop - 2));
+      // White deck promenade railing bars
+      g.lineStyle(1.4, 0xf0f6fc, 0.85);
+      g.lineBetween(lerpX(t0), lerpY(t0) - (hBot + 5), lerpX(t1), lerpY(t1) - (hBot + 5));
+      g.lineStyle(1, 0xd4e2f0, 0.65);
+      g.lineBetween(lerpX(0.5), lerpY(0.5) - hBot, lerpX(0.5), lerpY(0.5) - (hBot + 5));
+      return;
+    }
+
+    const def = ROOM_CATALOG[room.typeId];
+    const isCabin = def.category === 'cabin' || room.typeId === 'staff_cabin';
+    const isLuxury = room.typeId === 'deluxe_cabin' || room.typeId === 'cabin';
+
+    // Window proportions: wide panoramic picture windows for Food/Casino/Fun, cozy ocean-view windows for Cabins
+    const t0 = isCabin ? 0.16 : 0.1;
+    const t1 = isCabin ? 0.84 : 0.9;
+    const hBot = isCabin ? 13 : 10;
+    const hTop = isCabin ? storyH - 10 : storyH - 7;
+
+    // 1. Dark recessed window frame
+    this.fillQuad(
+      g,
+      lerpX(t0 - 0.04), lerpY(t0 - 0.04) - (hBot - 1.5),
+      lerpX(t1 + 0.04), lerpY(t1 + 0.04) - (hBot - 1.5),
+      lerpX(t1 + 0.04), lerpY(t1 + 0.04) - (hTop + 1.5),
+      lerpX(t0 - 0.04), lerpY(t0 - 0.04) - (hTop + 1.5),
+      0x132233,
+      0.95
+    );
+
+    // 2. Glowing room interior visible through the glass!
+    const glassColor = room.broken
+      ? 0x9ccc65
+      : isCabin
+        ? 0xffdf8e
+        : def.accentColor;
+    const glassAlpha = shadedSide ? 0.78 : 0.92;
+    this.fillQuad(
+      g,
+      lerpX(t0), lerpY(t0) - hBot,
+      lerpX(t1), lerpY(t1) - hBot,
+      lerpX(t1), lerpY(t1) - hTop,
+      lerpX(t0), lerpY(t0) - hTop,
+      glassColor,
+      glassAlpha
+    );
+
+    // 3. Lower interior floor band inside the window (gives depth looking into the room!)
+    const floorBandTop = hBot + (hTop - hBot) * 0.34;
+    this.fillQuad(
+      g,
+      lerpX(t0), lerpY(t0) - hBot,
+      lerpX(t1), lerpY(t1) - hBot,
+      lerpX(t1), lerpY(t1) - floorBandTop,
+      lerpX(t0), lerpY(t0) - floorBandTop,
+      def.color,
+      0.75
+    );
+
+    // 4. Tiny interior guest/lamp silhouette inside the lit window
+    const midX = lerpX(0.5);
+    const midY = lerpY(0.5) - (hBot + (hTop - hBot) * 0.38);
+    g.fillStyle(0x1b2838, 0.55);
+    g.fillCircle(midX - 2, midY - 3, 2);
+    g.fillRect(midX - 4, midY - 1, 4, 4);
+
+    // 5. Glass reflection diagonal highlight + center mullion bar
+    g.lineStyle(1.2, 0xffffff, 0.55);
+    g.lineBetween(lerpX(t0 + 0.08), lerpY(t0 + 0.08) - (hTop - 2), lerpX(t0 + 0.28), lerpY(t0 + 0.28) - (hBot + 2));
+    g.lineStyle(1.2, 0x1a2c40, 0.75);
+    g.lineBetween(lerpX(0.5), lerpY(0.5) - hBot, lerpX(0.5), lerpY(0.5) - hTop);
+
+    // 6. Private ocean-view balcony rail for Double Cabins & Deluxe Suites!
+    if (isLuxury) {
+      const railColor = room.typeId === 'deluxe_cabin' ? 0xffd54f : 0xf4f8fc;
+      g.lineStyle(1.8, railColor, 0.95);
+      g.lineBetween(lerpX(t0 - 0.05), lerpY(t0 - 0.05) - (hBot + 4), lerpX(t1 + 0.05), lerpY(t1 + 0.05) - (hBot + 4));
+      g.lineStyle(1, railColor, 0.7);
+      g.lineBetween(lerpX(t0), lerpY(t0) - (hBot - 1), lerpX(t0), lerpY(t0) - (hBot + 4));
+      g.lineBetween(lerpX(t1), lerpY(t1) - (hBot - 1), lerpX(t1), lerpY(t1) - (hBot + 4));
+    }
+  }
+
+  private fillQuad(
+    g: Phaser.GameObjects.Graphics,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    x3: number,
+    y3: number,
+    color: number,
+    alpha: number
+  ): void {
+    g.fillStyle(color, alpha);
+    g.fillTriangle(x0, y0, x1, y1, x2, y2);
+    g.fillTriangle(x0, y0, x2, y2, x3, y3);
   }
 
   private drawOceanAndWake(

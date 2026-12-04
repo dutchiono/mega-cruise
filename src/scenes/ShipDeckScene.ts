@@ -1,5 +1,5 @@
 import * as Phaser from 'phaser';
-import { GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
+import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { GameSim } from '@/sim/GameSim';
@@ -34,7 +34,13 @@ export class ShipDeckScene extends Phaser.Scene {
   private lifeRenderer!: ShipLifeRenderer;
 
   private gridOffsetX = 0;
+  /** Screen-Y anchor for Deck 0 (waterline base). */
+  private baseGridOffsetY = 0;
+  /** Screen-Y of the currently active deck = baseGridOffsetY - activeDeck * DECK_STORY_HEIGHT_PX. */
   private gridOffsetY = 0;
+  /** Smooth relative camera elevation tracking when moving up/down decks. */
+  private currentCamElevationY = 0;
+  private targetCamElevationY = 0;
 
   private hoveredCell: { x: number; y: number } | null = null;
   private hoveredEdge: { x: number; y: number; edge: WallEdge } | null = null;
@@ -78,7 +84,10 @@ export class ShipDeckScene extends Phaser.Scene {
       },
       onAddDeck: () => {
         const newZ = this.deckManager.addDeck();
+        this.seedDeckBulkheads(newZ);
         this.deckManager.setActiveDeck(newZ);
+        this.updateActiveDeckOffset();
+        this.targetCamElevationY = -newZ * DECK_STORY_HEIGHT_PX * 0.6;
         this.clearSelectionHover();
         this.redraw();
       },
@@ -139,6 +148,14 @@ export class ShipDeckScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     const dtSec = delta / 1000;
+    // Smoothly glide camera vertically when stepping up/down decks (preserves user pan!)
+    const elevDiff = this.targetCamElevationY - this.currentCamElevationY;
+    if (Math.abs(elevDiff) > 0.25) {
+      const step = elevDiff * Math.min(1, dtSec * 8);
+      this.currentCamElevationY += step;
+      this.cameras.main.scrollY += step;
+    }
+
     this.sim.tick(dtSec);
     const snap = this.sim.getSnapshot();
     this.lifeRenderer?.update(
@@ -148,7 +165,8 @@ export class ShipDeckScene extends Phaser.Scene {
       this.deckManager.getWidth(),
       this.deckManager.getHeight(),
       this.gridOffsetX,
-      this.gridOffsetY
+      this.gridOffsetY,
+      this.baseGridOffsetY
     );
     // Refresh room cleanliness bars / broken alerts ~4x/sec while sailing
     this.roomRedrawAccum += delta;
@@ -218,8 +236,11 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private stepDeck(delta: number): void {
-    if (delta > 0) this.deckManager.deckUp();
-    else this.deckManager.deckDown();
+    const prevZ = this.deckManager.getActiveDeck();
+    const newZ = delta > 0 ? this.deckManager.deckUp() : this.deckManager.deckDown();
+    if (newZ === prevZ) return;
+    this.updateActiveDeckOffset();
+    this.targetCamElevationY = -newZ * DECK_STORY_HEIGHT_PX * 0.6;
     this.cancelWallPlacement();
     this.clearSelectionHover();
     this.redraw();
@@ -227,15 +248,25 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private seedStarterWalls(): void {
-    // Clean empty starter deck with exterior hull bulkheads & a 1-tile Boarding Gangway doorway at (gangway.x, 0)!
+    this.seedDeckBulkheads(0);
+  }
+
+  private seedDeckBulkheads(z: number): void {
+    // Exterior hull bulkheads along the two back edges (leaving a Gangway doorway on Deck 0!)
     const w = this.deckManager.getWidth();
     const h = this.deckManager.getHeight();
     const gangway = this.deckManager.getGangwayCell();
     for (let x = 0; x < w; x++) {
-      if (x === gangway.x) continue; // Open Boarding Gangway entrance from Pier 9!
-      this.deckManager.addWall(x, 0, 0, 0);
+      if (z === 0 && x === gangway.x) continue; // Open Boarding Gangway entrance from Pier 9!
+      this.deckManager.addWall(x, 0, 0, z);
     }
-    for (let y = 0; y < h; y++) this.deckManager.addWall(0, y, 3, 0);
+    for (let y = 0; y < h; y++) this.deckManager.addWall(0, y, 3, z);
+  }
+
+  private updateActiveDeckOffset(): void {
+    const z = this.deckManager.getActiveDeck();
+    this.gridOffsetY = this.baseGridOffsetY - z * DECK_STORY_HEIGHT_PX;
+    this.lifeRenderer?.invalidateHull();
   }
 
   private centerGrid(): void {
@@ -247,10 +278,10 @@ export class ShipDeckScene extends Phaser.Scene {
     const midY = (first.y + last.y) / 2;
     const viewW = this.scale.width || GAME_CONFIG.width;
     const viewH = this.scale.height || GAME_CONFIG.height;
-    // Slight offset right to balance the compact Left Command Rail
+    // Slight offset right to balance the Left Command Rail & slight downward room for stacked upper decks!
     this.gridOffsetX = viewW / 2 - midX + 85;
-    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT * 0.4;
-    this.lifeRenderer?.invalidateHull();
+    this.baseGridOffsetY = viewH / 2 - midY + TILE_HEIGHT * 0.35;
+    this.updateActiveDeckOffset();
   }
 
   private redraw(): void {
