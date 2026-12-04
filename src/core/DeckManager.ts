@@ -162,6 +162,47 @@ export class DeckManager {
     return true;
   }
 
+  /** Add a wall segment if missing. Returns true when newly added. */
+  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    this.assertInBounds(x, y);
+    if (this.hasWall(x, y, edge, z)) return false;
+    this.walls[z].set(this.wallKey(x, y, edge), true);
+    return true;
+  }
+
+  /**
+   * Orthogonal edge run locked to the start edge's axis/orientation.
+   * Top/bottom (0/2) extend along X at start.y; left/right (3/1) along Y at start.x.
+   * No L-bends or perpendicular stubs.
+   */
+  static orthogonalWallLine(
+    start: { x: number; y: number; edge: WallEdge },
+    endX: number,
+    endY: number,
+    width: number,
+    height: number
+  ): { x: number; y: number; edge: WallEdge }[] {
+    const segs: { x: number; y: number; edge: WallEdge }[] = [];
+    if (start.edge === 0 || start.edge === 2) {
+      const y = start.y;
+      if (y < 0 || y >= height) return segs;
+      const x0 = Math.min(start.x, endX);
+      const x1 = Math.max(start.x, endX);
+      for (let x = x0; x <= x1; x++) {
+        if (x >= 0 && x < width) segs.push({ x, y, edge: start.edge });
+      }
+    } else {
+      const x = start.x;
+      if (x < 0 || x >= width) return segs;
+      const y0 = Math.min(start.y, endY);
+      const y1 = Math.max(start.y, endY);
+      for (let y = y0; y <= y1; y++) {
+        if (y >= 0 && y < height) segs.push({ x, y, edge: start.edge });
+      }
+    }
+    return segs;
+  }
+
   /** Unique wall segments for the active (or given) deck, deduped by shared edges. */
   getWallSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
     const map = this.walls[z];

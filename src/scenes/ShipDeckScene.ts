@@ -34,8 +34,10 @@ export class ShipDeckScene extends Phaser.Scene {
   private selectedCell: { x: number; y: number } | null = null;
 
   private toolMode: ToolMode = 'select';
-  private isPaintingWalls = false;
-  private lastPaintedEdgeKey: string | null = null;
+  /** First click of two-click wall placement; null when idle. */
+  private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
+  /** Last valid cell used as the orthogonal wall-line end while placing. */
+  private wallPreviewEnd: { x: number; y: number } | null = null;
 
   private domAbort: AbortController | null = null;
 
@@ -70,8 +72,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.cameraController.init();
 
     this.input.on('pointerdown', this.onPointerDown);
-    this.input.on('pointerup', this.onPointerUp);
     this.input.on('pointermove', this.onPointerMove);
+    this.input.keyboard?.on('keydown-ESC', this.onEscape);
 
     this.wireDomUi();
     this.syncHud();
@@ -82,8 +84,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.domAbort = null;
     this.cameraController?.dispose();
     this.input.off('pointerdown', this.onPointerDown);
-    this.input.off('pointerup', this.onPointerUp);
     this.input.off('pointermove', this.onPointerMove);
+    this.input.keyboard?.off('keydown-ESC', this.onEscape);
   }
 
   private centerGrid(): void {
@@ -153,18 +155,37 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private redrawHover(): void {
     this.hoverGraphics.clear();
-    if (this.toolMode === 'wall' && this.hoveredEdge) {
-      DeckRenderer.drawWallOnEdge(
-        this.hoverGraphics,
-        this.hoveredEdge.x,
-        this.hoveredEdge.y,
-        this.hoveredEdge.edge,
-        this.gridOffsetX,
-        this.gridOffsetY,
-        { ghost: true }
-      );
+
+    if (this.toolMode === 'wall') {
+      const preview = this.getWallPreviewSegments();
+      if (preview.length > 0) {
+        for (const seg of preview) {
+          DeckRenderer.drawWallOnEdge(
+            this.hoverGraphics,
+            seg.x,
+            seg.y,
+            seg.edge,
+            this.gridOffsetX,
+            this.gridOffsetY,
+            { ghost: true }
+          );
+        }
+        return;
+      }
+      if (this.hoveredEdge) {
+        DeckRenderer.drawWallOnEdge(
+          this.hoverGraphics,
+          this.hoveredEdge.x,
+          this.hoveredEdge.y,
+          this.hoveredEdge.edge,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          { ghost: true }
+        );
+      }
       return;
     }
+
     if (this.hoveredCell) {
       GridInteraction.fillCellHighlight(
         this.hoveredCell.x,
@@ -188,38 +209,84 @@ export class ShipDeckScene extends Phaser.Scene {
     }
   }
 
+  private getWallPreviewSegments(): { x: number; y: number; edge: WallEdge }[] {
+    if (!this.wallStart || !this.wallPreviewEnd) return [];
+    return DeckManager.orthogonalWallLine(
+      this.wallStart,
+      this.wallPreviewEnd.x,
+      this.wallPreviewEnd.y,
+      this.deckManager.getWidth(),
+      this.deckManager.getHeight()
+    );
+  }
+
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
-    if (pointer.rightButtonDown()) return;
+    if (pointer.rightButtonDown()) {
+      if (this.wallStart) this.cancelWallPlacement();
+      return;
+    }
     if (!pointer.leftButtonDown()) return;
 
     this.updateHover(pointer);
 
-    if (this.toolMode === 'wall' && this.hoveredEdge) {
-      this.isPaintingWalls = true;
-      this.lastPaintedEdgeKey = null;
-      this.paintWallEdge(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+    if (this.toolMode === 'wall') {
+      this.handleWallClick();
       return;
     }
 
-    if (this.toolMode === 'select' && this.hoveredCell) {
+    if (this.hoveredCell) {
       this.selectedCell = { ...this.hoveredCell };
       this.redrawSelection();
       this.syncHud();
     }
   };
 
-  private readonly onPointerUp = (): void => {
-    this.isPaintingWalls = false;
-    this.lastPaintedEdgeKey = null;
-  };
-
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
     if (this.cameraController.isPanning()) return;
     this.updateHover(pointer);
-    if (this.isPaintingWalls && pointer.leftButtonDown() && this.toolMode === 'wall' && this.hoveredEdge) {
-      this.paintWallEdge(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
-    }
   };
+
+  private readonly onEscape = (): void => {
+    if (this.wallStart) this.cancelWallPlacement();
+  };
+
+  private handleWallClick(): void {
+    if (!this.wallStart) {
+      if (!this.hoveredEdge) return;
+      this.wallStart = { ...this.hoveredEdge };
+      this.wallPreviewEnd = { x: this.hoveredEdge.x, y: this.hoveredEdge.y };
+      this.redrawHover();
+      this.syncHud();
+      return;
+    }
+
+    const end = this.wallPreviewEnd ?? this.hoveredCell;
+    if (!end) return;
+
+    const segs = DeckManager.orthogonalWallLine(
+      this.wallStart,
+      end.x,
+      end.y,
+      this.deckManager.getWidth(),
+      this.deckManager.getHeight()
+    );
+    for (const seg of segs) {
+      this.deckManager.addWall(seg.x, seg.y, seg.edge);
+    }
+    this.wallStart = null;
+    this.wallPreviewEnd = null;
+    this.redrawWalls();
+    this.redrawHover();
+    this.syncHud();
+  }
+
+  private cancelWallPlacement(): void {
+    if (!this.wallStart) return;
+    this.wallStart = null;
+    this.wallPreviewEnd = null;
+    this.redrawHover();
+    this.syncHud();
+  }
 
   private updateHover(pointer: Phaser.Input.Pointer): void {
     const cell = GridInteraction.getCellAtPointer(
@@ -249,6 +316,8 @@ export class ShipDeckScene extends Phaser.Scene {
         this.gridOffsetX,
         this.gridOffsetY
       ) as WallEdge;
+
+      let dirty = false;
       if (
         !this.hoveredEdge ||
         this.hoveredEdge.x !== cell.x ||
@@ -257,8 +326,22 @@ export class ShipDeckScene extends Phaser.Scene {
       ) {
         this.hoveredEdge = { x: cell.x, y: cell.y, edge };
         this.hoveredCell = cell;
-        this.redrawHover();
+        dirty = true;
       }
+
+      if (this.wallStart) {
+        // Preview end uses cell position only; orientation stays locked to wallStart.
+        if (
+          !this.wallPreviewEnd ||
+          this.wallPreviewEnd.x !== cell.x ||
+          this.wallPreviewEnd.y !== cell.y
+        ) {
+          this.wallPreviewEnd = { x: cell.x, y: cell.y };
+          dirty = true;
+        }
+      }
+
+      if (dirty) this.redrawHover();
       return;
     }
 
@@ -267,28 +350,6 @@ export class ShipDeckScene extends Phaser.Scene {
       this.hoveredCell = cell;
       this.redrawHover();
     }
-  }
-
-  private paintWallEdge(x: number, y: number, edge: WallEdge): void {
-    const key = `${x},${y},${edge}`;
-    const allKeys = [
-      key,
-      // Stabilize paint stroke against shared-edge flip-flop while dragging.
-      ...this.neighborEdgeKeys(x, y, edge),
-    ].sort()[0];
-    if (this.lastPaintedEdgeKey === allKeys) return;
-    this.lastPaintedEdgeKey = allKeys;
-    this.deckManager.toggleWall(x, y, edge);
-    this.redrawWalls();
-  }
-
-  private neighborEdgeKeys(x: number, y: number, edge: WallEdge): string[] {
-    const keys: string[] = [];
-    if (edge === 0) keys.push(`${x},${y - 1},2`);
-    if (edge === 1) keys.push(`${x + 1},${y},3`);
-    if (edge === 2) keys.push(`${x},${y + 1},0`);
-    if (edge === 3) keys.push(`${x - 1},${y},1`);
-    return keys;
   }
 
   private wireDomUi(): void {
@@ -302,12 +363,14 @@ export class ShipDeckScene extends Phaser.Scene {
 
     on('deck-up', 'click', () => {
       this.deckManager.deckUp();
+      this.cancelWallPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
     });
     on('deck-down', 'click', () => {
       this.deckManager.deckDown();
+      this.cancelWallPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
@@ -316,6 +379,7 @@ export class ShipDeckScene extends Phaser.Scene {
       // New decks always inherit the shared footprint.
       const z = this.deckManager.addDeck();
       this.deckManager.setActiveDeck(z);
+      this.cancelWallPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
@@ -332,6 +396,7 @@ export class ShipDeckScene extends Phaser.Scene {
       try {
         this.deckManager.resizeFootprint(w, h);
         this.centerGrid();
+        this.cancelWallPlacement();
         this.clearSelectionHover();
         this.redraw();
         this.syncHud();
@@ -350,8 +415,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private setTool(mode: ToolMode): void {
     this.toolMode = mode;
-    this.isPaintingWalls = false;
-    this.lastPaintedEdgeKey = null;
+    this.cancelWallPlacement();
     this.hoveredEdge = null;
     document.getElementById('tool-select')?.classList.toggle('active', mode === 'select');
     document.getElementById('tool-wall')?.classList.toggle('active', mode === 'wall');
@@ -390,10 +454,13 @@ export class ShipDeckScene extends Phaser.Scene {
 
     const tip = document.getElementById('tool-tip');
     if (tip) {
-      tip.textContent =
-        this.toolMode === 'wall'
-          ? 'Wall tool: click/drag near a tile edge. Right-drag pans · wheel zooms.'
-          : 'Select tool: click a cell. Right-drag pans · wheel zooms.';
+      if (this.toolMode === 'wall') {
+        tip.textContent = this.wallStart
+          ? 'Wall tool: move for a straight preview, click to place. Esc / right-click cancels.'
+          : 'Wall tool: click an edge to start, then click again to place a straight wall.';
+      } else {
+        tip.textContent = 'Select tool: click a cell. Right-drag pans · wheel zooms.';
+      }
     }
   }
 }
