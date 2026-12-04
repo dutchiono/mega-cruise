@@ -29,6 +29,42 @@ export type StaffRole = 'janitor' | 'busboy' | 'chef' | 'waiter' | 'dealer' | 'm
 
 export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
 
+export type ProgressionTier = 1 | 2 | 3 | 4;
+
+export interface TierUnlockDef {
+  tier: ProgressionTier;
+  name: string;
+  requirementLabel: string;
+  minStars: number;
+  vesselClassId: VesselClassId;
+  summary: string;
+  unlocks: string[];
+}
+
+export interface HallwayReport {
+  gangwayCell: { x: number; y: number };
+  connectedRoomIds: string[];
+  disconnectedRoomIds: string[];
+  disconnectedRoomCodes: string[];
+  hallwayTileCount: number;
+}
+
+export interface ProjectedVoyagePL {
+  estPassengers: number;
+  estTickets: number;
+  estOnboardSpend: number;
+  estPortFees: number;
+  estRoomUpkeep: number;
+  estStaffWages: number;
+  estLoanPayments: number;
+  estGrossRevenue: number;
+  estTotalExpenses: number;
+  estNetProfit: number;
+  floats: boolean;
+  blockers: string[];
+  warnings: string[];
+}
+
 export interface VesselClassDef {
   id: VesselClassId;
   name: string;
@@ -156,7 +192,9 @@ export interface RoomDef {
   spendPerGuest: number;
   /** How quickly cleanliness decays during sailing (0-100 scale per second). */
   messRate: number;
-  /** Tech required to build or upgrade into this tier (undefined = available from start). */
+  /** SimTower Progression Tier (1..4) required to build or upgrade into this tier (1 = available Day 1). */
+  requiredTier?: ProgressionTier;
+  /** Legacy/event tag link (auto-unlocked with requiredTier). */
   requiredTech?: TechId;
   /** Optional next tier this dragged zone can be upgraded into in-place! */
   upgradesTo?: RoomTypeId;
@@ -333,13 +371,28 @@ export interface VoyageSummary {
   onboardRevenue: number;
   microTips: number;
   eventFundsDelta: number;
+  grossRevenue: number;
   portFees: number;
   roomUpkeep: number;
   staffWages: number;
   loanPayments: number;
+  totalExpenses: number;
   netProfit: number;
+  cashAfter: number;
+  vesselAssetValue: number;
+  roomsAssetValue: number;
+  debtAfter: number;
+  netWorth: number;
   avgHappiness: number;
+  avgHunger: number;
+  avgBoredom: number;
   avgHealth: number;
+  grade: 'S' | 'A' | 'B' | 'C' | 'D';
+  diagnosis: string[];
+  starBefore: number;
+  starAfter: number;
+  tierBefore: ProgressionTier;
+  tierAfter: ProgressionTier;
   reputationDelta: number;
   eventsFaced: string[];
   newlyUnlockedHints: string[];
@@ -360,6 +413,10 @@ export interface SimSnapshot {
   netEquity: number;
   reputation: number;
   stars: number;
+  progressionTier: ProgressionTier;
+  nextStarRep: number | null;
+  hallwayReport: HallwayReport;
+  projectedPL: ProjectedVoyagePL;
   vesselClassId: VesselClassId;
   shipClassName: string;
   hullWidth: number;

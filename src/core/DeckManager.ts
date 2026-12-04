@@ -316,6 +316,86 @@ export class DeckManager {
     return true;
   }
 
+  /** Reserved Boarding Gangway (Deck 0) / Deck Stairs (Deck 1+) entry tile. */
+  getGangwayCell(): { x: number; y: number } {
+    return { x: Math.floor(this.footprint.width / 2), y: 0 };
+  }
+
+  /**
+   * Unzoned empty tiles form walkable Hallways.
+   * BFS from the Gangway/Stairs tile across non-walled edges determines reachable hallways,
+   * and every room must touch at least one reachable hallway tile across an open (non-walled) edge.
+   */
+  computeHallwayConnectivity(
+    roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
+    z = this.activeDeck
+  ): {
+    gangway: { x: number; y: number };
+    reachableHallwayKeys: Set<string>;
+    connectedRoomIds: string[];
+    disconnectedRoomIds: string[];
+  } {
+    const { width, height } = this.footprint;
+    const gangway = this.getGangwayCell();
+    const occupied = new Set<string>();
+    for (const r of roomsOnDeck) {
+      for (const c of r.cells) occupied.add(`${c.x},${c.y}`);
+    }
+
+    const reachableHallwayKeys = new Set<string>();
+    const queue: { x: number; y: number }[] = [];
+    const startKey = `${gangway.x},${gangway.y}`;
+    if (!occupied.has(startKey)) {
+      reachableHallwayKeys.add(startKey);
+      queue.push(gangway);
+    }
+
+    const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
+      { dx: 0, dy: -1, edge: 0 },
+      { dx: 1, dy: 0, edge: 1 },
+      { dx: 0, dy: 1, edge: 2 },
+      { dx: -1, dy: 0, edge: 3 },
+    ];
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      for (const d of dirs) {
+        const nx = cur.x + d.dx;
+        const ny = cur.y + d.dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
+        const nk = `${nx},${ny}`;
+        if (occupied.has(nk) || reachableHallwayKeys.has(nk)) continue;
+        reachableHallwayKeys.add(nk);
+        queue.push({ x: nx, y: ny });
+      }
+    }
+
+    const connectedRoomIds: string[] = [];
+    const disconnectedRoomIds: string[] = [];
+    for (const room of roomsOnDeck) {
+      let connected = false;
+      for (const c of room.cells) {
+        for (const d of dirs) {
+          const nx = c.x + d.dx;
+          const ny = c.y + d.dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          if (this.hasWall(c.x, c.y, d.edge, z)) continue;
+          if (reachableHallwayKeys.has(`${nx},${ny}`)) {
+            connected = true;
+            break;
+          }
+        }
+        if (connected) break;
+      }
+      if (connected) connectedRoomIds.push(room.id);
+      else disconnectedRoomIds.push(room.id);
+    }
+
+    return { gangway, reachableHallwayKeys, connectedRoomIds, disconnectedRoomIds };
+  }
+
   private assertInBounds(x: number, y: number): void {
     if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
       throw new Error(

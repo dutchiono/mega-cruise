@@ -242,8 +242,8 @@ export function MegaCruiseApp() {
             <span className="dock-lbl">Voyage</span>
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="unlocks">
-            <span className="dock-ico">🔓</span>
-            <span className="dock-lbl">Upgrades</span>
+            <span className="dock-ico">⭐</span>
+            <span className="dock-lbl">Tiers</span>
             <span className="dock-badge" id="badge-unlocks" style={{ display: 'none' }} />
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="achievements">

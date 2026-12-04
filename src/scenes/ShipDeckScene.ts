@@ -28,6 +28,7 @@ export class ShipDeckScene extends Phaser.Scene {
   private wallGraphicsByKey = new Map<string, Phaser.GameObjects.Graphics>();
   /** Pooled room text labels keyed by room.id (zero per-tick Text allocations!). */
   private roomLabelsById = new Map<string, Phaser.GameObjects.Text>();
+  private gangwayLabel: Phaser.GameObjects.Text | null = null;
   private lastRoomRenderSig = '';
   private cameraController!: CameraController;
   private lifeRenderer!: ShipLifeRenderer;
@@ -86,6 +87,8 @@ export class ShipDeckScene extends Phaser.Scene {
       },
       hasInteriorWallInRect: (x0, y0, x1, y1, z) =>
         this.deckManager.hasInteriorWallInRect({ x0, y0, x1, y1 }, z),
+      evaluateHallwayConnectivity: (roomsOnDeck, z) =>
+        this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
     });
 
     this.centerGrid();
@@ -224,10 +227,14 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private seedStarterWalls(): void {
-    // Clean empty starter deck with only the back exterior hull bulkheads (no interior pre-built rooms!)
+    // Clean empty starter deck with exterior hull bulkheads & a 1-tile Boarding Gangway doorway at (gangway.x, 0)!
     const w = this.deckManager.getWidth();
     const h = this.deckManager.getHeight();
-    for (let x = 0; x < w; x++) this.deckManager.addWall(x, 0, 0, 0);
+    const gangway = this.deckManager.getGangwayCell();
+    for (let x = 0; x < w; x++) {
+      if (x === gangway.x) continue; // Open Boarding Gangway entrance from Pier 9!
+      this.deckManager.addWall(x, 0, 0, 0);
+    }
     for (let y = 0; y < h; y++) this.deckManager.addWall(0, y, 3, 0);
   }
 
@@ -262,12 +269,14 @@ export class ShipDeckScene extends Phaser.Scene {
     for (const s of snap.staff) {
       if (s.assignedRoomId) manualByRoomId.set(s.assignedRoomId, s.name.split(' ')[0]);
     }
+    const disconnectedSet = new Set(snap.hallwayReport.disconnectedRoomIds);
+    const gangway = this.deckManager.getGangwayCell();
 
-    const sig = `${z}|${Math.round(this.gridOffsetX)},${Math.round(this.gridOffsetY)}|` +
+    const sig = `${z}|${Math.round(this.gridOffsetX)},${Math.round(this.gridOffsetY)}|${gangway.x},${gangway.y}|` +
       roomsOnDeck
         .map(
           (r) =>
-            `${r.id}:${r.typeId}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
+            `${r.id}:${r.typeId}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${disconnectedSet.has(r.id) ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
         )
         .join(';');
 
@@ -282,6 +291,65 @@ export class ShipDeckScene extends Phaser.Scene {
       this.gridOffsetX,
       this.gridOffsetY
     );
+
+    // Draw reserved Boarding Gangway (Deck 1) / Deck Stairs (Deck 2+) marker
+    GridInteraction.fillCellHighlight(
+      gangway.x,
+      gangway.y,
+      this.roomGraphics,
+      this.gridOffsetX,
+      this.gridOffsetY,
+      0x38bdf8,
+      0.24
+    );
+    GridInteraction.drawCellHighlight(
+      gangway.x,
+      gangway.y,
+      this.roomGraphics,
+      this.gridOffsetX,
+      this.gridOffsetY,
+      0xffd54f,
+      0.92,
+      2
+    );
+    const gp = isoToScreen(gangway.x, gangway.y);
+    const gx = Math.round(gp.x + this.gridOffsetX);
+    const gy = Math.round(gp.y + this.gridOffsetY - 2);
+    const gangwayText = z === 0 ? '⚓\nGANGWAY' : '🪜\nSTAIRS';
+    if (!this.gangwayLabel) {
+      this.gangwayLabel = this.add
+        .text(gx, gy, gangwayText, {
+          fontFamily: '"Segoe UI", sans-serif',
+          fontSize: '9px',
+          fontStyle: 'bold',
+          color: '#ffe082',
+          align: 'center',
+          stroke: '#0a121b',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5, 0.5)
+        .setDepth(6);
+    } else {
+      this.gangwayLabel.setPosition(gx, gy);
+      if (this.gangwayLabel.text !== gangwayText) this.gangwayLabel.setText(gangwayText);
+    }
+
+    // Highlight disconnected rooms in red so players immediately see missing hallway/doorway access!
+    for (const room of roomsOnDeck) {
+      if (!disconnectedSet.has(room.id)) continue;
+      for (const cell of room.cells) {
+        GridInteraction.drawCellHighlight(
+          cell.x,
+          cell.y,
+          this.roomGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          0xff5252,
+          0.95,
+          2.5
+        );
+      }
+    }
 
     // Reuse pooled Phaser.Text objects — centered across each multi-cell zone
     const visibleIds = new Set<string>();
@@ -299,21 +367,24 @@ export class ShipDeckScene extends Phaser.Scene {
       const tx = Math.round(sumX / n + this.gridOffsetX);
       const ty = Math.round(sumY / n + this.gridOffsetY - 2);
       const assignedFirst = manualByRoomId.get(room.id);
+      const isDisconnected = disconnectedSet.has(room.id);
       const capTag =
         def.staffCapacity > 0
           ? `${def.staffCapacity}crew`
           : def.countMode === 'per_room'
             ? `${def.capacity}p`
             : `${room.cells.length * def.servePerCell}cap`;
-      const line2 = room.broken
-        ? '! CLOG'
-        : assignedFirst
-          ? `★ ${assignedFirst}`
-          : room.cells.length === 1
-            ? def.shortLabel
-            : `${def.shortLabel} (${capTag})`;
+      const line2 = isDisconnected
+        ? '⚠ NO HALL'
+        : room.broken
+          ? '! CLOG'
+          : assignedFirst
+            ? `★ ${assignedFirst}`
+            : room.cells.length === 1
+              ? def.shortLabel
+              : `${def.shortLabel} (${capTag})`;
       const content = `${room.code}\n${line2}`;
-      const color = room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
+      const color = isDisconnected ? '#ff8a80' : room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {
@@ -435,10 +506,11 @@ export class ShipDeckScene extends Phaser.Scene {
         { x0: minX, y0: minY, x1: maxX, y1: maxY },
         z
       );
+      const gangway = this.deckManager.getGangwayCell();
       if (!blocked) {
         for (let x = minX; x <= maxX && !blocked; x++) {
           for (let y = minY; y <= maxY; y++) {
-            if (this.sim.getRoomAt(x, y, z)) {
+            if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
               blocked = true;
               break;
             }
@@ -498,10 +570,12 @@ export class ShipDeckScene extends Phaser.Scene {
 
     if (this.hoveredCell) {
       const z = this.deckManager.getActiveDeck();
+      const gangway = this.deckManager.getGangwayCell();
+      const isGangway = this.hoveredCell.x === gangway.x && this.hoveredCell.y === gangway.y;
       const occupied = Boolean(this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z));
       let color = 0xffff66;
       if (this.toolMode === 'build') {
-        color = occupied ? 0xff5252 : ROOM_CATALOG[this.buildRoomType].accentColor;
+        color = occupied || isGangway ? 0xff5252 : ROOM_CATALOG[this.buildRoomType].accentColor;
       } else if (this.toolMode === 'demolish') {
         color = occupied ? 0xff5252 : 0x8fa0b3;
       }
@@ -559,6 +633,8 @@ export class ShipDeckScene extends Phaser.Scene {
         this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
         this.cancelWallPlacement();
         this.redrawWalls();
+        this.sim.notifyLayoutChanged();
+        this.redrawRooms(true);
         this.redrawHover();
         return;
       }
@@ -581,6 +657,8 @@ export class ShipDeckScene extends Phaser.Scene {
         this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
         this.hoveredEdge = null;
         this.redrawWalls();
+        this.sim.notifyLayoutChanged();
+        this.redrawRooms(true);
         this.redrawHover();
         return;
       }
@@ -670,6 +748,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.wallStart = null;
     this.wallPreviewEnd = null;
     this.redrawWalls();
+    this.sim.notifyLayoutChanged();
+    this.redrawRooms(true);
     this.redrawHover();
   }
 
