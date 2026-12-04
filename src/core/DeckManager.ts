@@ -1,0 +1,235 @@
+/**
+ * Multi-deck grid store. Every deck shares one X/Y footprint —
+ * resizing or adding decks never allows mismatched sizes.
+ */
+
+export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
+
+export interface DeckCell {
+  /** Optional floor tint override; undefined = checkerboard. */
+  color?: number;
+}
+
+export interface DeckFootprint {
+  width: number;
+  height: number;
+}
+
+export class DeckManager {
+  private footprint: DeckFootprint;
+  /** Per-deck cell maps keyed `"x,y"`. */
+  private decks: Map<string, DeckCell>[] = [];
+  /** Per-deck wall segments keyed `"x,y,edge"`. */
+  private walls: Map<string, true>[] = [];
+  private activeDeck = 0;
+
+  constructor(width: number, height: number, deckCount: number) {
+    if (width < 1 || height < 1) {
+      throw new Error('Deck footprint must be at least 1×1');
+    }
+    if (deckCount < 1) {
+      throw new Error('At least one deck is required');
+    }
+    this.footprint = { width, height };
+    for (let i = 0; i < deckCount; i++) {
+      this.decks.push(new Map());
+      this.walls.push(new Map());
+    }
+  }
+
+  getFootprint(): DeckFootprint {
+    return { ...this.footprint };
+  }
+
+  getWidth(): number {
+    return this.footprint.width;
+  }
+
+  getHeight(): number {
+    return this.footprint.height;
+  }
+
+  getDeckCount(): number {
+    return this.decks.length;
+  }
+
+  getActiveDeck(): number {
+    return this.activeDeck;
+  }
+
+  /**
+   * Switch Z level. Clamped to [0, deckCount-1].
+   * Returns the new active deck index.
+   */
+  setActiveDeck(z: number): number {
+    this.activeDeck = PhaserMathClamp(z, 0, this.decks.length - 1);
+    return this.activeDeck;
+  }
+
+  deckUp(): number {
+    return this.setActiveDeck(this.activeDeck + 1);
+  }
+
+  deckDown(): number {
+    return this.setActiveDeck(this.activeDeck - 1);
+  }
+
+  /**
+   * Add a new top deck that clones the shared footprint.
+   * Always succeeds for size (footprint is shared by construction).
+   */
+  addDeck(): number {
+    this.decks.push(new Map());
+    this.walls.push(new Map());
+    return this.decks.length - 1;
+  }
+
+  /**
+   * Resize the shared X/Y footprint for ALL decks at once.
+   * Rejects non-positive sizes. Trims cells/walls that fall outside the new bounds.
+   */
+  resizeFootprint(width: number, height: number): void {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+      throw new Error(`Invalid footprint ${width}×${height}; must be positive integers`);
+    }
+    // Shared footprint rule: one size applies to every deck.
+    this.footprint = { width, height };
+    for (let z = 0; z < this.decks.length; z++) {
+      this.trimDeckToFootprint(z);
+    }
+  }
+
+  private trimDeckToFootprint(z: number): void {
+    const { width, height } = this.footprint;
+    const cells = this.decks[z];
+    for (const key of [...cells.keys()]) {
+      const [xs, ys] = key.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      if (x < 0 || y < 0 || x >= width || y >= height) {
+        cells.delete(key);
+      }
+    }
+    const wallMap = this.walls[z];
+    for (const key of [...wallMap.keys()]) {
+      const [xs, ys] = key.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      if (x < 0 || y < 0 || x >= width || y >= height) {
+        wallMap.delete(key);
+      }
+    }
+  }
+
+  getCell(x: number, y: number, z = this.activeDeck): DeckCell | undefined {
+    return this.decks[z]?.get(`${x},${y}`);
+  }
+
+  setCell(x: number, y: number, data: DeckCell, z = this.activeDeck): void {
+    this.assertInBounds(x, y);
+    this.decks[z].set(`${x},${y}`, data);
+  }
+
+  private wallKey(x: number, y: number, edge: WallEdge): string {
+    return `${x},${y},${edge}`;
+  }
+
+  /** Canonical shared-edge keys (same adjacency rules as PLT GridManager). */
+  private allWallKeys(x: number, y: number, edge: WallEdge): string[] {
+    const keys = [this.wallKey(x, y, edge)];
+    const { width, height } = this.footprint;
+    if (edge === 0 && y - 1 >= 0) keys.push(this.wallKey(x, y - 1, 2));
+    if (edge === 1 && x + 1 < width) keys.push(this.wallKey(x + 1, y, 3));
+    if (edge === 2 && y + 1 < height) keys.push(this.wallKey(x, y + 1, 0));
+    if (edge === 3 && x - 1 >= 0) keys.push(this.wallKey(x - 1, y, 1));
+    return keys;
+  }
+
+  hasWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    const map = this.walls[z];
+    return this.allWallKeys(x, y, edge).some((k) => map.has(k));
+  }
+
+  toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    this.assertInBounds(x, y);
+    const map = this.walls[z];
+    const existing = this.allWallKeys(x, y, edge).find((k) => map.has(k));
+    if (existing) {
+      map.delete(existing);
+      return false;
+    }
+    map.set(this.wallKey(x, y, edge), true);
+    return true;
+  }
+
+  /** Add a wall segment if missing. Returns true when newly added. */
+  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    this.assertInBounds(x, y);
+    if (this.hasWall(x, y, edge, z)) return false;
+    this.walls[z].set(this.wallKey(x, y, edge), true);
+    return true;
+  }
+
+  /**
+   * Orthogonal edge run locked to the start edge's axis/orientation.
+   * Top/bottom (0/2) extend along X at start.y; left/right (3/1) along Y at start.x.
+   * No L-bends or perpendicular stubs.
+   */
+  static orthogonalWallLine(
+    start: { x: number; y: number; edge: WallEdge },
+    endX: number,
+    endY: number,
+    width: number,
+    height: number
+  ): { x: number; y: number; edge: WallEdge }[] {
+    const segs: { x: number; y: number; edge: WallEdge }[] = [];
+    if (start.edge === 0 || start.edge === 2) {
+      const y = start.y;
+      if (y < 0 || y >= height) return segs;
+      const x0 = Math.min(start.x, endX);
+      const x1 = Math.max(start.x, endX);
+      for (let x = x0; x <= x1; x++) {
+        if (x >= 0 && x < width) segs.push({ x, y, edge: start.edge });
+      }
+    } else {
+      const x = start.x;
+      if (x < 0 || x >= width) return segs;
+      const y0 = Math.min(start.y, endY);
+      const y1 = Math.max(start.y, endY);
+      for (let y = y0; y <= y1; y++) {
+        if (y >= 0 && y < height) segs.push({ x, y, edge: start.edge });
+      }
+    }
+    return segs;
+  }
+
+  /** Unique wall segments for the active (or given) deck, deduped by shared edges. */
+  getWallSegments(z = this.activeDeck): { x: number; y: number; edge: WallEdge }[] {
+    const map = this.walls[z];
+    const seen = new Set<string>();
+    const result: { x: number; y: number; edge: WallEdge }[] = [];
+    for (const key of map.keys()) {
+      const [xs, ys, es] = key.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      const edge = Number(es) as WallEdge;
+      const canonical = this.allWallKeys(x, y, edge).sort()[0];
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      result.push({ x, y, edge });
+    }
+    return result;
+  }
+
+  private assertInBounds(x: number, y: number): void {
+    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
+      throw new Error(
+        `Cell (${x},${y}) outside shared footprint ${this.footprint.width}×${this.footprint.height}`
+      );
+    }
+  }
+}
+
+function PhaserMathClamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mega Cruise</title>
+  <style>
+    :root {
+      --bg: #0f1720;
+      --panel: #16202c;
+      --panel-border: #2a3a4c;
+      --text: #e8eef4;
+      --muted: #8fa0b3;
+      --accent: #4fc3f7;
+      --accent-dim: #2a6f8f;
+      --ok: #6bcf8e;
+      --err: #e57373;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(ellipse at 30% 20%, #1a2a3c 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: "Segoe UI", "Trebuchet MS", sans-serif;
+      overflow: hidden;
+    }
+
+    #app {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      height: 100vh;
+    }
+
+    #hud {
+      background: var(--panel);
+      border-right: 1px solid var(--panel-border);
+      padding: 1.1rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      z-index: 2;
+      overflow-y: auto;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: 0.04em;
+      font-weight: 700;
+    }
+
+    .tag {
+      color: var(--muted);
+      font-size: 0.78rem;
+      margin-top: 0.15rem;
+    }
+
+    section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    section h2 {
+      margin: 0;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .row {
+      display: flex;
+      gap: 0.4rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--panel-border);
+      background: #1d2b3a;
+      color: var(--text);
+      padding: 0.4rem 0.65rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+
+    button:hover { border-color: var(--accent-dim); }
+
+    button.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .stat {
+      font-size: 0.92rem;
+    }
+
+    .hint {
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    input[type="number"] {
+      width: 4.2rem;
+      background: #0f1720;
+      border: 1px solid var(--panel-border);
+      color: var(--text);
+      padding: 0.35rem 0.4rem;
+      border-radius: 4px;
+    }
+
+    #footprint-status.ok { color: var(--ok); font-size: 0.78rem; }
+    #footprint-status.err { color: var(--err); font-size: 0.78rem; }
+
+    #game-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #152030 0%, #0c121a 100%);
+    }
+
+    #game-container canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+    }
+
+    @media (max-width: 800px) {
+      #app {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+      }
+      #hud {
+        border-right: none;
+        border-bottom: 1px solid var(--panel-border);
+        max-height: 40vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside id="hud">
+      <div>
+        <h1>Mega Cruise</h1>
+        <div class="tag">Iso deck scaffold</div>
+      </div>
+
+      <section>
+        <h2>Deck (Z)</h2>
+        <div class="stat" id="deck-label">Deck 1 / 3</div>
+        <div class="row">
+          <button type="button" id="deck-down" title="Lower deck">▼ Down</button>
+          <button type="button" id="deck-up" title="Upper deck">▲ Up</button>
+          <button type="button" id="add-deck">+ Deck</button>
+        </div>
+        <p class="hint">Each deck shares one X/Y footprint. New decks clone that size.</p>
+      </section>
+
+      <section>
+        <h2>Footprint</h2>
+        <div class="stat" id="footprint-label">12 × 8 (all decks)</div>
+        <div class="row">
+          <label>W <input id="footprint-w" type="number" min="1" max="40" value="12" /></label>
+          <label>H <input id="footprint-h" type="number" min="1" max="40" value="8" /></label>
+          <button type="button" id="resize-apply">Apply</button>
+        </div>
+        <div id="footprint-status"></div>
+      </section>
+
+      <section>
+        <h2>Tools</h2>
+        <div class="row">
+          <button type="button" id="tool-select" class="active">Select</button>
+          <button type="button" id="tool-wall">Wall</button>
+        </div>
+        <p class="hint" id="tool-tip">Select tool: click a cell. Right-drag pans · wheel zooms.</p>
+        <div class="stat" id="selection-label">No cell selected</div>
+      </section>
+
+      <section>
+        <h2>Controls</h2>
+        <p class="hint">
+          Left click — select / two-click wall<br />
+          Esc or right-click — cancel wall<br />
+          Right drag — pan<br />
+          Wheel — zoom (0.5–2.0)
+        </p>
+      </section>
+    </aside>
+
+    <div id="game-container"></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

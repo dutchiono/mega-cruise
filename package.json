@@ -1,0 +1,20 @@
+{
+  "name": "mega-cruise",
+  "version": "0.1.0",
+  "description": "Isometric cruise-ship SimTower prototype",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.8"
+  },
+  "dependencies": {
+    "phaser": "^3.70.0"
+  }
+}
