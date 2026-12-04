@@ -1,3 +1,4 @@
+import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTHS,
   HULL_REFITS,
@@ -59,6 +60,11 @@ export class GameSim {
   private hullHeight = VESSEL_CLASSES.coastal_bucket.baseHeight;
   private deckCount = VESSEL_CLASSES.coastal_bucket.baseDecks;
   private completedMilestones = new Set<string>();
+  private unlockedAchievements = new Set<string>();
+  private latestAchievement: { id: string; title: string; icon: string; rewardFunds: number; seq: number } | null = null;
+  private achievementSeq = 0;
+  private totalLoansTaken = 0;
+  private survivedOutbreak = false;
   private passengers = 0;
   private stats: PassengerStats = {
     happiness: 78,
@@ -309,6 +315,47 @@ export class GameSim {
         this.pushLog(`MILESTONE: ${c.title}! Bonus +$${c.reward} & +4 Rep.`, 'good');
       }
     }
+    this.checkAchievements();
+  }
+
+  private checkAchievements(): void {
+    const totalTips = this.staff.reduce((s, m) => s + m.tipsEarned, 0);
+    const rules: Record<string, boolean> = {
+      maiden_voyage: this.voyageNumber >= 1 && this.phase !== 'sailing',
+      hull_refit: this.hullWidth > 6 || this.deckCount > 1,
+      debt_captain: this.totalLoansTaken >= 1,
+      hands_on_boss: totalTips >= 50,
+      smart_purser: this.unlockedTech.has('smart_manager'),
+      bigger_boat: this.vesselClassId !== 'coastal_bucket',
+      hotdog_to_michelin:
+        this.unlockedTech.has('unlock_restaurant') && this.staff.some((s) => s.role === 'chef'),
+      false_flag_bandit: this.ownedFlags.size >= 2,
+      poop_cruise_survivor: this.survivedOutbreak,
+      perpetual_casino: this.isPerpetualVoyage || this.unlockedCruiseLengths.has('perpetual'),
+    };
+    for (const ach of ACHIEVEMENT_CATALOG) {
+      if (rules[ach.id] && !this.unlockedAchievements.has(ach.id)) {
+        this.unlockedAchievements.add(ach.id);
+        this.funds += ach.rewardFunds;
+        this.reputation += 3;
+        this.achievementSeq += 1;
+        this.latestAchievement = {
+          id: ach.id,
+          title: ach.title,
+          icon: ach.icon,
+          rewardFunds: ach.rewardFunds,
+          seq: this.achievementSeq,
+        };
+        this.pushLog(`ACHIEVEMENT: ${ach.icon} ${ach.title} (+$${ach.rewardFunds})!`, 'good');
+        if (typeof window !== 'undefined') {
+          (
+            window as unknown as {
+              og?: { achievements?: { unlock?: (id: string) => void } };
+            }
+          ).og?.achievements?.unlock?.(ach.id);
+        }
+      }
+    }
   }
 
   getMaxRouteStops(): number {
@@ -417,6 +464,7 @@ export class GameSim {
       this.activeFlag = flagId;
     }
     this.pushLog(`Acquired ${def.emoji} ${def.name}!`, 'good');
+    this.checkMilestones();
     this.emit();
     return { ok: true };
   }
@@ -472,6 +520,8 @@ export class GameSim {
       staffCapacity: this.getStaffCapacity(),
       serviceCapacity: this.getServiceCapacity(),
       milestones: this.buildMilestones(),
+      unlockedAchievements: [...this.unlockedAchievements],
+      latestAchievement: this.latestAchievement ? { ...this.latestAchievement } : null,
       stats: {
         happiness: Math.round(this.stats.happiness),
         hunger: Math.round(this.stats.hunger),
@@ -916,10 +966,12 @@ export class GameSim {
     this.funds += offer.principal;
     this.debtBalance += totalOwed;
     this.debtPaymentPerLeg += offer.paymentPerLeg;
+    this.totalLoansTaken += 1;
     this.pushLog(
       `Bank Loan Approved: +$${offer.principal.toLocaleString()} cash (owe $${totalOwed.toLocaleString()} @ $${offer.paymentPerLeg}/leg).`,
       'warn'
     );
+    this.checkMilestones();
     this.emit();
     return { ok: true };
   }
@@ -1688,8 +1740,16 @@ export class GameSim {
     if (eff.clearFlag) this.flags.delete(eff.clearFlag);
     if (eff.queueEventId) this.queuedEventIds.push(eff.queueEventId);
 
+    if (
+      this.activeEvent.def.id === 'poop_cruise_norovirus' ||
+      this.activeEvent.def.id === 'poop_cruise_red_bags' ||
+      this.activeEvent.def.id === 'spontaneous_norovirus'
+    ) {
+      this.survivedOutbreak = true;
+    }
     this.pushLog(eff.logText, eff.queueEventId ? 'chaos' : 'info');
     this.activeEvent = null;
+    this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }

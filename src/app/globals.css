@@ -184,14 +184,20 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .phase-pill.docked { background: #362d18; color: var(--gold); border-color: #6d582f; }
 
 #voyage-progress-wrap {
-  display: none;
-  align-items: center;
-  width: 78px;
-  height: 7px;
-  background: #0a1017;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  overflow: hidden;
+  display: none !important;
+}
+
+.left-rail-body,
+.floating-drawer {
+  scrollbar-width: thin;
+  scrollbar-color: #324d6b transparent;
+}
+
+.need-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 58px;
 }
 #voyage-progress-fill {
   height: 100%;
@@ -407,12 +413,248 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .deck-readout strong { font-size: 0.74rem; color: #fff; }
 .deck-readout span { font-size: 0.66rem; color: var(--muted); }
 
+/* ── LIVE VOYAGE TRACKER (WHERE IS MY BOAT?) ── */
+.voyage-tracker {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 540px));
+  min-width: 280px;
+  background: rgba(13, 24, 38, 0.88);
+  border: 1px solid #304b69;
+  border-radius: 10px;
+  padding: 6px 12px 9px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 9;
+  pointer-events: none;
+}
+
+.vt-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #e8f3ff;
+  margin-bottom: 6px;
+  gap: 8px;
+}
+.vt-dest { color: var(--muted); font-weight: 600; white-space: nowrap; }
+
+.vt-lane {
+  position: relative;
+  height: 8px;
+  background: #0c1927;
+  border: 1px solid #253d56;
+  border-radius: 99px;
+}
+.vt-intl-zone {
+  position: absolute;
+  left: 22%;
+  width: 56%;
+  top: 0;
+  bottom: 0;
+  background: rgba(171, 71, 188, 0.34);
+  border-left: 1px dashed rgba(230, 138, 224, 0.7);
+  border-right: 1px dashed rgba(230, 138, 224, 0.7);
+}
+.vt-port-dot {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.vt-port-dot.start { left: 1px; }
+.vt-port-dot.end { right: 1px; background: var(--gold); }
+
+.vt-ship-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -56%);
+  font-size: 0.95rem;
+  transition: left 0.16s linear;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+}
+
+/* ── COMPACT LEFT PROGRESSION & SHIP UPGRADE RAIL ── */
+.left-rail {
+  position: fixed;
+  top: 62px;
+  left: 12px;
+  bottom: 76px;
+  width: 242px;
+  background: var(--glass);
+  border: 1px solid #2e4661;
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.left-rail.collapsed { display: none; }
+
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(46, 70, 97, 0.7);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.rail-collapse-btn {
+  padding: 2px 6px;
+  font-size: 0.68rem;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.rail-expand-fab {
+  position: fixed;
+  top: 62px;
+  left: 12px;
+  z-index: 9;
+  background: var(--glass);
+  border: 1px solid var(--accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.75rem;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.left-rail-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.rail-block {
+  background: rgba(20, 33, 49, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rail-block.gold-edge { border-color: rgba(255, 213, 79, 0.65); }
+.rail-block.accent-edge { border-color: rgba(79, 195, 247, 0.65); }
+
+.rail-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.71rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.tier-ladder {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+.tier-pip {
+  text-align: center;
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 3px 2px;
+  border-radius: 4px;
+  background: #101b28;
+  border: 1px solid #24384e;
+  color: #6b8098;
+}
+.tier-pip.done { background: #193c2b; border-color: var(--ok); color: var(--ok); }
+.tier-pip.current { background: #264866; border-color: var(--gold); color: var(--gold); }
+
+.mini-bar-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.71rem;
+  color: #cfdbe8;
+}
+.mini-progress {
+  height: 5px;
+  background: #0a121c;
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid #203347;
+}
+.mini-progress > div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+}
+
+.rail-btn-sm {
+  padding: 4px 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.ach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ach-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  background: #101b28;
+  border: 1px solid #25384d;
+  opacity: 0.45;
+  cursor: pointer;
+}
+.ach-dot.earned {
+  opacity: 1;
+  background: #2f2812;
+  border-color: var(--gold);
+  box-shadow: 0 0 8px rgba(255, 213, 79, 0.25);
+}
+
+/* ── ACHIEVEMENT CELEBRATION TOAST ── */
+.achievement-banner {
+  position: fixed;
+  top: 112px;
+  right: 16px;
+  background: linear-gradient(135deg, #2a2410 0%, #172638 100%);
+  border: 2px solid var(--gold);
+  color: #fff;
+  padding: 10px 14px;
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  z-index: 26;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+}
+.achievement-banner.visible { display: flex; }
+
 /* ── FLOATING ROOM INSPECTOR & ACTIVE TOOL PILL & LIVE TICKER ── */
 .room-inspector {
   position: fixed;
   top: 64px;
-  left: 14px;
-  width: 255px;
+  right: 14px;
+  width: 248px;
   display: none;
   background: var(--glass);
   border: 1px solid var(--gold);
@@ -429,7 +671,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .active-tool-pill {
   position: fixed;
-  top: 62px;
+  top: 112px;
   left: 50%;
   transform: translateX(-50%);
   display: none;
@@ -722,9 +964,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   .need-chip { width: 52px; }
   .phase-pill { font-size: 0.69rem; padding: 3px 6px; }
   #btn-sail, #btn-return-now { font-size: 0.74rem; padding: 5px 9px; }
-  #bottom-dock { height: 52px; gap: 5px; padding: 4px 7px; }
-  .dock-btn { min-width: 48px; height: 42px; padding: 2px 5px; }
-  .dock-lbl { font-size: 0.62rem; }
+  .left-rail { width: 214px; top: 54px; bottom: 68px; }
+  .voyage-tracker { top: 54px; min-width: 240px; }
+  #bottom-dock { height: 52px; gap: 4px; padding: 4px 6px; }
+  .dock-btn { min-width: 44px; height: 42px; padding: 2px 4px; }
+  .dock-lbl { font-size: 0.6rem; }
   .submenu-split { grid-template-columns: 1fr; }
   .live-ticker { display: none; }
 }

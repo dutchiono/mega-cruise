@@ -12,7 +12,6 @@ export function MegaCruiseApp() {
     let cancelled = false;
     let instance: { getPhaserGame: () => { destroy: (removeCanvas: boolean) => void } } | null = null;
 
-    // Dynamically import Phaser on the client only so Next.js SSR / static export never touches window/canvas.
     void import('@/core/Game')
       .then(({ Game }) => {
         if (cancelled || !containerRef.current) return;
@@ -34,12 +33,12 @@ export function MegaCruiseApp() {
 
   return (
     <>
-      {/* FULL-BLEED ISOMETRIC OCEAN & SHIP VIEWPORT */}
+      {/* FULL-BLEED ISOMETRIC OCEAN & LIVING SHIP VIEWPORT */}
       <main id="viewport">
         <div id="game-container" ref={containerRef} />
       </main>
 
-      {/* FLOATING TOP TELEMETRY BAR (click badges to open top submenus!) */}
+      {/* FLOATING TOP TELEMETRY BAR */}
       <header id="topbar">
         <div className="top-cluster">
           <span className="brand-title">MEGA CRUISE</span>
@@ -71,11 +70,7 @@ export function MegaCruiseApp() {
             <span id="top-flag-pill">⚓ HOME</span>
             <span className="caret">▾</span>
           </button>
-          <span
-            className="intl-badge"
-            id="top-intl-pill"
-            style={{ display: 'none' }}
-          >
+          <span className="intl-badge" id="top-intl-pill" style={{ display: 'none' }}>
             🌊 INTL WATERS
           </span>
         </div>
@@ -121,9 +116,9 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn subtle"
             id="top-btn-milestones"
-            title="View Milestones & Capacity Check"
+            title="View Capacity Check & Milestones"
           >
-            <span id="top-passengers">2/20 pax</span>
+            <span id="top-passengers">2/20 berths</span>
             <span id="top-rep" className="muted-sep">· Rep 5</span>
             <span className="caret">▾</span>
           </button>
@@ -146,19 +141,48 @@ export function MegaCruiseApp() {
         </div>
       </header>
 
-      {/* TOP POPOVER DRAWER (opens under top bar when clicking Shipyard / Finance / Flags / Milestones) */}
+      {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
+      <div id="voyage-tracker" className="voyage-tracker">
+        <div className="vt-head">
+          <span id="vt-status">⚓ Moored at Pier 9 Drydock</span>
+          <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
+        </div>
+        <div className="vt-lane">
+          <div className="vt-intl-zone" title="International Waters (12nm+): Offshore Casino Bonus & Pirates" />
+          <div className="vt-port-dot start" title="Pier 9 Drydock" />
+          <div className="vt-port-dot end" title="Destination Port" />
+          <div id="vt-ship-marker" className="vt-ship-marker" style={{ left: '2%' }}>🚢</div>
+        </div>
+      </div>
+
+      {/* COMPACT LEFT PROGRESSION & SHIP UPGRADE RAIL (Always shows boat upgrade path, next upgrade & achievements!) */}
+      <aside id="left-rail" className="left-rail">
+        <div className="rail-head">
+          <span>SHIP PROGRESS</span>
+          <button type="button" id="btn-toggle-rail" className="rail-collapse-btn" title="Collapse/Expand Panel">◀</button>
+        </div>
+        <div id="left-rail-body" className="left-rail-body" />
+      </aside>
+      <button type="button" id="btn-expand-rail" className="rail-expand-fab" title="Show Ship Progress Panel" style={{ display: 'none' }}>
+        ▶ Ship &amp; Goals
+      </button>
+
+      {/* TOP POPOVER DRAWER */}
       <div id="top-drawer" className="floating-drawer top-drawer" aria-hidden="true" />
 
-      {/* FLOATING SELECTED-ROOM INSPECTOR (only visible when a room is selected!) */}
+      {/* FLOATING SELECTED-ROOM INSPECTOR (top-right when a room is selected) */}
       <div id="room-inspector" className="room-inspector" aria-hidden="true" />
+
+      {/* ACHIEVEMENT UNLOCK CELEBRATION BANNER */}
+      <div id="achievement-banner" className="achievement-banner" />
 
       {/* FLOATING TOAST */}
       <div id="hud-toast" className="toast" />
 
-      {/* ACTIVE TOOL PILL (shows when dragging zones or placing walls) */}
+      {/* ACTIVE TOOL PILL */}
       <div id="active-tool-pill" className="active-tool-pill" />
 
-      {/* BOTTOM POP-UP SUBMENU (opens cleanly right above the bottom command dock!) */}
+      {/* BOTTOM POP-UP SUBMENU */}
       <div id="bottom-drawer" className="floating-drawer bottom-drawer" aria-hidden="true" />
 
       {/* FLOATING BOTTOM TYCOON COMMAND DOCK */}
@@ -219,8 +243,13 @@ export function MegaCruiseApp() {
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="unlocks">
             <span className="dock-ico">🔓</span>
-            <span className="dock-lbl">Unlocks</span>
+            <span className="dock-lbl">Upgrades</span>
             <span className="dock-badge" id="badge-unlocks" style={{ display: 'none' }} />
+          </button>
+          <button type="button" className="dock-btn" data-bottom-menu="achievements">
+            <span className="dock-ico">🏆</span>
+            <span className="dock-lbl">Awards</span>
+            <span className="dock-badge" id="badge-awards" style={{ display: 'none' }} />
           </button>
         </nav>
 
@@ -234,7 +263,7 @@ export function MegaCruiseApp() {
         </div>
       </footer>
 
-      {/* COMPACT LIVE LOG TICKER PILL (bottom-right above dock) */}
+      {/* COMPACT LIVE LOG TICKER PILL */}
       <div id="live-ticker" className="live-ticker" />
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}

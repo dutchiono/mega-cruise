@@ -1,3 +1,4 @@
+import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
@@ -20,7 +21,16 @@ import {
 
 export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
 type TopMenuId = 'shipyard' | 'finance' | 'flags' | 'milestones';
-type BottomMenuId = 'cabins' | 'food' | 'fun' | 'ops' | 'crew' | 'voyage' | 'unlocks' | 'log';
+type BottomMenuId =
+  | 'cabins'
+  | 'food'
+  | 'fun'
+  | 'ops'
+  | 'crew'
+  | 'voyage'
+  | 'unlocks'
+  | 'achievements'
+  | 'log';
 
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
   cabins: {
@@ -61,11 +71,14 @@ export class SimHud {
 
   private lastSnap: SimSnapshot | null = null;
   private lastDrawerSig = '';
+  private lastLeftRailSig = '';
   private lastInspectorSig = '';
   private lastModalKey = '';
   private lastTopLogId = -1;
+  private lastAchievementSeq = 0;
   private domTextCache = new Map<string, string>();
   private toastTimeout: number | null = null;
+  private achTimeout: number | null = null;
   private abort = new AbortController();
 
   constructor(
@@ -79,6 +92,7 @@ export class SimHud {
   dispose(): void {
     this.abort.abort();
     if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
+    if (this.achTimeout !== null) window.clearTimeout(this.achTimeout);
   }
 
   closeMenus(): boolean {
@@ -189,6 +203,15 @@ export class SimHud {
     document.getElementById('btn-speed-0')?.addEventListener('click', () => this.sim.setSpeed(0), { signal });
     document.getElementById('btn-speed-1')?.addEventListener('click', () => this.sim.setSpeed(1), { signal });
     document.getElementById('btn-speed-2')?.addEventListener('click', () => this.sim.setSpeed(2), { signal });
+
+    // Collapsible Left Progression Rail
+    const setRailCollapsed = (collapsed: boolean) => {
+      document.getElementById('left-rail')?.classList.toggle('collapsed', collapsed);
+      const fab = document.getElementById('btn-expand-rail');
+      if (fab) fab.style.display = collapsed ? 'inline-flex' : 'none';
+    };
+    document.getElementById('btn-toggle-rail')?.addEventListener('click', () => setRailCollapsed(true), { signal });
+    document.getElementById('btn-expand-rail')?.addEventListener('click', () => setRailCollapsed(false), { signal });
   }
 
   private setTextCached(id: string, text: string): void {
@@ -201,10 +224,31 @@ export class SimHud {
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
     this.renderTopBar(snap);
+    this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);
     this.renderLiveTicker(snap);
     this.renderRoomInspector(snap);
+    this.renderAchievementBanner(snap);
     this.renderModals(snap);
+
+    const railSig = JSON.stringify({
+      phase: snap.phase,
+      vessel: snap.vesselClassId,
+      hull: `${snap.hullWidth}x${snap.hullHeight}x${snap.deckCount}`,
+      cap: `${snap.capacity}/${snap.maxCapacity}`,
+      sc: snap.serviceCapacity,
+      staff: `${snap.staff.length}/${snap.staffCapacity}`,
+      funds: Math.floor(snap.funds / 10),
+      stars: snap.stars,
+      voyage: snap.voyageNumber,
+      tech: snap.unlockedTech,
+      ms: snap.milestones.filter((m) => m.completed).length,
+      ach: snap.unlockedAchievements.length,
+    });
+    if (railSig !== this.lastLeftRailSig) {
+      this.lastLeftRailSig = railSig;
+      this.renderLeftRail(snap);
+    }
 
     const deck = this.bridge.getDeckInfo();
     const drawerSig = JSON.stringify({
@@ -280,20 +324,13 @@ export class SimHud {
       let phaseText = '';
       let phaseCls = 'phase-pill drydock';
       if (snap.phase === 'drydock') {
-        const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
-        const routeNames = snap.selectedRoute.map((id) => getPortById(id)?.name ?? id).join(' → ');
-        phaseText = `DRYDOCK · ${lenLabel} → ${routeNames || 'Pick Port'}`;
+        phaseText = `DRYDOCK`;
       } else if (snap.phase === 'sailing') {
         phaseCls = 'phase-pill sailing';
-        if (snap.isPerpetualVoyage) {
-          phaseText = `∞ PERPETUAL · Day ${snap.cruiseDay}`;
-        } else {
-          const dest = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? '')?.name ?? 'At Sea';
-          phaseText = `VOYAGE #${snap.voyageNumber} · Day ${snap.cruiseDay} · ${dest}`;
-        }
+        phaseText = snap.isPerpetualVoyage ? `∞ Day ${snap.cruiseDay}` : `Day ${snap.cruiseDay}`;
       } else {
         phaseCls = 'phase-pill docked';
-        phaseText = `DOCKED · Voyage #${snap.voyageNumber}`;
+        phaseText = `DOCKED`;
       }
       this.setTextCached('top-phase-pill', phaseText);
       if (phaseEl.className !== phaseCls) phaseEl.className = phaseCls;
@@ -379,6 +416,12 @@ export class SimHud {
       this.setTextCached('badge-crew', `${snap.staff.length}/${snap.staffCapacity}`);
     }
 
+    const aBadge = document.getElementById('badge-awards');
+    if (aBadge) {
+      aBadge.style.display = 'inline-flex';
+      this.setTextCached('badge-awards', `${snap.unlockedAchievements.length}/${ACHIEVEMENT_CATALOG.length}`);
+    }
+
     // Active tool floating indicator pill (shows when actively zoning, placing walls, or clearing)
     const pill = document.getElementById('active-tool-pill');
     if (pill) {
@@ -405,6 +448,190 @@ export class SimHud {
         pill.className = 'active-tool-pill';
       }
     }
+  }
+
+  private renderVoyageTracker(snap: SimSnapshot): void {
+    const marker = document.getElementById('vt-ship-marker');
+    const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
+    const destName = destPort?.name ?? 'Bait Bay';
+    const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
+
+    if (snap.phase === 'drydock') {
+      this.setTextCached('vt-status', '⚓ Moored at Pier 9 Drydock');
+      this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
+      if (marker) marker.style.left = '3%';
+      return;
+    }
+
+    if (snap.phase === 'docked') {
+      this.setTextCached('vt-status', `🏁 Returned to Pier 9 · Voyage #${snap.voyageNumber}`);
+      this.setTextCached('vt-dest', 'Review Debrief');
+      if (marker) marker.style.left = '97%';
+      return;
+    }
+
+    // Actively sailing!
+    const pct = Math.round(snap.legProgress * 100);
+    const leftPct = Math.max(4, Math.min(96, 4 + snap.legProgress * 92));
+    if (marker) marker.style.left = `${leftPct.toFixed(1)}%`;
+
+    if (snap.isPerpetualVoyage) {
+      this.setTextCached('vt-status', `🌊 OPEN SEA · ∞ Perpetual Casino (Day ${snap.cruiseDay})`);
+      this.setTextCached('vt-dest', `${snap.passengers} trapped guests · ${pct}%`);
+    } else if (snap.inInternationalWaters) {
+      this.setTextCached('vt-status', `🌊 International Waters (12nm+) · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+    } else if (snap.legProgress < 0.22) {
+      this.setTextCached('vt-status', `⛵ Departing Pier 9 · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+    } else {
+      this.setTextCached('vt-status', `⚓ Approaching ${destName} · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `${pct}% complete`);
+    }
+  }
+
+  private renderAchievementBanner(snap: SimSnapshot): void {
+    const latest = snap.latestAchievement;
+    if (!latest || latest.seq <= this.lastAchievementSeq) return;
+    this.lastAchievementSeq = latest.seq;
+    const el = document.getElementById('achievement-banner');
+    if (!el) return;
+    el.innerHTML = `
+      <div style="font-size:0.68rem;color:#ffd54f;font-weight:800;letter-spacing:0.08em;">🏆 ACHIEVEMENT UNLOCKED</div>
+      <div><strong>${latest.icon} ${latest.title}</strong> <span style="color:#6bcf8e;font-weight:700;">+$${latest.rewardFunds}</span></div>
+    `;
+    el.className = 'achievement-banner visible';
+    if (this.achTimeout !== null) window.clearTimeout(this.achTimeout);
+    this.achTimeout = window.setTimeout(() => {
+      el.className = 'achievement-banner';
+    }, 4500);
+  }
+
+  private renderLeftRail(snap: SimSnapshot): void {
+    const body = document.getElementById('left-rail-body');
+    if (!body) return;
+
+    const inDrydock = snap.phase === 'drydock';
+    const v = VESSEL_CLASSES[snap.vesselClassId];
+    const nextIdx = VESSEL_ORDER.indexOf(snap.vesselClassId) + 1;
+    const nextV = nextIdx < VESSEL_ORDER.length ? VESSEL_CLASSES[VESSEL_ORDER[nextIdx]] : null;
+    const hullMaxed = snap.hullWidth >= v.maxWidth && snap.hullHeight >= v.maxHeight;
+    const decksMaxed = snap.deckCount >= v.maxDecks;
+    const canWiden = inDrydock && !hullMaxed && snap.funds >= v.widenHullCost;
+    const canStamp = inDrydock && !decksMaxed && snap.funds >= v.stampDeckCost;
+
+    const tierLabels = ['1.Bucket', '2.Ferry', '3.Liner', '4.Mega'];
+    const ladderHtml = VESSEL_ORDER.map((id, i) => {
+      const cls =
+        i < nextIdx - 1 ? 'done' : id === snap.vesselClassId ? 'current' : '';
+      return `<div class="tier-pip ${cls}">${tierLabels[i]}</div>`;
+    }).join('');
+
+    const hullPct = Math.round(((snap.hullWidth * snap.hullHeight) / (v.maxWidth * v.maxHeight)) * 100);
+    const berthPct = Math.round((snap.capacity / Math.max(1, v.maxCapacity)) * 100);
+
+    const nextVesselBtn = nextV
+      ? (() => {
+          const net = Math.max(0, nextV.purchaseCost - v.tradeInValue);
+          const reqOk = snap.stars >= nextV.minStars && snap.voyageNumber >= nextV.minVoyages;
+          const canBuy = inDrydock && reqOk && snap.funds >= net;
+          return `
+            <button type="button" class="primary-btn rail-btn-sm" data-upgrade-vessel="${nextV.id}" ${!canBuy ? 'disabled' : ''}>
+              ${!reqOk ? `Next: ${nextV.name} (${nextV.minStars}★/${nextV.minVoyages}v)` : `Upgrade → ${nextV.name} ($${net.toLocaleString()})`}
+            </button>`;
+        })()
+      : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
+
+    // Next Milestone + Next Available Tech Upgrade
+    const nextMs = snap.milestones.find((m) => !m.completed);
+    const nextTech = TECH_CATALOG.find(
+      (t) =>
+        !snap.unlockedTech.includes(t.id) &&
+        snap.voyageNumber >= t.minVoyages &&
+        snap.stars >= t.minStars
+    );
+    const nextUpgradeHtml = nextTech
+      ? `
+        <div class="rail-block accent-edge">
+          <div class="rail-title">
+            <span>Next Upgrade</span>
+            <span class="price">$${nextTech.cost}</span>
+          </div>
+          <div style="font-size:0.78rem;font-weight:700;">${nextTech.name}</div>
+          <div class="card-sub">${nextTech.unlocksText}</div>
+          <div class="row">
+            <button type="button" class="primary-btn rail-btn-sm" style="flex:1;" data-unlock-tech="${nextTech.id}" ${snap.funds < nextTech.cost ? 'disabled' : ''}>
+              ${snap.funds >= nextTech.cost ? `Unlock ($${nextTech.cost})` : `Need $${nextTech.cost}`}
+            </button>
+            <button type="button" class="rail-btn-sm" data-open-bottom="unlocks">All</button>
+          </div>
+        </div>`
+      : '';
+
+    const sc = snap.serviceCapacity;
+    const capTarget = Math.max(1, snap.capacity);
+
+    const achDots = ACHIEVEMENT_CATALOG.map((a) => {
+      const earned = snap.unlockedAchievements.includes(a.id);
+      return `<button type="button" class="ach-dot ${earned ? 'earned' : ''}" data-open-bottom="achievements" title="${a.title}: ${a.description} (${earned ? 'Unlocked!' : `+$${a.rewardFunds}`})">${a.icon}</button>`;
+    }).join('');
+
+    body.innerHTML = `
+      <div class="rail-block gold-edge">
+        <div class="rail-title">
+          <span>Boat Upgrade Path</span>
+          <span style="color:#ffd54f;">Class ${v.tier}/4</span>
+        </div>
+        <div class="tier-ladder">${ladderHtml}</div>
+        <div class="mini-bar-row"><span>Hull Footprint</span><strong>${snap.hullWidth}×${snap.hullHeight} / ${v.maxWidth}×${v.maxHeight}</strong></div>
+        <div class="mini-progress"><div style="width:${Math.min(100, hullPct)}%"></div></div>
+        <div class="mini-bar-row"><span>Decks · Berths</span><strong>${snap.deckCount}/${v.maxDecks}d · ${snap.capacity}/${v.maxCapacity}p</strong></div>
+        <div class="mini-progress"><div style="width:${Math.min(100, berthPct)}%"></div></div>
+        <div class="row">
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>${hullMaxed ? 'Hull Max' : `Widen $${v.widenHullCost}`}</button>
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost}`}</button>
+        </div>
+        ${nextVesselBtn}
+        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Always available if you need cash!">🏦 Quick Loan +$1,500</button>
+      </div>
+
+      ${
+        nextMs
+          ? `<div class="rail-block">
+              <div class="rail-title">
+                <span>Current Goal</span>
+                <span class="price">+$${nextMs.rewardFunds}</span>
+              </div>
+              <div style="font-size:0.79rem;font-weight:700;">${nextMs.title}</div>
+              <div class="card-sub">${nextMs.detail}</div>
+            </div>`
+          : ''
+      }
+
+      ${nextUpgradeHtml}
+
+      <div class="rail-block">
+        <div class="rail-title">
+          <span>Capacity Balance</span>
+          <span>Crew ${snap.staff.length}/${snap.staffCapacity}</span>
+        </div>
+        <div class="card-meta">
+          Food <strong style="color:${sc.food < capTarget ? '#ffb74d' : '#6bcf8e'}">${sc.food}/${snap.capacity}</strong> ·
+          Fun <strong style="color:${sc.fun < capTarget ? '#ffb74d' : '#6bcf8e'}">${sc.fun}/${snap.capacity}</strong> ·
+          Heads <strong style="color:${sc.utility < capTarget ? '#ef6c6c' : '#6bcf8e'}">${sc.utility}/${snap.capacity}</strong>
+        </div>
+      </div>
+
+      <div class="rail-block">
+        <div class="rail-title">
+          <span>Achievements</span>
+          <span style="color:#ffd54f;">${snap.unlockedAchievements.length}/${ACHIEVEMENT_CATALOG.length}</span>
+        </div>
+        <div class="ach-strip">${achDots}</div>
+      </div>
+    `;
+
+    this.bindDrawerHandlers(body, snap);
   }
 
   private renderLiveTicker(snap: SimSnapshot): void {
@@ -992,8 +1219,31 @@ export class SimHud {
       return `
         <div class="drawer-header">
           <div>
-            <h3>Progression Unlocks & Tech Tree</h3>
+            <h3>Progression Upgrades & Tech Tree</h3>
             <p class="drawer-sub">Unlock rooms, culinary crew, casino dealers, Smart Manager, and false-flag gear as you grow!</p>
+          </div>
+          <button type="button" class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="submenu-grid wide">${cards}</div>`;
+    }
+
+    if (menu === 'achievements') {
+      const cards = ACHIEVEMENT_CATALOG.map((ach) => {
+        const earned = snap.unlockedAchievements.includes(ach.id);
+        return `
+          <div class="card ${earned ? 'owned' : ''}">
+            <div class="card-head">
+              <strong>${ach.icon} ${ach.title}</strong>
+              <span class="${earned ? 'pill ok-pill' : 'price'}">${earned ? 'UNLOCKED' : `+$${ach.rewardFunds}`}</span>
+            </div>
+            <div class="card-sub">${ach.description}</div>
+          </div>`;
+      }).join('');
+      return `
+        <div class="drawer-header">
+          <div>
+            <h3>Cruise Achievements (${snap.unlockedAchievements.length} / ${ACHIEVEMENT_CATALOG.length})</h3>
+            <p class="drawer-sub">Earn cash bonuses & bragging rights as you expand from a coastal bucket to an endless floating casino!</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1017,6 +1267,9 @@ export class SimHud {
 
   private bindDrawerHandlers(container: HTMLElement, snap: SimSnapshot): void {
     container.querySelector('[data-close-drawer]')?.addEventListener('click', () => this.closeMenus());
+    container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
+    });
 
     container.querySelectorAll<HTMLElement>('[data-build-room]').forEach((btn) => {
       btn.addEventListener('click', () => {

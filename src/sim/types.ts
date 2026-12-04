@@ -68,6 +68,14 @@ export interface MilestoneProgress {
   completed: boolean;
 }
 
+export interface AchievementDef {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  rewardFunds: number;
+}
+
 export type FlagId = 'domestic' | 'tax_haven' | 'sealand_offshore' | 'false_cargo';
 
 export type CruiseLengthId = 'day_trip' | 'weekend' | 'week_liner' | 'perpetual';
@@ -364,6 +372,8 @@ export interface SimSnapshot {
     medical: number;
   };
   milestones: MilestoneProgress[];
+  unlockedAchievements: string[];
+  latestAchievement: { id: string; title: string; icon: string; rewardFunds: number; seq: number } | null;
   stats: PassengerStats;
   smartManagerUnlocked: boolean;
   smartManagerEnabled: boolean;

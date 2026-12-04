@@ -7,6 +7,7 @@ import { RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
+import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 import { isoToScreen } from '@/utils/isometric';
 
@@ -29,6 +30,7 @@ export class ShipDeckScene extends Phaser.Scene {
   private roomLabelsById = new Map<string, Phaser.GameObjects.Text>();
   private lastRoomRenderSig = '';
   private cameraController!: CameraController;
+  private lifeRenderer!: ShipLifeRenderer;
 
   private gridOffsetX = 0;
   private gridOffsetY = 0;
@@ -65,6 +67,7 @@ export class ShipDeckScene extends Phaser.Scene {
     this.roomGraphics = this.add.graphics().setDepth(2);
     this.selectGraphics = this.add.graphics().setDepth(4);
     this.hoverGraphics = this.add.graphics().setDepth(5);
+    this.lifeRenderer = new ShipLifeRenderer(this);
 
     this.sim = new GameSim({
       onResizeFootprint: (w, h) => {
@@ -132,12 +135,23 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
-    this.sim.tick(delta / 1000);
+    const dtSec = delta / 1000;
+    this.sim.tick(dtSec);
+    const snap = this.sim.getSnapshot();
+    this.lifeRenderer?.update(
+      dtSec,
+      snap,
+      this.deckManager.getActiveDeck(),
+      this.deckManager.getWidth(),
+      this.deckManager.getHeight(),
+      this.gridOffsetX,
+      this.gridOffsetY
+    );
     // Refresh room cleanliness bars / broken alerts ~4x/sec while sailing
     this.roomRedrawAccum += delta;
     if (this.roomRedrawAccum >= 250) {
       this.roomRedrawAccum = 0;
-      if (this.sim.getSnapshot().phase === 'sailing') {
+      if (snap.phase === 'sailing') {
         this.redrawRooms();
       }
     }
@@ -147,6 +161,7 @@ export class ShipDeckScene extends Phaser.Scene {
     this.keyAbort?.abort();
     this.keyAbort = null;
     this.hud?.dispose();
+    this.lifeRenderer?.destroy();
     this.cameraController?.dispose();
     this.input?.off('pointerdown', this.onPointerDown);
     this.input?.off('pointerup', this.onPointerUp);
@@ -229,8 +244,10 @@ export class ShipDeckScene extends Phaser.Scene {
     const midY = (first.y + last.y) / 2;
     const viewW = this.scale.width || GAME_CONFIG.width;
     const viewH = this.scale.height || GAME_CONFIG.height;
-    this.gridOffsetX = viewW / 2 - midX;
-    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT * 0.5;
+    // Slight offset right to balance the compact Left Command Rail
+    this.gridOffsetX = viewW / 2 - midX + 85;
+    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT * 0.4;
+    this.lifeRenderer?.invalidateHull();
   }
 
   private redraw(): void {
