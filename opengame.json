@@ -1,0 +1,12 @@
+{
+  "title": "Mega Cruise",
+  "tagline": "Build a tiny coastal ferry into a chaotic multi-deck Mega-Cruise floating casino.",
+  "description": "Start on a cramped coastal ferry and expand deck by deck into a towering Mega-Cruise liner. Zone cabins, staff quarters, restaurants, pools and theaters, balance unlimited bank loans, fly false flags in international waters, and survive 34 absurd maritime disasters.",
+  "kind": "game",
+  "build": {
+    "command": "npm run build",
+    "output": "out"
+  },
+  "controls": ["mouse", "keyboard"],
+  "players": "single"
+}

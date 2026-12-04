@@ -1,4 +1,4 @@
-import Phaser from 'phaser';
+import * as Phaser from 'phaser';
 import {
   DEFAULT_DECK_COUNT,
   DEFAULT_DECK_HEIGHT,
@@ -74,19 +74,29 @@ export class ShipDeckScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown);
     this.input.on('pointermove', this.onPointerMove);
     this.input.keyboard?.on('keydown-ESC', this.onEscape);
+    this.scale.on('resize', this.onResize);
 
     this.wireDomUi();
     this.syncHud();
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+    (window as unknown as { og?: { ready?: () => void } }).og?.ready?.();
   }
 
-  shutdown(): void {
+  private readonly onResize = (): void => {
+    this.centerGrid();
+    this.redraw();
+  };
+
+  private readonly cleanup = (): void => {
     this.domAbort?.abort();
     this.domAbort = null;
     this.cameraController?.dispose();
-    this.input.off('pointerdown', this.onPointerDown);
-    this.input.off('pointermove', this.onPointerMove);
-    this.input.keyboard?.off('keydown-ESC', this.onEscape);
-  }
+    this.input?.off('pointerdown', this.onPointerDown);
+    this.input?.off('pointermove', this.onPointerMove);
+    this.input?.keyboard?.off('keydown-ESC', this.onEscape);
+    this.scale?.off('resize', this.onResize);
+  };
 
   private centerGrid(): void {
     const w = this.deckManager.getWidth();
@@ -95,8 +105,10 @@ export class ShipDeckScene extends Phaser.Scene {
     const last = isoToScreen(w - 1, h - 1);
     const midX = (first.x + last.x) / 2;
     const midY = (first.y + last.y) / 2;
-    this.gridOffsetX = GAME_CONFIG.width / 2 - midX;
-    this.gridOffsetY = GAME_CONFIG.height / 2 - midY - TILE_HEIGHT;
+    const viewW = this.scale.width || GAME_CONFIG.width;
+    const viewH = this.scale.height || GAME_CONFIG.height;
+    this.gridOffsetX = viewW / 2 - midX;
+    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT;
   }
 
   private redraw(): void {

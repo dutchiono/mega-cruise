@@ -2,7 +2,13 @@
 node_modules/
 
 # Build output
+.next/
+out/
 dist/
+next-env.d.ts
+*.tsbuildinfo
+.opengame/
+.agents/
 
 # Environment variables
 .env
