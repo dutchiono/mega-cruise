@@ -861,12 +861,14 @@ export class ShipLifeRenderer {
     height: number,
     findPath?: TilePathFinder
   ): void {
+    void roomsOnDeck;
     const activeIds = new Set<string>();
 
     for (const member of snap.staff) {
       const roomId = member.assignedRoomId ?? member.activeRoomId;
-      const targetRoom = roomsOnDeck.find((r) => r.id === roomId) ?? roomsOnDeck[0];
-      if (!targetRoom) continue;
+      // Stay on the staff member's assigned deck — never fall back onto rooms on the viewed Z.
+      const targetRoom = roomId ? snap.rooms.find((r) => r.id === roomId) : undefined;
+      if (!targetRoom || targetRoom.cells.length === 0 || targetRoom.z !== activeDeck) continue;
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);

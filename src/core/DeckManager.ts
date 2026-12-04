@@ -168,6 +168,20 @@ export class DeckManager {
     return this.allWallKeys(x, y, edge).some((k) => map.has(k));
   }
 
+  /**
+   * True when an orthogonal neighboring cell pair is separated by a wall.
+   * (dx,dy) must be a unit step: (±1,0) or (0,±1).
+   */
+  hasWallBetween(x: number, y: number, nx: number, ny: number, z = this.activeDeck): boolean {
+    const dx = nx - x;
+    const dy = ny - y;
+    if (dx === 1 && dy === 0) return this.hasWall(x, y, 1, z);
+    if (dx === -1 && dy === 0) return this.hasWall(x, y, 3, z);
+    if (dx === 0 && dy === 1) return this.hasWall(x, y, 2, z);
+    if (dx === 0 && dy === -1) return this.hasWall(x, y, 0, z);
+    return false;
+  }
+
   toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y);
     const map = this.walls[z];

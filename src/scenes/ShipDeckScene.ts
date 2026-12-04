@@ -66,6 +66,10 @@ export class ShipDeckScene extends Phaser.Scene {
   /** Drag-to-zone rectangle endpoints when toolMode === 'build'. */
   private zoneDragStart: { x: number; y: number } | null = null;
   private zoneDragEnd: { x: number; y: number } | null = null;
+  /** Clear tool: drag across cells; each room is removed once for the whole gesture. */
+  private demolishDragging = false;
+  private demolishedRoomIds = new Set<string>();
+  private demolishedWallKeys = new Set<string>();
   /** First click of Michael's two-click orthogonal wall placement; null when idle. */
   private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
   private wallPreviewEnd: { x: number; y: number } | null = null;
@@ -117,6 +121,7 @@ export class ShipDeckScene extends Phaser.Scene {
       hasInteriorWallInRect: (x0, y0, x1, y1, z) =>
         this.deckManager.hasInteriorWallInRect({ x0, y0, x1, y1 }, z),
       hasWall: (x, y, edge, z) => this.deckManager.hasWall(x, y, edge, z),
+      hasWallBetween: (x, y, nx, ny, z) => this.deckManager.hasWallBetween(x, y, nx, ny, z),
       evaluateHallwayConnectivity: (roomsOnDeck, z) =>
         this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
       onSaveRequested: () => this.scheduleSave(),
@@ -156,8 +161,13 @@ export class ShipDeckScene extends Phaser.Scene {
         this.toolMode = mode;
         if (roomType) this.buildRoomType = roomType;
         this.cancelWallPlacement();
+        this.cancelDemolishDrag();
+        // Drop sticky yellow cell highlight when leaving Select / after any tool switch.
+        this.selectedCell = null;
         this.hoveredEdge = null;
+        this.redrawSelection();
         this.redrawHover();
+        this.hud.forceRefresh();
       },
       getSelectedCell: () => this.selectedCell,
       getOverlayMode: () => this.overlayMode,
@@ -260,8 +270,12 @@ export class ShipDeckScene extends Phaser.Scene {
             this.toolMode = 'select';
             this.zoneDragStart = null;
             this.zoneDragEnd = null;
+            this.cancelDemolishDrag();
+            this.selectedCell = null;
             this.hud.setToolState('select');
+            this.redrawSelection();
             this.redrawHover();
+            this.hud.forceRefresh();
           }
         } else if (key === ' ') {
           const snap = this.sim.getSnapshot();
@@ -906,12 +920,15 @@ export class ShipDeckScene extends Phaser.Scene {
         this.zoneDragEnd = null;
         this.redrawHover();
       }
+      if (this.demolishDragging) {
+        this.cancelDemolishDrag();
+        this.redrawHover();
+      }
       return;
     }
     if (!pointer.leftButtonDown()) return;
 
     this.updateHover(pointer);
-    const z = this.deckManager.getActiveDeck();
 
     if (this.toolMode === 'wall') {
       const shiftHeld = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
@@ -938,29 +955,10 @@ export class ShipDeckScene extends Phaser.Scene {
     }
 
     if (this.toolMode === 'demolish') {
-      if (
-        this.hoveredEdge &&
-        this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)
-      ) {
-        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
-        this.hoveredEdge = null;
-        this.redrawWalls();
-        this.sim.notifyLayoutChanged();
-        this.redrawRooms(true);
-        this.redrawOverlay();
-        this.redrawHover();
-        soundFx.playDemolish();
-        return;
-      }
-      if (this.hoveredCell) {
-        const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
-        if (!res.ok && res.message) this.hud.showToast(res.message, 'err');
-        else {
-          this.redrawRooms(true);
-          this.redrawOverlay();
-          soundFx.playDemolish();
-        }
-      }
+      this.demolishDragging = true;
+      this.demolishedRoomIds.clear();
+      this.demolishedWallKeys.clear();
+      this.applyDemolishAtPointer();
       return;
     }
 
@@ -972,6 +970,12 @@ export class ShipDeckScene extends Phaser.Scene {
   };
 
   private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (this.demolishDragging) {
+      this.cancelDemolishDrag();
+      this.redrawHover();
+      return;
+    }
+
     if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
       const z = this.deckManager.getActiveDeck();
       const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
@@ -998,10 +1002,12 @@ export class ShipDeckScene extends Phaser.Scene {
       if (!res.ok && res.message) {
         this.hud.showToast(res.message, 'err');
       } else {
-        this.selectedCell = { ...this.zoneDragStart };
+        // Placement done — never leave a sticky yellow cell highlight behind.
+        this.selectedCell = null;
         this.redrawRooms(true);
         this.redrawOverlay();
         this.redrawSelection();
+        this.hud.forceRefresh();
         soundFx.playBuild();
       }
       this.zoneDragStart = null;
@@ -1023,7 +1029,58 @@ export class ShipDeckScene extends Phaser.Scene {
         this.redrawHover();
       }
     }
+    if (this.toolMode === 'demolish' && this.demolishDragging && pointer.isDown) {
+      this.applyDemolishAtPointer();
+    }
   };
+
+  /** Clear tool: remove whole rooms (once each) and walls under the pointer while dragging. */
+  private applyDemolishAtPointer(): void {
+    const z = this.deckManager.getActiveDeck();
+    let changed = false;
+
+    if (
+      this.hoveredEdge &&
+      this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)
+    ) {
+      const wk = `${this.hoveredEdge.x},${this.hoveredEdge.y},${this.hoveredEdge.edge},${z}`;
+      if (!this.demolishedWallKeys.has(wk)) {
+        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        this.demolishedWallKeys.add(wk);
+        changed = true;
+      }
+    }
+
+    if (this.hoveredCell) {
+      const room = this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z);
+      if (room && !this.demolishedRoomIds.has(room.id)) {
+        const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
+        if (res.ok && res.roomId) {
+          this.demolishedRoomIds.add(res.roomId);
+          changed = true;
+        } else if (!res.ok && res.message && this.demolishedRoomIds.size === 0 && this.demolishedWallKeys.size === 0) {
+          this.hud.showToast(res.message, 'err');
+        }
+      }
+    }
+
+    if (changed) {
+      this.selectedCell = null;
+      this.redrawWalls();
+      this.sim.notifyLayoutChanged();
+      this.redrawRooms(true);
+      this.redrawOverlay();
+      this.redrawSelection();
+      this.redrawHover();
+      soundFx.playDemolish();
+    }
+  }
+
+  private cancelDemolishDrag(): void {
+    this.demolishDragging = false;
+    this.demolishedRoomIds.clear();
+    this.demolishedWallKeys.clear();
+  }
 
   private handleWallClick(): void {
     if (!this.wallStart) {
@@ -1217,5 +1274,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.hoveredEdge = null;
     this.zoneDragStart = null;
     this.zoneDragEnd = null;
+    this.cancelDemolishDrag();
   }
 }
