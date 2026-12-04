@@ -1,4 +1,4 @@
-import Phaser from 'phaser';
+import * as Phaser from 'phaser';
 import { TILE_WIDTH, TILE_HEIGHT, WALL_HEIGHT_PX } from '@/config/game.config';
 import { getIsometricTilePoints } from '@/utils/isometric';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
