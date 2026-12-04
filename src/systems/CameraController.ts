@@ -1,0 +1,75 @@
+import Phaser from 'phaser';
+
+/**
+ * Right-drag pan + wheel zoom.
+ * Ported from parking-lot-tycoon `GridEditorController` camera subset.
+ */
+export class CameraController {
+  private isDragging = false;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private cameraStartX = 0;
+  private cameraStartY = 0;
+  private readonly minZoom = 0.5;
+  private readonly maxZoom = 2.0;
+  private readonly zoomStep = 0.1;
+
+  constructor(
+    private readonly getCamera: () => Phaser.Cameras.Scene2D.Camera,
+    private readonly getInput: () => Phaser.Input.InputPlugin
+  ) {}
+
+  init(): void {
+    const input = this.getInput();
+    input.on('pointerdown', this.onPointerDown);
+    input.on('pointerup', this.onPointerUp);
+    input.on('pointermove', this.onPointerMove);
+    input.on('wheel', this.onWheel);
+  }
+
+  dispose(): void {
+    const input = this.getInput();
+    input.off('pointerdown', this.onPointerDown);
+    input.off('pointerup', this.onPointerUp);
+    input.off('pointermove', this.onPointerMove);
+    input.off('wheel', this.onWheel);
+  }
+
+  isPanning(): boolean {
+    return this.isDragging;
+  }
+
+  private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
+    if (!pointer.rightButtonDown()) return;
+    const camera = this.getCamera();
+    this.isDragging = true;
+    this.dragStartX = pointer.x;
+    this.dragStartY = pointer.y;
+    this.cameraStartX = camera.scrollX;
+    this.cameraStartY = camera.scrollY;
+  };
+
+  private readonly onPointerUp = (): void => {
+    this.isDragging = false;
+  };
+
+  private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
+    if (!this.isDragging || !pointer.rightButtonDown()) return;
+    const camera = this.getCamera();
+    const deltaX = pointer.x - this.dragStartX;
+    const deltaY = pointer.y - this.dragStartY;
+    camera.setScroll(this.cameraStartX - deltaX, this.cameraStartY - deltaY);
+  };
+
+  private readonly onWheel = (
+    _p: Phaser.Input.Pointer,
+    _g: Phaser.GameObjects.GameObject[],
+    _dx: number,
+    deltaY: number,
+    _dz: number
+  ): void => {
+    const camera = this.getCamera();
+    const zoomDelta = deltaY > 0 ? -this.zoomStep : this.zoomStep;
+    camera.setZoom(Phaser.Math.Clamp(camera.zoom + zoomDelta, this.minZoom, this.maxZoom));
+  };
+}
