@@ -41,6 +41,22 @@ export interface TierUnlockDef {
   unlocks: string[];
 }
 
+export type OverlayMode = 'normal' | 'view' | 'noise' | 'hygiene' | 'flow';
+
+export interface RoomEnvInfo {
+  roomId: string;
+  hasOceanView: boolean;
+  oceanViewScore: number;
+  /** Extra % Cabin ticket fare earned from hull Ocean View (+25%..+45%). */
+  fareViewBonusPct: number;
+  /** Average Noise dB inside this room (44+ dB disturbs Passenger Cabins). */
+  noiseDb: number;
+  isNoisy: boolean;
+  /** Average Hygiene/Freshness (0..100). */
+  hygieneScore: number;
+  isSmelly: boolean;
+}
+
 export interface HallwayReport {
   gangwayCell: { x: number; y: number };
   connectedRoomIds: string[];
@@ -438,6 +454,7 @@ export interface SimSnapshot {
   nextStarRep: number | null;
   hallwayReport: HallwayReport;
   roomStaffing: Record<string, RoomStaffingInfo>;
+  roomEnv: Record<string, RoomEnvInfo>;
   projectedPL: ProjectedVoyagePL;
   vesselClassId: VesselClassId;
   shipClassName: string;
@@ -482,6 +499,7 @@ export interface SimSnapshot {
   completedRefits: string[];
   activeEvent: ActiveEvent | null;
   lastSummary: VoyageSummary | null;
+  voyageHistory: VoyageSummary[];
   logs: LogEntry[];
   activeFlags: string[];
 }

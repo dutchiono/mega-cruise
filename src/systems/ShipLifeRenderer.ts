@@ -9,12 +9,21 @@ import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomInstance, SimSnapshot, StaffRole } from '@/sim/types';
 import { isoToScreen } from '@/utils/isometric';
 
+export type TilePathFinder = (
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  z: number
+) => { x: number; y: number }[];
+
 interface PassengerAgent {
   active: boolean;
   gx: number;
   gy: number;
   targetX: number;
   targetY: number;
+  path: { x: number; y: number }[];
   targetRoomId: string | null;
   waitSec: number;
   speed: number;
@@ -29,6 +38,8 @@ interface CrewAgent {
   gy: number;
   targetX: number;
   targetY: number;
+  path: { x: number; y: number }[];
+  lastTargetKey: string;
   phaseOffset: number;
 }
 
@@ -89,6 +100,7 @@ export class ShipLifeRenderer {
         gy: 0.5,
         targetX: 0.5,
         targetY: 0.5,
+        path: [],
         targetRoomId: null,
         waitSec: 0,
         speed: 1.05 + (i % 5) * 0.14,
@@ -136,7 +148,8 @@ export class ShipLifeRenderer {
     height: number,
     offsetX: number,
     activeOffsetY: number,
-    baseOffsetY: number
+    baseOffsetY: number,
+    findPath?: TilePathFinder
   ): void {
     const dt = Math.min(rawDtSec, 0.1);
     const isSailing = snap.phase === 'sailing';
@@ -160,10 +173,20 @@ export class ShipLifeRenderer {
     // 2. Animated ocean swells, bow spray & stern wake — ALWAYS anchored at Deck 0 waterline!
     this.drawOceanAndWake(width, height, offsetX, baseOffsetY, isSailing, snap.inInternationalWaters);
 
-    // 3. Simulate & draw walking passengers + uniformed crew on the active deck's elevation
+    // 3. Simulate & draw walking passengers + uniformed crew on the active deck's elevation (wall-aware!)
     const roomsOnDeck = snap.rooms.filter((r) => r.z === activeDeck);
-    this.updatePassengers(dt * (simSpeed || 0.2), snap, roomsOnDeck, width, height, offsetX, activeOffsetY);
-    this.updateCrew(dt * (simSpeed || 0.2), snap, roomsOnDeck, width, height);
+    this.updatePassengers(
+      dt * (simSpeed || 0.2),
+      snap,
+      activeDeck,
+      roomsOnDeck,
+      width,
+      height,
+      offsetX,
+      activeOffsetY,
+      findPath
+    );
+    this.updateCrew(dt * (simSpeed || 0.2), snap, activeDeck, roomsOnDeck, width, height, findPath);
     this.drawAgentsAndEffects(roomsOnDeck, offsetX, activeOffsetY);
 
     // 4. Update pooled floating cash/emote pops
@@ -645,11 +668,13 @@ export class ShipLifeRenderer {
   private updatePassengers(
     dt: number,
     snap: SimSnapshot,
+    activeDeck: number,
     roomsOnDeck: RoomInstance[],
     width: number,
     height: number,
     offsetX: number,
-    offsetY: number
+    offsetY: number,
+    findPath?: TilePathFinder
   ): void {
     // Only spawn walking passengers when actually sailing with boarded guests (empty boat = empty deck!)
     const targetCount =
@@ -663,16 +688,24 @@ export class ShipLifeRenderer {
       const p = this.passengers[i];
       if (i >= targetCount) {
         p.active = false;
+        p.path.length = 0;
         continue;
       }
 
       if (!p.active) {
         p.active = true;
-        const startRoom = roomsOnDeck[i % Math.max(1, roomsOnDeck.length)];
-        const startCell = startRoom?.cells[0];
-        p.gx = startCell ? startCell.x + 0.1 : Math.random() * Math.max(1, width - 1);
-        p.gy = startCell ? startCell.y + 0.1 : Math.random() * Math.max(1, height - 1);
-        this.assignNextPassengerTarget(p, roomsOnDeck, width, height);
+        // Spawn cleanly at the Gangway/Stairs or a room on the active deck
+        const gw = snap.hallwayReport.gangwayCell;
+        if (roomsOnDeck.length === 0 || i % 2 === 0) {
+          p.gx = gw.x;
+          p.gy = gw.y;
+        } else {
+          const startRoom = roomsOnDeck[i % roomsOnDeck.length];
+          const startCell = startRoom.cells[0];
+          p.gx = startCell.x;
+          p.gy = startCell.y;
+        }
+        this.assignNextPassengerTarget(p, activeDeck, roomsOnDeck, width, height, findPath);
       }
 
       if (p.waitSec > 0) {
@@ -683,11 +716,12 @@ export class ShipLifeRenderer {
             const room = roomsOnDeck.find((r) => r.id === p.targetRoomId);
             if (room) {
               const def = ROOM_CATALOG[room.typeId];
+              const st = snap.roomStaffing[room.id];
               const scr = isoToScreen(p.gx, p.gy);
               if (snap.stats.health < 40 && Math.random() < 0.45) {
                 this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, '🤢', '#ff8a80');
-              } else if (def.spendPerGuest > 0 && !room.broken) {
-                const amt = Math.max(8, Math.round(def.spendPerGuest * 0.55));
+              } else if (def.spendPerGuest > 0 && !room.broken && (st?.multiplier ?? 1) > 0) {
+                const amt = Math.max(8, Math.round(def.spendPerGuest * 0.55 * (st?.multiplier ?? 1)));
                 this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, `+$${amt}`, '#6bcf8e');
               } else if (def.category === 'food') {
                 this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, '🌭', '#ffd54f');
@@ -697,18 +731,25 @@ export class ShipLifeRenderer {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, roomsOnDeck, width, height);
+          this.assignNextPassengerTarget(p, activeDeck, roomsOnDeck, width, height, findPath);
         }
         continue;
       }
 
-      const dx = p.targetX - p.gx;
-      const dy = p.targetY - p.gy;
+      // Walk along wall-aware BFS waypoints so passengers use hallways & doorways!
+      const wp = p.path.length > 0 ? p.path[0] : { x: p.targetX, y: p.targetY };
+      const dx = wp.x - p.gx;
+      const dy = wp.y - p.gy;
       const dist = Math.hypot(dx, dy);
       if (dist < 0.08) {
-        p.gx = p.targetX;
-        p.gy = p.targetY;
-        p.waitSec = 1.2 + (i % 4) * 0.65;
+        p.gx = wp.x;
+        p.gy = wp.y;
+        if (p.path.length > 0) {
+          p.path.shift();
+        }
+        if (p.path.length === 0) {
+          p.waitSec = 1.2 + (i % 4) * 0.65;
+        }
       } else {
         const step = Math.min(dist, p.speed * dt);
         p.gx += (dx / dist) * step;
@@ -719,29 +760,43 @@ export class ShipLifeRenderer {
 
   private assignNextPassengerTarget(
     p: PassengerAgent,
+    activeDeck: number,
     roomsOnDeck: RoomInstance[],
     width: number,
-    height: number
+    height: number,
+    findPath?: TilePathFinder
   ): void {
+    let tx = Math.floor(Math.random() * Math.max(1, width));
+    let ty = Math.floor(Math.random() * Math.max(1, height));
     if (roomsOnDeck.length > 0 && Math.random() < 0.85) {
       const room = roomsOnDeck[Math.floor(Math.random() * roomsOnDeck.length)];
       const cell = room.cells[Math.floor(Math.random() * room.cells.length)];
       p.targetRoomId = room.id;
-      p.targetX = clamp(cell.x + (Math.random() - 0.5) * 0.48, 0.1, width - 0.9);
-      p.targetY = clamp(cell.y + (Math.random() - 0.5) * 0.48, 0.1, height - 0.9);
+      tx = cell.x;
+      ty = cell.y;
     } else {
       p.targetRoomId = null;
-      p.targetX = Math.random() * Math.max(0.5, width - 1);
-      p.targetY = Math.random() * Math.max(0.5, height - 1);
+    }
+    p.targetX = clamp(tx + (Math.random() - 0.5) * 0.36, 0.1, width - 0.9);
+    p.targetY = clamp(ty + (Math.random() - 0.5) * 0.36, 0.1, height - 0.9);
+    if (findPath) {
+      const tiles = findPath(p.gx, p.gy, tx, ty, activeDeck);
+      p.path = tiles.map((pt, idx) =>
+        idx === tiles.length - 1 ? { x: p.targetX, y: p.targetY } : { x: pt.x, y: pt.y }
+      );
+    } else {
+      p.path = [{ x: p.targetX, y: p.targetY }];
     }
   }
 
   private updateCrew(
     dt: number,
     snap: SimSnapshot,
+    activeDeck: number,
     roomsOnDeck: RoomInstance[],
     width: number,
-    height: number
+    height: number,
+    findPath?: TilePathFinder
   ): void {
     const activeIds = new Set<string>();
 
@@ -755,6 +810,7 @@ export class ShipLifeRenderer {
       const cell = targetRoom.cells[0];
       const tx = clamp(cell.x + 0.16, 0.1, width - 0.9);
       const ty = clamp(cell.y - 0.12, 0.1, height - 0.9);
+      const tKey = `${activeDeck}:${cell.x},${cell.y}`;
 
       if (!agent) {
         agent = {
@@ -764,21 +820,32 @@ export class ShipLifeRenderer {
           gy: ty,
           targetX: tx,
           targetY: ty,
+          path: [],
+          lastTargetKey: tKey,
           phaseOffset: this.crewById.size * 1.7,
         };
         this.crewById.set(member.id, agent);
-      } else {
+      } else if (agent.lastTargetKey !== tKey) {
+        agent.lastTargetKey = tKey;
         agent.targetX = tx;
         agent.targetY = ty;
+        agent.path = findPath
+          ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
+              idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
+            )
+          : [{ x: tx, y: ty }];
       }
 
-      const dx = agent.targetX - agent.gx;
-      const dy = agent.targetY - agent.gy;
+      const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };
+      const dx = wp.x - agent.gx;
+      const dy = wp.y - agent.gy;
       const dist = Math.hypot(dx, dy);
-      if (dist > 0.05) {
-        const step = Math.min(dist, 1.8 * dt);
+      if (dist > 0.06) {
+        const step = Math.min(dist, 1.9 * dt);
         agent.gx += (dx / dist) * step;
         agent.gy += (dy / dist) * step;
+      } else if (agent.path.length > 0) {
+        agent.path.shift();
       }
     }
 

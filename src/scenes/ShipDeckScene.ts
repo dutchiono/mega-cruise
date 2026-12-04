@@ -2,14 +2,18 @@ import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { RoomTypeId } from '@/sim/types';
+import { OverlayMode, RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
+import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 import { getIsometricTilePoints, isoToScreen } from '@/utils/isometric';
+
+const SAVE_STORAGE_KEY = 'mega_cruise_save_v1';
 
 /**
  * Playable isometric multi-deck cruise scene:
@@ -23,8 +27,12 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private floorGraphics!: Phaser.GameObjects.Graphics;
   private roomGraphics!: Phaser.GameObjects.Graphics;
+  private overlayGraphics!: Phaser.GameObjects.Graphics;
   private hoverGraphics!: Phaser.GameObjects.Graphics;
   private selectGraphics!: Phaser.GameObjects.Graphics;
+  private overlayMode: OverlayMode = 'normal';
+  private saveTimer: number | null = null;
+  private isHydratingSave = false;
   private wallGraphicsByKey = new Map<string, Phaser.GameObjects.Graphics>();
   /** Pooled room text labels keyed by room.id (zero per-tick Text allocations!). */
   private roomLabelsById = new Map<string, Phaser.GameObjects.Text>();
@@ -72,6 +80,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
     this.floorGraphics = this.add.graphics().setDepth(0);
     this.roomGraphics = this.add.graphics().setDepth(2);
+    this.overlayGraphics = this.add.graphics().setDepth(2.6);
     this.selectGraphics = this.add.graphics().setDepth(4);
     this.hoverGraphics = this.add.graphics().setDepth(5);
     this.lifeRenderer = new ShipLifeRenderer(this);
@@ -93,13 +102,17 @@ export class ShipDeckScene extends Phaser.Scene {
       },
       onRoomsChanged: () => {
         this.redrawRooms();
+        this.redrawOverlay();
       },
       hasInteriorWallInRect: (x0, y0, x1, y1, z) =>
         this.deckManager.hasInteriorWallInRect({ x0, y0, x1, y1 }, z),
+      hasWall: (x, y, edge, z) => this.deckManager.hasWall(x, y, edge, z),
       evaluateHallwayConnectivity: (roomsOnDeck, z) =>
         this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
+      onSaveRequested: () => this.scheduleSave(),
     });
 
+    this.tryLoadSavedShip();
     this.centerGrid();
     this.redraw();
 
@@ -128,6 +141,7 @@ export class ShipDeckScene extends Phaser.Scene {
       }),
       onDeckUp: () => this.stepDeck(1),
       onDeckDown: () => this.stepDeck(-1),
+      onSelectDeck: (z) => this.selectDeck(z),
       onSelectTool: (mode, roomType) => {
         this.toolMode = mode;
         if (roomType) this.buildRoomType = roomType;
@@ -136,6 +150,15 @@ export class ShipDeckScene extends Phaser.Scene {
         this.redrawHover();
       },
       getSelectedCell: () => this.selectedCell,
+      getOverlayMode: () => this.overlayMode,
+      onSetOverlay: (mode) => {
+        this.overlayMode = mode;
+        this.redrawOverlay();
+        this.hud.forceRefresh();
+      },
+      getOverlayData: () => this.computeActiveDeckOverlay(),
+      getWallSegments: (z) => this.deckManager.getWallSegments(z),
+      onResetShip: () => this.resetToNewShip(),
     });
 
     this.wireKeyboardShortcuts();
@@ -166,14 +189,16 @@ export class ShipDeckScene extends Phaser.Scene {
       this.deckManager.getHeight(),
       this.gridOffsetX,
       this.gridOffsetY,
-      this.baseGridOffsetY
+      this.baseGridOffsetY,
+      (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z)
     );
-    // Refresh room cleanliness bars / broken alerts ~4x/sec while sailing
+    // Refresh room cleanliness bars / overlays ~4x/sec while sailing
     this.roomRedrawAccum += delta;
     if (this.roomRedrawAccum >= 250) {
       this.roomRedrawAccum = 0;
       if (snap.phase === 'sailing') {
         this.redrawRooms();
+        if (this.overlayMode !== 'normal') this.redrawOverlay();
       }
     }
   }
@@ -229,6 +254,12 @@ export class ShipDeckScene extends Phaser.Scene {
           if (this.sim.getSnapshot().phase === 'sailing') this.sim.setSpeed(1);
         } else if (key === '2') {
           if (this.sim.getSnapshot().phase === 'sailing') this.sim.setSpeed(2);
+        } else if (key === 'o') {
+          const modes: OverlayMode[] = ['normal', 'view', 'noise', 'hygiene', 'flow'];
+          const next = modes[(modes.indexOf(this.overlayMode) + 1) % modes.length];
+          this.overlayMode = next;
+          this.redrawOverlay();
+          this.hud.forceRefresh();
         }
       },
       { signal: this.keyAbort.signal }
@@ -284,9 +315,108 @@ export class ShipDeckScene extends Phaser.Scene {
     this.updateActiveDeckOffset();
   }
 
+  private selectDeck(z: number): void {
+    const prevZ = this.deckManager.getActiveDeck();
+    const newZ = this.deckManager.setActiveDeck(z);
+    if (newZ === prevZ) return;
+    this.updateActiveDeckOffset();
+    this.targetCamElevationY = -newZ * DECK_STORY_HEIGHT_PX * 0.6;
+    this.cancelWallPlacement();
+    this.clearSelectionHover();
+    this.redraw();
+    this.hud.forceRefresh();
+  }
+
+  private computeActiveDeckOverlay(): DeckOverlayData {
+    const z = this.deckManager.getActiveDeck();
+    const roomsOnDeck = this.sim.getSnapshot().rooms.filter((r) => r.z === z);
+    return computeDeckOverlayData(
+      this.deckManager.getWidth(),
+      this.deckManager.getHeight(),
+      z,
+      roomsOnDeck,
+      (x, y, edge, dz) => this.deckManager.hasWall(x, y, edge, dz)
+    );
+  }
+
+  private redrawOverlay(): void {
+    if (this.overlayMode === 'normal') {
+      this.overlayGraphics.clear();
+      return;
+    }
+    const z = this.deckManager.getActiveDeck();
+    const snap = this.sim.getSnapshot();
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
+    const data = this.computeActiveDeckOverlay();
+    const conn = this.deckManager.computeHallwayConnectivity(roomsOnDeck, z);
+    DeckRenderer.drawOverlay(
+      this.overlayMode,
+      data,
+      roomsOnDeck,
+      conn.reachableHallwayKeys,
+      new Set(conn.disconnectedRoomIds),
+      snap.roomStaffing,
+      this.overlayGraphics,
+      this.gridOffsetX,
+      this.gridOffsetY
+    );
+  }
+
+  private scheduleSave(): void {
+    if (this.isHydratingSave || typeof window === 'undefined') return;
+    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
+      try {
+        const payload = {
+          sim: this.sim.exportSaveData(),
+          walls: this.deckManager.exportAllWalls(),
+        };
+        window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore private-browsing quota errors
+      }
+    }, 300);
+  }
+
+  private tryLoadSavedShip(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        sim?: Record<string, unknown>;
+        walls?: { x: number; y: number; edge: WallEdge; z: number }[];
+      };
+      if (!parsed?.sim || !Array.isArray(parsed.walls)) return;
+      this.isHydratingSave = true;
+      const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
+      const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
+      const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls);
+      this.sim.importSaveData(parsed.sim);
+    } catch {
+      // Ignore corrupt save and start fresh
+    } finally {
+      this.isHydratingSave = false;
+    }
+  }
+
+  private resetToNewShip(): void {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(SAVE_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      window.location.reload();
+    }
+  }
+
   private redraw(): void {
     DeckRenderer.drawFloor(this.deckManager, this.floorGraphics, this.gridOffsetX, this.gridOffsetY);
     this.redrawRooms();
+    this.redrawOverlay();
     this.redrawWalls();
     this.redrawSelection();
     this.redrawHover();
@@ -675,7 +805,9 @@ export class ShipDeckScene extends Phaser.Scene {
         this.redrawWalls();
         this.sim.notifyLayoutChanged();
         this.redrawRooms(true);
+        this.redrawOverlay();
         this.redrawHover();
+        soundFx.playDemolish();
         return;
       }
       this.handleWallClick();
@@ -699,13 +831,19 @@ export class ShipDeckScene extends Phaser.Scene {
         this.redrawWalls();
         this.sim.notifyLayoutChanged();
         this.redrawRooms(true);
+        this.redrawOverlay();
         this.redrawHover();
+        soundFx.playDemolish();
         return;
       }
       if (this.hoveredCell) {
         const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
         if (!res.ok && res.message) this.hud.showToast(res.message, 'err');
-        else this.redrawRooms(true);
+        else {
+          this.redrawRooms(true);
+          this.redrawOverlay();
+          soundFx.playDemolish();
+        }
       }
       return;
     }
@@ -735,7 +873,9 @@ export class ShipDeckScene extends Phaser.Scene {
       } else {
         this.selectedCell = { ...this.zoneDragStart };
         this.redrawRooms(true);
+        this.redrawOverlay();
         this.redrawSelection();
+        soundFx.playBuild();
       }
       this.zoneDragStart = null;
       this.zoneDragEnd = null;
@@ -790,7 +930,9 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redrawWalls();
     this.sim.notifyLayoutChanged();
     this.redrawRooms(true);
+    this.redrawOverlay();
     this.redrawHover();
+    soundFx.playWall();
   }
 
   private cancelWallPlacement(): void {

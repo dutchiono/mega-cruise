@@ -3,7 +3,8 @@ import { TILE_WIDTH, TILE_HEIGHT, WALL_HEIGHT_PX } from '@/config/game.config';
 import { getIsometricTilePoints } from '@/utils/isometric';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
-import { RoomInstance } from '@/sim/types';
+import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
+import { OverlayMode, RoomInstance, RoomStaffingInfo } from '@/sim/types';
 
 /** Deck floor tint pairs (checkerboard) per Z — cool maritime palette. */
 const DECK_PALETTES: [number, number][] = [
@@ -211,6 +212,9 @@ export class DeckRenderer {
         graphics.fillTriangle(pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
         graphics.fillTriangle(pts[0].x, pts[0].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y);
 
+        // Crisp procedural isometric furniture mini-art (gives every zone instant visual identity!)
+        this.drawCellFurniture(graphics, room.typeId, cx, cy);
+
         // Subtle inner grid tint
         graphics.lineStyle(1, darkenColor(fillColor, 0.7), 0.4);
         for (let i = 0; i < 4; i++) {
@@ -250,6 +254,155 @@ export class DeckRenderer {
         const fillCol = pct < 0.35 ? 0xff5252 : pct < 0.65 ? 0xffb74d : 0x6bcf8e;
         graphics.fillStyle(fillCol, 1);
         graphics.fillRect(barX, barY, barW * pct, 3.5);
+      }
+    }
+  }
+
+  /**
+   * Subtle, crisp isometric furniture accents inside each room tile (zero external textures).
+   */
+  private static drawCellFurniture(
+    g: Phaser.GameObjects.Graphics,
+    typeId: RoomInstance['typeId'],
+    cx: number,
+    cy: number
+  ): void {
+    if (typeId === 'bunk' || typeId === 'cabin' || typeId === 'deluxe_cabin' || typeId === 'staff_cabin') {
+      // Cozy mattress + white pillow
+      const blanket = typeId === 'deluxe_cabin' ? 0xffe082 : typeId === 'cabin' ? 0x81d4fa : 0x90caf9;
+      g.fillStyle(blanket, 0.45);
+      g.fillRoundedRect(cx - 10, cy - 3, 14, 7, 2);
+      g.fillStyle(0xffffff, 0.65);
+      g.fillRoundedRect(cx - 9, cy - 2, 4, 5, 1);
+    } else if (typeId === 'snack' || typeId === 'buffet' || typeId === 'restaurant') {
+      // Dining table / galley counter
+      g.fillStyle(0xfff3e0, 0.4);
+      g.fillEllipse(cx, cy + 1, 16, 8);
+      g.fillStyle(0xffcc80, 0.55);
+      g.fillCircle(cx - 5, cy, 2);
+      g.fillCircle(cx + 5, cy, 2);
+    } else if (typeId === 'slots') {
+      // Twin neon slot cabinets
+      g.fillStyle(0xff80ab, 0.5);
+      g.fillRect(cx - 8, cy - 5, 5, 8);
+      g.fillRect(cx + 3, cy - 5, 5, 8);
+      g.fillStyle(0xffe082, 0.7);
+      g.fillRect(cx - 7, cy - 3, 3, 3);
+      g.fillRect(cx + 4, cy - 3, 3, 3);
+    } else if (typeId === 'blackjack') {
+      // Casino semicircular green felt table
+      g.fillStyle(0x69f0ae, 0.42);
+      g.fillEllipse(cx, cy + 1, 18, 9);
+      g.lineStyle(1, 0xffd54f, 0.6);
+      g.strokeEllipse(cx, cy + 1, 14, 6);
+    } else if (typeId === 'pool') {
+      // Shimmering aqua pool ripples
+      g.lineStyle(1.4, 0xb3f5ff, 0.6);
+      g.lineBetween(cx - 9, cy - 2, cx + 2, cy - 2);
+      g.lineBetween(cx - 3, cy + 3, cx + 9, cy + 3);
+    } else if (typeId === 'toilet') {
+      // Porcelain stall
+      g.fillStyle(0xffffff, 0.55);
+      g.fillEllipse(cx, cy + 1, 9, 6);
+      g.fillRect(cx - 4, cy - 5, 8, 4);
+    } else if (typeId === 'medbay') {
+      // Medical red cross
+      g.fillStyle(0xffffff, 0.6);
+      g.fillRect(cx - 2, cy - 6, 4, 12);
+      g.fillRect(cx - 6, cy - 2, 12, 4);
+    } else if (typeId === 'brig') {
+      // Jail bars
+      g.lineStyle(1.4, 0xcfd8dc, 0.55);
+      g.lineBetween(cx - 6, cy - 5, cx - 6, cy + 5);
+      g.lineBetween(cx, cy - 5, cx, cy + 5);
+      g.lineBetween(cx + 6, cy - 5, cx + 6, cy + 5);
+    } else if (typeId === 'theater') {
+      // Tiered theater seats
+      g.lineStyle(2, 0xffe082, 0.5);
+      g.lineBetween(cx - 9, cy - 3, cx + 9, cy - 3);
+      g.lineBetween(cx - 7, cy + 2, cx + 7, cy + 2);
+    }
+  }
+
+  /**
+   * Oxygen-Not-Included-style tile heatmap overlay painted cleanly across the active isometric deck!
+   */
+  static drawOverlay(
+    mode: OverlayMode,
+    data: DeckOverlayData,
+    roomsOnDeck: RoomInstance[],
+    reachableHallways: Set<string>,
+    disconnectedRoomIds: Set<string>,
+    roomStaffing: Record<string, RoomStaffingInfo>,
+    graphics: Phaser.GameObjects.Graphics,
+    gridOffsetX: number,
+    gridOffsetY: number
+  ): void {
+    graphics.clear();
+    if (mode === 'normal') return;
+
+    const roomAtCell = new Map<string, RoomInstance>();
+    for (const r of roomsOnDeck) {
+      for (const c of r.cells) roomAtCell.set(`${c.x},${c.y}`, r);
+    }
+
+    for (let y = 0; y < data.height; y++) {
+      for (let x = 0; x < data.width; x++) {
+        const i = y * data.width + x;
+        let color = 0x000000;
+        let alpha = 0;
+
+        if (mode === 'flow') {
+          const room = roomAtCell.get(`${x},${y}`);
+          if (room) {
+            const disc = disconnectedRoomIds.has(room.id);
+            const st = roomStaffing[room.id];
+            if (disc) {
+              color = 0xff3d5a;
+              alpha = 0.62;
+            } else if (st?.status === 'closed') {
+              color = 0xff5252;
+              alpha = 0.54;
+            } else if (st?.status === 'understaffed') {
+              color = 0xffb74d;
+              alpha = 0.48;
+            } else {
+              color = 0x22c55e;
+              alpha = 0.42;
+            }
+          } else if (reachableHallways.has(`${x},${y}`)) {
+            color = 0x38bdf8;
+            alpha = 0.36;
+          } else {
+            color = 0x475569;
+            alpha = 0.45;
+          }
+        } else {
+          const val =
+            mode === 'view'
+              ? data.oceanView[i]
+              : mode === 'noise'
+                ? data.noise[i]
+                : data.hygiene[i];
+          const st = getOverlayTileStyle(mode, val);
+          color = st.color;
+          alpha = st.alpha;
+        }
+
+        if (alpha <= 0) continue;
+        const pts = getIsometricTilePoints(x, y).map((p) => ({
+          x: p.x + gridOffsetX,
+          y: p.y + gridOffsetY,
+        }));
+        graphics.fillStyle(color, alpha);
+        graphics.fillTriangle(pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
+        graphics.fillTriangle(pts[0].x, pts[0].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y);
+        graphics.lineStyle(1, color, Math.min(0.9, alpha + 0.25));
+        for (let e = 0; e < 4; e++) {
+          const a = pts[e];
+          const b = pts[(e + 1) % 4];
+          graphics.lineBetween(a.x, a.y, b.x, b.y);
+        }
       }
     }
   }

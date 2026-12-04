@@ -1,4 +1,5 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
+import { computeDeckOverlayData } from '@/sim/DeckOverlays';
 import {
   CRUISE_LENGTHS,
   HULL_REFITS,
@@ -25,6 +26,7 @@ import {
   PassengerStats,
   ProgressionTier,
   ProjectedVoyagePL,
+  RoomEnvInfo,
   RoomInstance,
   RoomStaffingInfo,
   RoomTypeId,
@@ -49,6 +51,8 @@ export interface DeckSyncCallbacks {
     y1: number,
     z: number
   ) => boolean;
+  /** Wall checker used by Noise / Hygiene / Ocean View field solver. */
+  hasWall?: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean;
   /** Wall-aware BFS from Boarding Gangway / Deck Stairs across empty hallway tiles. */
   evaluateHallwayConnectivity?: (
     roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
@@ -59,6 +63,8 @@ export interface DeckSyncCallbacks {
     connectedRoomIds: string[];
     disconnectedRoomIds: string[];
   };
+  /** Optional persistence hook triggered after state-changing Drydock/Voyage actions. */
+  onSaveRequested?: () => void;
 }
 
 type Listener = (snapshot: SimSnapshot) => void;
@@ -110,6 +116,7 @@ export class GameSim {
 
   private activeEvent: ActiveEvent | null = null;
   private lastSummary: VoyageSummary | null = null;
+  private voyageHistory: VoyageSummary[] = [];
   private logs: LogEntry[] = [];
   private nextLogId = 1;
   private nextRoomSeq = 1;
@@ -146,9 +153,90 @@ export class GameSim {
     this.seedStarterShip();
   }
 
-  /** Call whenever walls change on the deck so hallway connectivity & Pre-Sail checklist refresh live. */
+  /** Call whenever walls change on the deck so hallway connectivity & overlays refresh live. */
   notifyLayoutChanged(): void {
+    this.deckCallbacks.onSaveRequested?.();
     this.emit();
+  }
+
+  /** Computes Ocean View fare bonus, Noise dB, and Hygiene/Smell across every deck. */
+  computeAllRoomEnv(): Record<string, RoomEnvInfo> {
+    const out: Record<string, RoomEnvInfo> = {};
+    const wallFn = this.deckCallbacks.hasWall ?? (() => false);
+    for (let z = 0; z < this.deckCount; z++) {
+      const roomsOnDeck = this.rooms.filter((r) => r.z === z);
+      const data = computeDeckOverlayData(this.hullWidth, this.hullHeight, z, roomsOnDeck, wallFn);
+      Object.assign(out, data.roomEnv);
+    }
+    return out;
+  }
+
+  exportSaveData(): Record<string, unknown> {
+    return {
+      v: 1,
+      voyageNumber: this.voyageNumber,
+      funds: Math.round(this.funds),
+      debtBalance: Math.round(this.debtBalance),
+      debtPaymentPerLeg: Math.round(this.debtPaymentPerLeg),
+      reputation: Math.round(this.reputation),
+      vesselClassId: this.vesselClassId,
+      hullWidth: this.hullWidth,
+      hullHeight: this.hullHeight,
+      deckCount: this.deckCount,
+      completedMilestones: [...this.completedMilestones],
+      unlockedAchievements: [...this.unlockedAchievements],
+      totalLoansTaken: this.totalLoansTaken,
+      survivedOutbreak: this.survivedOutbreak,
+      rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
+      staff: this.staff.map((s) => ({ ...s })),
+      smartManagerEnabled: this.smartManagerEnabled,
+      selectedRoute: [...this.selectedRoute],
+      selectedCruiseLength: this.selectedCruiseLength,
+      activeFlag: this.activeFlag,
+      ownedFlags: [...this.ownedFlags],
+      maritimeHeat: Math.round(this.maritimeHeat),
+      nextRoomSeq: this.nextRoomSeq,
+      nextStaffSeq: this.nextStaffSeq,
+      voyageHistory: this.voyageHistory.slice(-10),
+    };
+  }
+
+  importSaveData(raw: Record<string, unknown>): boolean {
+    if (!raw || raw.v !== 1 || typeof raw.funds !== 'number') return false;
+    this.phase = 'drydock';
+    this.voyageNumber = Number(raw.voyageNumber ?? 0);
+    this.funds = Number(raw.funds ?? 2200);
+    this.debtBalance = Number(raw.debtBalance ?? 0);
+    this.debtPaymentPerLeg = Number(raw.debtPaymentPerLeg ?? 0);
+    this.reputation = Number(raw.reputation ?? 5);
+    this.vesselClassId = (raw.vesselClassId as VesselClassId) ?? 'coastal_bucket';
+    this.hullWidth = Number(raw.hullWidth ?? 6);
+    this.hullHeight = Number(raw.hullHeight ?? 4);
+    this.deckCount = Number(raw.deckCount ?? 1);
+    this.completedMilestones = new Set((raw.completedMilestones as string[]) ?? []);
+    this.unlockedAchievements = new Set((raw.unlockedAchievements as string[]) ?? []);
+    this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
+    this.survivedOutbreak = Boolean(raw.survivedOutbreak);
+    this.rooms = Array.isArray(raw.rooms) ? (raw.rooms as RoomInstance[]) : [];
+    this.staff = Array.isArray(raw.staff) ? (raw.staff as StaffMember[]) : [];
+    this.smartManagerEnabled = Boolean(raw.smartManagerEnabled);
+    this.selectedRoute = Array.isArray(raw.selectedRoute) && raw.selectedRoute.length > 0
+      ? (raw.selectedRoute as string[])
+      : ['bait_bay'];
+    this.selectedCruiseLength = (raw.selectedCruiseLength as CruiseLengthId) ?? 'day_trip';
+    this.activeFlag = (raw.activeFlag as FlagId) ?? 'domestic';
+    this.ownedFlags = new Set((raw.ownedFlags as FlagId[]) ?? ['domestic']);
+    this.maritimeHeat = Number(raw.maritimeHeat ?? 0);
+    this.nextRoomSeq = Number(raw.nextRoomSeq ?? this.rooms.length + 1);
+    this.nextStaffSeq = Number(raw.nextStaffSeq ?? this.staff.length + 1);
+    this.voyageHistory = Array.isArray(raw.voyageHistory) ? (raw.voyageHistory as VoyageSummary[]) : [];
+    this.passengers = 0;
+    this.activeEvent = null;
+    this.lastSummary = null;
+    this.syncTierUnlocks(false);
+    this.pushLog(`Loaded saved ${VESSEL_CLASSES[this.vesselClassId].name} (Voyage #${this.voyageNumber}, $${Math.round(this.funds).toLocaleString()}).`, 'info');
+    this.emit();
+    return true;
   }
 
   private seedStarterShip(): void {
@@ -168,6 +256,9 @@ export class GameSim {
   private emit(): void {
     const snap = this.getSnapshot();
     for (const fn of this.listeners) fn(snap);
+    if (this.phase === 'drydock') {
+      this.deckCallbacks.onSaveRequested?.();
+    }
   }
 
   getRooms(): readonly RoomInstance[] {
@@ -876,6 +967,7 @@ export class GameSim {
       nextStarRep: this.getNextStarRep(),
       hallwayReport: this.getHallwayReport(),
       roomStaffing: this.computeRoomStaffingMap(),
+      roomEnv: this.computeAllRoomEnv(),
       projectedPL: this.getProjectedVoyagePL(),
       vesselClassId: this.vesselClassId,
       shipClassName: vessel.name,
@@ -919,6 +1011,7 @@ export class GameSim {
       completedRefits: [...this.completedRefits],
       activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
       lastSummary: this.lastSummary ? { ...this.lastSummary } : null,
+      voyageHistory: [...this.voyageHistory],
       logs: this.logs.slice(0, 18),
       activeFlags: [...this.flags],
     };
@@ -1660,13 +1753,15 @@ export class GameSim {
   }
 
   private computeAverageCabinFare(): number {
+    const envMap = this.computeAllRoomEnv();
     let weighted = 0;
     let totalCap = 0;
     for (const r of this.rooms) {
       const cap = ROOM_CATALOG[r.typeId].capacity;
       if (cap <= 0) continue;
-      const fare = r.typeId === 'deluxe_cabin' ? 260 : r.typeId === 'cabin' ? 165 : 140;
-      weighted += cap * fare;
+      const baseFare = r.typeId === 'deluxe_cabin' ? 260 : r.typeId === 'cabin' ? 165 : 140;
+      const viewMult = 1 + (envMap[r.id]?.fareViewBonusPct ?? 0) / 100;
+      weighted += cap * baseFare * viewMult;
       totalCap += cap;
     }
     return totalCap > 0 ? weighted / totalCap : 140;
@@ -1954,6 +2049,13 @@ export class GameSim {
 
     const avgClean = this.rooms.length > 0 ? cleanSum / this.rooms.length : 100;
     const pax = Math.max(1, this.passengers);
+    const envMap = this.computeAllRoomEnv();
+    let noisyCabins = 0;
+    let smellyRooms = 0;
+    for (const r of this.rooms) {
+      if (envMap[r.id]?.isNoisy) noisyCabins += 1;
+      if (envMap[r.id]?.isSmelly) smellyRooms += 1;
+    }
 
     // "Sink or float" coverage ratios: does your zoned area actually cover the guests aboard?
     const foodRatio = foodServe / pax;
@@ -1967,7 +2069,8 @@ export class GameSim {
     const healthDelta =
       ((utilRatio >= 0.8 ? (utilRatio - 0.7) * 1.4 : (utilRatio - 0.85) * 2.6) -
         filthPenalty -
-        brokenCount * 1.6) *
+        brokenCount * 1.6 -
+        smellyRooms * 0.35) *
       dt;
 
     this.stats.hunger = clamp(this.stats.hunger + hungerDelta, 0, 100);
@@ -1979,7 +2082,9 @@ export class GameSim {
         this.stats.boredom * 0.3 +
         this.stats.health * 0.32 +
         happyBonus * 3.2 -
-        brokenCount * 12,
+        brokenCount * 12 -
+        noisyCabins * 5.5 -
+        smellyRooms * 3.5,
       5,
       100
     );
@@ -2163,6 +2268,14 @@ export class GameSim {
     if (sc.fun === 0) {
       diagnosis.push('💡 Tip: Add an Entertainment zone (Slot Floor) for high-margin onboard gambling spend.');
     }
+    const envMap = this.computeAllRoomEnv();
+    const noisyCabin = this.rooms.find((r) => envMap[r.id]?.isNoisy);
+    const oceanCabins = this.rooms.filter((r) => ROOM_CATALOG[r.typeId].category === 'cabin' && envMap[r.id]?.hasOceanView).length;
+    if (noisyCabin) {
+      diagnosis.push(`🔊 Cabin ${noisyCabin.code} suffered ${envMap[noisyCabin.id].noiseDb} dB noise — build sound-blocking walls or check the 🔊 Noise overlay!`);
+    } else if (oceanCabins > 0) {
+      diagnosis.push(`🌊 ${oceanCabins} Ocean View cabin(s) earned +25%+ bonus fares on exterior hull windows!`);
+    }
     if (this.staff.length > 0 && microTips === 0) {
       diagnosis.push('💡 Tip: Click any room and station a crew member there for +30% speed & VIP cash tips!');
     }
@@ -2204,12 +2317,15 @@ export class GameSim {
       eventsFaced: [...this.voyageEventsFaced],
       newlyUnlockedHints,
     };
+    this.voyageHistory.push({ ...this.lastSummary });
+    if (this.voyageHistory.length > 10) this.voyageHistory.shift();
 
     this.pushLog(
       `Voyage #${this.voyageNumber} docked! Grade ${grade} · Net ${netProfit >= 0 ? '+' : ''}$${netProfit}, Rep ${repFromVibe >= 0 ? '+' : ''}${repFromVibe}.`,
       netProfit >= 0 ? 'good' : 'warn'
     );
     this.checkMilestones();
+    this.deckCallbacks.onSaveRequested?.();
     this.emit();
   }
 
@@ -2222,6 +2338,7 @@ export class GameSim {
       r.cleanliness = clamp(r.cleanliness + 25, 35, 100);
       r.broken = false;
     }
+    this.deckCallbacks.onSaveRequested?.();
     this.emit();
   }
 

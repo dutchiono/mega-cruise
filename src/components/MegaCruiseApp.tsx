@@ -137,6 +137,8 @@ export function MegaCruiseApp() {
             ⚓ Return to Dock
           </button>
           <button type="button" id="btn-sail">⛵ Set Sail!</button>
+          <button type="button" id="btn-mute" className="icon-pill-btn" title="Toggle Ship Sound Effects">🔊</button>
+          <button type="button" id="btn-reset-ship" className="icon-pill-btn" title="Start a Fresh Blank Ship (Clears Save)">🔄</button>
         </div>
       </header>
 
@@ -169,7 +171,23 @@ export function MegaCruiseApp() {
       {/* TOP POPOVER DRAWER */}
       <div id="top-drawer" className="floating-drawer top-drawer" aria-hidden="true" />
 
-      {/* FLOATING SELECTED-ROOM INSPECTOR (top-right when a room is selected) */}
+      {/* TOP-RIGHT ONI OVERLAYS & LIVE DECK BLUEPRINT MINIMAP */}
+      <aside id="minimap-panel" className="minimap-panel">
+        <div className="minimap-head">
+          <span>DECK MAP &amp; OVERLAYS</span>
+          <span className="minimap-hint" title="Press O to cycle overlays">O</span>
+        </div>
+        <div className="overlay-bar" id="overlay-bar">
+          <button type="button" className="ov-btn active" data-overlay="normal" title="Standard View">👁</button>
+          <button type="button" className="ov-btn" data-overlay="view" title="Ocean View & Prestige (+25% Cabin Fare on hull edges!)">🌊</button>
+          <button type="button" className="ov-btn" data-overlay="noise" title="Noise (dB) — walls block noise from Casinos/Theaters!">🔊</button>
+          <button type="button" className="ov-btn" data-overlay="hygiene" title="Hygiene & Smell — walls block toilet & galley odor!">🦠</button>
+          <button type="button" className="ov-btn" data-overlay="flow" title="Hallway Flow & Staffing Health">🚶</button>
+        </div>
+        <div id="minimap-body" className="minimap-body" />
+      </aside>
+
+      {/* FLOATING SELECTED-ROOM INSPECTOR (positioned cleanly below Minimap when a room is selected) */}
       <div id="room-inspector" className="room-inspector" aria-hidden="true" />
 
       {/* ACHIEVEMENT UNLOCK CELEBRATION BANNER */}

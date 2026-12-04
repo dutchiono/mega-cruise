@@ -1,3 +1,4 @@
+import { WallEdge } from '@/core/DeckManager';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
@@ -9,15 +10,19 @@ import {
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
+import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import {
   CruiseLengthId,
   FlagId,
+  OverlayMode,
   RoomTypeId,
   SimSnapshot,
   StaffRole,
   VesselClassId,
+  VoyageSummary,
 } from '@/sim/types';
+import { soundFx } from '@/systems/SoundFx';
 
 export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
 type TopMenuId = 'shipyard' | 'finance' | 'flags' | 'milestones';
@@ -59,8 +64,14 @@ export interface HudBridge {
   getDeckInfo: () => { activeDeck: number; deckCount: number; width: number; height: number };
   onDeckUp: () => void;
   onDeckDown: () => void;
+  onSelectDeck: (z: number) => void;
   onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId) => void;
   getSelectedCell: () => { x: number; y: number } | null;
+  getOverlayMode: () => OverlayMode;
+  onSetOverlay: (mode: OverlayMode) => void;
+  getOverlayData: () => DeckOverlayData;
+  getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
+  onResetShip: () => void;
 }
 
 export class SimHud {
@@ -72,6 +83,7 @@ export class SimHud {
   private lastSnap: SimSnapshot | null = null;
   private lastDrawerSig = '';
   private lastLeftRailSig = '';
+  private lastMinimapSig = '';
   private lastInspectorSig = '';
   private lastModalKey = '';
   private lastTopLogId = -1;
@@ -115,6 +127,7 @@ export class SimHud {
   forceRefresh(): void {
     this.lastDrawerSig = '';
     this.lastInspectorSig = '';
+    this.lastMinimapSig = '';
     if (this.lastSnap) this.render(this.lastSnap);
   }
 
@@ -194,7 +207,12 @@ export class SimHud {
         this.openTopMenu = null;
         this.openBottomMenu = null;
         const res = this.sim.startVoyage();
-        if (!res.ok && res.message) this.showToast(res.message, 'err');
+        if (!res.ok && res.message) {
+          this.showToast(res.message, 'err');
+          soundFx.playAlert();
+        } else {
+          soundFx.playFoghorn();
+        }
       },
       { signal }
     );
@@ -203,6 +221,36 @@ export class SimHud {
     document.getElementById('btn-speed-0')?.addEventListener('click', () => this.sim.setSpeed(0), { signal });
     document.getElementById('btn-speed-1')?.addEventListener('click', () => this.sim.setSpeed(1), { signal });
     document.getElementById('btn-speed-2')?.addEventListener('click', () => this.sim.setSpeed(2), { signal });
+
+    // Audio Mute & Fresh Ship Reset buttons
+    document.getElementById('btn-mute')?.addEventListener(
+      'click',
+      (e) => {
+        const muted = soundFx.toggleMute();
+        (e.currentTarget as HTMLElement).textContent = muted ? '🔇' : '🔊';
+      },
+      { signal }
+    );
+    document.getElementById('btn-reset-ship')?.addEventListener(
+      'click',
+      () => {
+        if (window.confirm('Start a brand-new blank Coastal Bucket? (Clears your saved ship)')) {
+          this.bridge.onResetShip();
+        }
+      },
+      { signal }
+    );
+
+    // Top-Right Oxygen-Not-Included Overlay lens buttons
+    document.querySelectorAll<HTMLElement>('[data-overlay]').forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        () => {
+          this.bridge.onSetOverlay(btn.dataset.overlay as OverlayMode);
+        },
+        { signal }
+      );
+    });
 
     // Collapsible Left Progression Rail
     const setRailCollapsed = (collapsed: boolean) => {
@@ -227,6 +275,7 @@ export class SimHud {
     this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);
     this.renderLiveTicker(snap);
+    this.renderMinimapAndOverlays(snap);
     this.renderRoomInspector(snap);
     this.renderAchievementBanner(snap);
     this.renderModals(snap);
@@ -673,6 +722,140 @@ export class SimHud {
     }
   }
 
+  private renderMinimapAndOverlays(snap: SimSnapshot): void {
+    const body = document.getElementById('minimap-body');
+    if (!body) return;
+    const mode = this.bridge.getOverlayMode();
+    const deck = this.bridge.getDeckInfo();
+    const walls = this.bridge.getWallSegments(deck.activeDeck);
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === deck.activeDeck);
+
+    document.querySelectorAll<HTMLElement>('[data-overlay]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.overlay === mode);
+    });
+
+    const sig = `${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
+      roomsOnDeck.map((r) => `${r.id}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 10)}`).join(',') +
+      `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}`;
+    if (sig === this.lastMinimapSig) return;
+    this.lastMinimapSig = sig;
+
+    const data = this.bridge.getOverlayData();
+    const roomAtCell = new Map<string, (typeof roomsOnDeck)[number]>();
+    for (const r of roomsOnDeck) {
+      for (const c of r.cells) roomAtCell.set(`${c.x},${c.y}`, r);
+    }
+    const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
+    const gw = snap.hallwayReport.gangwayCell;
+
+    const cellPx = Math.max(8, Math.min(20, Math.floor(178 / Math.max(deck.width, 1))));
+    const svgW = deck.width * cellPx + 2;
+    const svgH = deck.height * cellPx + 2;
+
+    let rectsSvg = '';
+    for (let y = 0; y < deck.height; y++) {
+      for (let x = 0; x < deck.width; x++) {
+        const room = roomAtCell.get(`${x},${y}`);
+        const idx = y * deck.width + x;
+        let fill = '#182b3f';
+
+        if (mode === 'normal') {
+          if (x === gw.x && y === gw.y) fill = '#2b6cb0';
+          else if (room) {
+            fill = room.broken
+              ? '#b91c1c'
+              : `#${ROOM_CATALOG[room.typeId].color.toString(16).padStart(6, '0')}`;
+          }
+        } else if (mode === 'flow') {
+          if (room) {
+            const st = snap.roomStaffing[room.id];
+            fill = discSet.has(room.id)
+              ? '#ff3d5a'
+              : st?.status === 'closed'
+                ? '#ef4444'
+                : st?.status === 'understaffed'
+                  ? '#f59e0b'
+                  : '#22c55e';
+          } else {
+            fill = '#38bdf8';
+          }
+        } else {
+          const val =
+            mode === 'view'
+              ? data.oceanView[idx]
+              : mode === 'noise'
+                ? data.noise[idx]
+                : data.hygiene[idx];
+          const st = getOverlayTileStyle(mode, val);
+          fill = `#${st.color.toString(16).padStart(6, '0')}`;
+        }
+
+        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx - 1}" height="${cellPx - 1}" rx="1.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
+      }
+    }
+
+    // Crisp wall lines on exact tile edges
+    let wallsSvg = '';
+    for (const seg of walls) {
+      const x0 = 1 + seg.x * cellPx;
+      const y0 = 1 + seg.y * cellPx;
+      let lx1 = x0;
+      let ly1 = y0;
+      let lx2 = x0;
+      let ly2 = y0;
+      if (seg.edge === 0) {
+        lx2 = x0 + cellPx;
+      } else if (seg.edge === 1) {
+        lx1 = x0 + cellPx;
+        lx2 = x0 + cellPx;
+        ly2 = y0 + cellPx;
+      } else if (seg.edge === 2) {
+        ly1 = y0 + cellPx;
+        lx2 = x0 + cellPx;
+        ly2 = y0 + cellPx;
+      } else {
+        ly2 = y0 + cellPx;
+      }
+      wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
+    }
+
+    const gwCx = 1 + gw.x * cellPx + cellPx / 2;
+    const gwCy = 1 + gw.y * cellPx + cellPx / 2;
+    const gwMark = `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="#ffd54f" stroke="#0b131e" stroke-width="1" />`;
+
+    const deckTabs = Array.from({ length: deck.deckCount }, (_, z) => {
+      const cnt = snap.rooms.filter((r) => r.z === z).length;
+      return `<button type="button" class="mm-deck-tab ${z === deck.activeDeck ? 'active' : ''}" data-mm-deck="${z}">D${z + 1}<span>(${cnt})</span></button>`;
+    }).join('');
+
+    const legendByMode: Record<OverlayMode, string> = {
+      normal: 'Blueprint · Gold dot = Gangway / Stairs',
+      view: '🌊 Ocean View: Cyan hull edges = +25% Cabin Fare!',
+      noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
+      hygiene: '🦠 Hygiene: Green = Smell/Clogs · Walls block odor!',
+      flow: '🚶 Flow: Cyan = Hallway · Green = OK · Red = Blocked/Closed',
+    };
+
+    body.innerHTML = `
+      <div class="mm-svg-wrap">
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="mm-svg">
+          <rect x="0" y="0" width="${svgW}" height="${svgH}" rx="4" fill="#0b1522" />
+          ${rectsSvg}
+          ${wallsSvg}
+          ${gwMark}
+        </svg>
+      </div>
+      <div class="mm-decks">${deckTabs}</div>
+      <div class="mm-legend">${legendByMode[mode]}</div>
+    `;
+
+    body.querySelectorAll<HTMLElement>('[data-mm-deck]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bridge.onSelectDeck(Number(btn.dataset.mmDeck));
+      });
+    });
+  }
+
   private renderRoomInspector(snap: SimSnapshot): void {
     const el = document.getElementById('room-inspector');
     if (!el) return;
@@ -686,8 +869,9 @@ export class SimHud {
         : null;
 
     const stInfo = room ? snap.roomStaffing[room.id] : undefined;
+    const envInfo = room ? snap.roomEnv[room.id] : undefined;
     const sig = room
-      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -765,6 +949,14 @@ export class SimHud {
           </label>`
         : '';
 
+    const envChipsHtml = envInfo
+      ? `<div class="env-chip-row">
+          ${def.category === 'cabin' ? `<span class="pill ${envInfo.hasOceanView ? 'ok-pill' : 'locked-pill'}">${envInfo.hasOceanView ? `🌊 Ocean View +${envInfo.fareViewBonusPct}%` : '📦 Inside Cabin'}</span>` : ''}
+          <span class="pill ${envInfo.isNoisy ? 'warn-pill' : 'locked-pill'}">${envInfo.isNoisy ? `🔊 ${envInfo.noiseDb} dB Noisy` : `🔇 ${envInfo.noiseDb} dB`}</span>
+          ${envInfo.isSmelly ? `<span class="pill warn-pill">🦠 Odor (${envInfo.hygieneScore}%)</span>` : ''}
+        </div>`
+      : '';
+
     el.className = 'room-inspector open';
     el.setAttribute('aria-hidden', 'false');
     el.innerHTML = `
@@ -773,6 +965,7 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
+      ${envChipsHtml}
       ${staffingBadgeHtml}
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
@@ -784,7 +977,10 @@ export class SimHud {
     el.querySelector('#insp-upgrade-zone')?.addEventListener('click', () => {
       const res = this.sim.upgradeRoomZone(room.id);
       if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else this.showToast(`Room ${room.code} upgraded!`, 'ok');
+      else {
+        this.showToast(`Room ${room.code} upgraded!`, 'ok');
+        soundFx.playUpgrade();
+      }
     });
     el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
       this.toggleBottomMenu('unlocks');
@@ -931,6 +1127,7 @@ export class SimHud {
                 </div>`
               : `<div class="card-sub">Currently 100% debt-free.</div>`
           }
+          ${this.renderProfitHistoryHtml(snap.voyageHistory)}
         </div>
         <div class="submenu-grid">${loanCards}</div>`;
     }
@@ -1362,20 +1559,29 @@ export class SimHud {
     container.querySelector('[data-widen-hull]')?.addEventListener('click', () => {
       const res = this.sim.widenVesselHull();
       if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else this.showToast('Hull widened!', 'ok');
+      else {
+        this.showToast('Hull widened!', 'ok');
+        soundFx.playUpgrade();
+      }
     });
 
     container.querySelector('[data-stamp-deck]')?.addEventListener('click', () => {
       const res = this.sim.stampVesselDeck();
       if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else this.showToast('New deck stamped!', 'ok');
+      else {
+        this.showToast('New deck stamped!', 'ok');
+        soundFx.playUpgrade();
+      }
     });
 
     container.querySelectorAll<HTMLElement>('[data-upgrade-vessel]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const res = this.sim.upgradeVesselClass(btn.dataset.upgradeVessel as VesselClassId);
         if (!res.ok && res.message) this.showToast(res.message, 'err');
-        else this.showToast('New Vessel Class commissioned!', 'ok');
+        else {
+          this.showToast('New Vessel Class commissioned!', 'ok');
+          soundFx.playUpgrade();
+        }
       });
     });
 
@@ -1383,7 +1589,10 @@ export class SimHud {
       btn.addEventListener('click', () => {
         const res = this.sim.takeLoan(btn.dataset.takeLoan!);
         if (!res.ok && res.message) this.showToast(res.message, 'err');
-        else this.showToast('Loan funded!', 'ok');
+        else {
+          this.showToast('Loan funded!', 'ok');
+          soundFx.playCash();
+        }
       });
     });
 
@@ -1474,6 +1683,7 @@ export class SimHud {
     this.lastModalKey = modalKey;
 
     if (snap.activeEvent) {
+      soundFx.playAlert();
       const { def, portName } = snap.activeEvent;
       const choicesHtml = def.choices
         .map((choice) => {
@@ -1518,6 +1728,7 @@ export class SimHud {
     }
 
     if (snap.phase === 'docked' && snap.lastSummary) {
+      soundFx.playDockBell();
       const s = snap.lastSummary;
       const floated = s.netProfit >= 0;
       const hintsHtml =
@@ -1615,6 +1826,7 @@ export class SimHud {
             <div class="bs-col-title" style="margin-bottom:4px;">CAPTAIN&apos;S VOYAGE DIAGNOSIS</div>
             <ul>${diagHtml}</ul>
           </div>
+          ${this.renderProfitHistoryHtml(snap.voyageHistory)}
 
           ${s.eventsFaced.length > 0 ? `<div class="hint">Incidents weathered: ${s.eventsFaced.join(' · ')}</div>` : ''}
           <button type="button" class="primary-btn big-cta" id="btn-return-drydock">Enter Drydock &amp; Reinvest →</button>
@@ -1628,5 +1840,27 @@ export class SimHud {
 
     overlay.className = 'modal-overlay';
     overlay.innerHTML = '';
+  }
+
+  private renderProfitHistoryHtml(history: VoyageSummary[]): string {
+    if (history.length < 2) return '';
+    const maxAbs = Math.max(100, ...history.map((h) => Math.abs(h.netProfit)));
+    const bars = history
+      .map((h) => {
+        const pct = Math.max(12, Math.round((Math.abs(h.netProfit) / maxAbs) * 100));
+        const cls = h.netProfit >= 0 ? 'pos-bar' : 'neg-bar';
+        return `
+          <div class="hist-col" title="Voyage #${h.voyageNumber}: ${h.netProfit >= 0 ? '+' : '-'}$${Math.abs(h.netProfit).toLocaleString()} (Grade ${h.grade})">
+            <div class="hist-val">${h.netProfit >= 0 ? '+' : '-'}$${Math.abs(h.netProfit)}</div>
+            <div class="hist-track"><div class="hist-bar ${cls}" style="height:${pct}%"></div></div>
+            <div class="hist-lbl">V${h.voyageNumber}</div>
+          </div>`;
+      })
+      .join('');
+    return `
+      <div class="hist-wrap">
+        <div class="bs-col-title" style="margin-bottom:4px;">VOYAGE PROFIT TREND (LAST ${history.length} RUNS)</div>
+        <div class="hist-chart">${bars}</div>
+      </div>`;
   }
 }
