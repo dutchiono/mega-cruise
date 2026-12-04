@@ -9,6 +9,7 @@ import {
   SHIP_CLASSES,
   STAFF_NAME_POOL,
   STAFF_ROLE_INFO,
+  isCrewCabinTooSmall,
   staffBunksForRoom,
   TECH_CATALOG,
 } from '@/sim/data/catalog';
@@ -1126,6 +1127,12 @@ export class GameSim {
     }
 
     const def = ROOM_CATALOG[typeId];
+    if (isCrewCabinTooSmall(typeId, cells.length)) {
+      return {
+        ok: false,
+        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+      };
+    }
     // If service zone touches an existing zone of same type, expand that zone
     let adjacentSame: RoomInstance | undefined;
     if (def.countMode === 'per_cell') {
@@ -1237,6 +1244,13 @@ export class GameSim {
       this.deckCallbacks.onRoomsChanged?.();
       this.emit();
       return { ok: true };
+    }
+
+    if (isCrewCabinTooSmall(typeId, 1)) {
+      return {
+        ok: false,
+        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+      };
     }
 
     const vessel = VESSEL_CLASSES[this.vesselClassId];

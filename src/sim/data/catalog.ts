@@ -181,7 +181,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     capacity: 0,
     staffCapacity: 1,
     servePerCell: 0,
-    minCells: 1,
+    minCells: 2,
     hungerRelief: 0,
     boredomRelief: 0,
     healthRelief: 0.2,
@@ -191,7 +191,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 1,
     preferredRole: 'janitor',
     description:
-      'Crew housing: 1 bunk per 2 cells (floor — 1×1 → 1, 2 cells → 1, 3 → 1, 4 → 2). Bigger Crew Cabins = more hires!',
+      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires!',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
@@ -802,7 +802,13 @@ export function staffBunksForRoom(typeId: RoomTypeId, cellCount: number): number
 }
 
 /** Build-menu / catalog blurb for crew-housing rooms. */
-export const STAFF_BUNK_RULE_LABEL = '1 bunk / 2 cells (1×1 still gets 1)';
+export const STAFF_BUNK_RULE_LABEL = 'min 2 cells · 1 bunk / 2 cells';
+
+/** Hard placement reject for Crew Cabins under minCells (ghost red + block confirm). */
+export function isCrewCabinTooSmall(typeId: RoomTypeId, cellCount: number): boolean {
+  const def = ROOM_CATALOG[typeId];
+  return def.staffCapacity > 0 && cellCount < def.minCells;
+}
 
 /** Housekeeping weight budget per hire (~10). Tunable cabin costs below. */
 export const HOUSEKEEPING_BUDGET = 10;

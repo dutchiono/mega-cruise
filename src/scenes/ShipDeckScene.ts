@@ -2,7 +2,12 @@ import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
-import { ROOM_CATALOG, STARTING_FOOTPRINT, staffBunksForRoom } from '@/sim/data/catalog';
+import {
+  isCrewCabinTooSmall,
+  ROOM_CATALOG,
+  STARTING_FOOTPRINT,
+  staffBunksForRoom,
+} from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import { OverlayMode, RoomTypeId } from '@/sim/types';
@@ -846,14 +851,17 @@ export class ShipDeckScene extends Phaser.Scene {
       const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
       const gangway = this.deckManager.getGangwayCell();
       let hasOverlap = false;
+      let cellCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
+          cellCount += 1;
           if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
             hasOverlap = true;
           }
         }
       }
-      const invalid = blockedByWall || hasOverlap;
+      const tooSmall = isCrewCabinTooSmall(this.buildRoomType, cellCount);
+      const invalid = blockedByWall || hasOverlap || tooSmall;
       const color = invalid ? 0xe57373 : accent;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
@@ -929,7 +937,11 @@ export class ShipDeckScene extends Phaser.Scene {
       const occupied = Boolean(this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z));
       let color = 0xffff66;
       if (this.toolMode === 'build') {
-        color = occupied || isGangway ? 0xff5252 : ROOM_CATALOG[this.buildRoomType].accentColor;
+        const crewTooSmall = isCrewCabinTooSmall(this.buildRoomType, 1);
+        color =
+          occupied || isGangway || crewTooSmall
+            ? 0xff5252
+            : ROOM_CATALOG[this.buildRoomType].accentColor;
       } else if (this.toolMode === 'demolish') {
         color = occupied ? 0xff5252 : 0x8fa0b3;
       }
@@ -1051,6 +1063,18 @@ export class ShipDeckScene extends Phaser.Scene {
       if (this.deckManager.hasInteriorWallInRect(rect, z)) {
         this.hud.showToast(
           'Blocked by interior wall! Perimeter walls are OK, or clear the wall first.',
+          'err'
+        );
+        this.zoneDragStart = null;
+        this.zoneDragEnd = null;
+        this.redrawHover();
+        return;
+      }
+      const cellCount = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
+      if (isCrewCabinTooSmall(this.buildRoomType, cellCount)) {
+        const min = ROOM_CATALOG[this.buildRoomType].minCells;
+        this.hud.showToast(
+          `Crew Cabin needs at least ${min} cells — drag a larger zone (1×1 blocked).`,
           'err'
         );
         this.zoneDragStart = null;
