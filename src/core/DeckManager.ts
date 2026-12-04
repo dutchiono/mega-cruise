@@ -316,6 +316,183 @@ export class DeckManager {
     return true;
   }
 
+  /** Reserved Boarding Gangway (Deck 0) / Deck Stairs (Deck 1+) entry tile. */
+  getGangwayCell(): { x: number; y: number } {
+    return { x: Math.floor(this.footprint.width / 2), y: 0 };
+  }
+
+  /**
+   * Unzoned empty tiles form walkable Hallways.
+   * BFS from the Gangway/Stairs tile across non-walled edges determines reachable hallways,
+   * and every room must touch at least one reachable hallway tile across an open (non-walled) edge.
+   */
+  computeHallwayConnectivity(
+    roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
+    z = this.activeDeck
+  ): {
+    gangway: { x: number; y: number };
+    reachableHallwayKeys: Set<string>;
+    connectedRoomIds: string[];
+    disconnectedRoomIds: string[];
+  } {
+    const { width, height } = this.footprint;
+    const gangway = this.getGangwayCell();
+    const occupied = new Set<string>();
+    for (const r of roomsOnDeck) {
+      for (const c of r.cells) occupied.add(`${c.x},${c.y}`);
+    }
+
+    const reachableHallwayKeys = new Set<string>();
+    const queue: { x: number; y: number }[] = [];
+    const startKey = `${gangway.x},${gangway.y}`;
+    if (!occupied.has(startKey)) {
+      reachableHallwayKeys.add(startKey);
+      queue.push(gangway);
+    }
+
+    const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
+      { dx: 0, dy: -1, edge: 0 },
+      { dx: 1, dy: 0, edge: 1 },
+      { dx: 0, dy: 1, edge: 2 },
+      { dx: -1, dy: 0, edge: 3 },
+    ];
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      for (const d of dirs) {
+        const nx = cur.x + d.dx;
+        const ny = cur.y + d.dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
+        const nk = `${nx},${ny}`;
+        if (occupied.has(nk) || reachableHallwayKeys.has(nk)) continue;
+        reachableHallwayKeys.add(nk);
+        queue.push({ x: nx, y: ny });
+      }
+    }
+
+    const connectedRoomIds: string[] = [];
+    const disconnectedRoomIds: string[] = [];
+    for (const room of roomsOnDeck) {
+      let connected = false;
+      for (const c of room.cells) {
+        for (const d of dirs) {
+          const nx = c.x + d.dx;
+          const ny = c.y + d.dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          if (this.hasWall(c.x, c.y, d.edge, z)) continue;
+          if (reachableHallwayKeys.has(`${nx},${ny}`)) {
+            connected = true;
+            break;
+          }
+        }
+        if (connected) break;
+      }
+      if (connected) connectedRoomIds.push(room.id);
+      else disconnectedRoomIds.push(room.id);
+    }
+
+    return { gangway, reachableHallwayKeys, connectedRoomIds, disconnectedRoomIds };
+  }
+
+  /**
+   * Fast wall-aware tile BFS so passengers and crew walk along hallways and through doorways
+   * instead of clipping through solid bulkheads.
+   */
+  findTilePath(
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    z = this.activeDeck
+  ): { x: number; y: number }[] {
+    const { width, height } = this.footprint;
+    const startX = PhaserMathClamp(Math.round(sx), 0, width - 1);
+    const startY = PhaserMathClamp(Math.round(sy), 0, height - 1);
+    const goalX = PhaserMathClamp(Math.round(tx), 0, width - 1);
+    const goalY = PhaserMathClamp(Math.round(ty), 0, height - 1);
+    if (startX === goalX && startY === goalY) return [{ x: goalX, y: goalY }];
+
+    const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
+      { dx: 0, dy: -1, edge: 0 },
+      { dx: 1, dy: 0, edge: 1 },
+      { dx: 0, dy: 1, edge: 2 },
+      { dx: -1, dy: 0, edge: 3 },
+    ];
+
+    const visited = new Int16Array(width * height).fill(-1);
+    const queueX: number[] = [startX];
+    const queueY: number[] = [startY];
+    const startIdx = startY * width + startX;
+    visited[startIdx] = startIdx;
+
+    let head = 0;
+    let found = false;
+    while (head < queueX.length) {
+      const cx = queueX[head];
+      const cy = queueY[head];
+      head++;
+      if (cx === goalX && cy === goalY) {
+        found = true;
+        break;
+      }
+      const cIdx = cy * width + cx;
+      for (const d of dirs) {
+        const nx = cx + d.dx;
+        const ny = cy + d.dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (this.hasWall(cx, cy, d.edge, z)) continue;
+        const nIdx = ny * width + nx;
+        if (visited[nIdx] !== -1) continue;
+        visited[nIdx] = cIdx;
+        queueX.push(nx);
+        queueY.push(ny);
+      }
+    }
+
+    if (!found) return [{ x: goalX, y: goalY }];
+    const path: { x: number; y: number }[] = [];
+    let cur = goalY * width + goalX;
+    while (cur !== startIdx) {
+      path.push({ x: cur % width, y: Math.floor(cur / width) });
+      cur = visited[cur];
+    }
+    path.reverse();
+    return path;
+  }
+
+  exportAllWalls(): { x: number; y: number; edge: WallEdge; z: number }[] {
+    const out: { x: number; y: number; edge: WallEdge; z: number }[] = [];
+    for (let z = 0; z < this.decks.length; z++) {
+      for (const seg of this.getWallSegments(z)) {
+        out.push({ ...seg, z });
+      }
+    }
+    return out;
+  }
+
+  importAllWalls(
+    width: number,
+    height: number,
+    deckCount: number,
+    walls: { x: number; y: number; edge: WallEdge; z: number }[]
+  ): void {
+    this.footprint = { width, height };
+    this.decks = [];
+    this.walls = [];
+    for (let i = 0; i < deckCount; i++) {
+      this.decks.push(new Map());
+      this.walls.push(new Map());
+    }
+    this.activeDeck = 0;
+    for (const w of walls) {
+      if (w.z >= 0 && w.z < deckCount && w.x >= 0 && w.x < width && w.y >= 0 && w.y < height) {
+        this.addWall(w.x, w.y, w.edge, w.z);
+      }
+    }
+  }
+
   private assertInBounds(x: number, y: number): void {
     if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
       throw new Error(

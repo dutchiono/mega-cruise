@@ -17,3 +17,9 @@ export const DEFAULT_DECK_COUNT = 3;
 
 /** Screen-space wall extrusion height (adapted from PLT fence extrusion). */
 export const WALL_HEIGHT_PX = 28;
+
+/** Vertical elevation (px) per stacked cruise deck story so the ship physically builds UP! */
+export const DECK_STORY_HEIGHT_PX = 42;
+
+/** Lower steel hull depth (px) from Deck 0 floor down to the ocean waterline. */
+export const HULL_KEEL_HEIGHT_PX = 34;

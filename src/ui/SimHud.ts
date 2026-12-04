@@ -1,42 +1,57 @@
+import { WallEdge } from '@/core/DeckManager';
+import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
+  PROGRESSION_TIERS,
   ROOM_CATALOG,
   STAFF_ROLE_INFO,
-  TECH_CATALOG,
 } from '@/sim/data/catalog';
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
+import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import {
   CruiseLengthId,
   FlagId,
+  OverlayMode,
   RoomTypeId,
   SimSnapshot,
   StaffRole,
   VesselClassId,
+  VoyageSummary,
 } from '@/sim/types';
+import { soundFx } from '@/systems/SoundFx';
 
 export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
-type TopMenuId = 'shipyard' | 'finance' | 'flags' | 'milestones';
-type BottomMenuId = 'cabins' | 'food' | 'fun' | 'ops' | 'crew' | 'voyage' | 'unlocks' | 'log';
+type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
+type BottomMenuId =
+  | 'cabins'
+  | 'food'
+  | 'fun'
+  | 'ops'
+  | 'crew'
+  | 'voyage'
+  | 'unlocks'
+  | 'achievements'
+  | 'log';
 
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
   cabins: {
-    title: 'Cabins & Quarters (Per-Room Capacity)',
-    sub: 'Drag any rectangle to zone a room — passenger/crew headcount is fixed per room regardless of size.',
-    ids: ['bunk', 'cabin', 'deluxe_cabin', 'staff_cabin'],
+    title: 'Cabins & Crew Quarters (Drag Zone → Upgrade In-Place!)',
+    sub: 'Drag any rectangle to zone a cabin. Click any zoned cabin later to upgrade Single → Double → Deluxe Suite in-place!',
+    ids: ['bunk', 'staff_cabin'],
   },
   food: {
-    title: 'Food Areas (Per-Cell Throughput)',
-    sub: 'Drag larger rectangles or paint adjacent tiles to scale diners served per cell.',
-    ids: ['snack', 'buffet', 'restaurant'],
+    title: 'Food Areas (Drag Zone → Upgrade In-Place!)',
+    sub: 'Start with a Hotdog Shack (2 pax/cell), then click the zone to upgrade → Seafood Buffet → Michelin Restaurant!',
+    ids: ['snack'],
   },
   fun: {
-    title: 'Entertainment & Casinos (Per-Cell Throughput)',
-    sub: 'Bigger floor zones serve more guests and multiply onboard spending.',
-    ids: ['slots', 'blackjack', 'pool', 'theater'],
+    title: 'Entertainment & Pools (Drag Zone → Upgrade In-Place!)',
+    sub: 'Zone an Entertainment floor (Slot Floor → Blackjack → Grand Theater) or add an open-air Lido Pool Deck.',
+    ids: ['slots', 'pool'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -49,8 +64,14 @@ export interface HudBridge {
   getDeckInfo: () => { activeDeck: number; deckCount: number; width: number; height: number };
   onDeckUp: () => void;
   onDeckDown: () => void;
+  onSelectDeck: (z: number) => void;
   onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId) => void;
   getSelectedCell: () => { x: number; y: number } | null;
+  getOverlayMode: () => OverlayMode;
+  onSetOverlay: (mode: OverlayMode) => void;
+  getOverlayData: () => DeckOverlayData;
+  getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
+  onResetShip: () => void;
 }
 
 export class SimHud {
@@ -61,11 +82,15 @@ export class SimHud {
 
   private lastSnap: SimSnapshot | null = null;
   private lastDrawerSig = '';
+  private lastLeftRailSig = '';
+  private lastMinimapSig = '';
   private lastInspectorSig = '';
   private lastModalKey = '';
   private lastTopLogId = -1;
+  private lastAchievementSeq = 0;
   private domTextCache = new Map<string, string>();
   private toastTimeout: number | null = null;
+  private achTimeout: number | null = null;
   private abort = new AbortController();
 
   constructor(
@@ -79,6 +104,7 @@ export class SimHud {
   dispose(): void {
     this.abort.abort();
     if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
+    if (this.achTimeout !== null) window.clearTimeout(this.achTimeout);
   }
 
   closeMenus(): boolean {
@@ -101,6 +127,7 @@ export class SimHud {
   forceRefresh(): void {
     this.lastDrawerSig = '';
     this.lastInspectorSig = '';
+    this.lastMinimapSig = '';
     if (this.lastSnap) this.render(this.lastSnap);
   }
 
@@ -132,11 +159,14 @@ export class SimHud {
   private wireStaticControls(): void {
     const { signal } = this.abort;
 
-    // Top bar popover menu buttons
+    // Top bar management menu buttons
     document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
     document.getElementById('top-btn-finance')?.addEventListener('click', () => this.toggleTopMenu('finance'), { signal });
+    document.getElementById('top-btn-crew')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
+    document.getElementById('top-btn-voyage')?.addEventListener('click', () => this.toggleTopMenu('voyage'), { signal });
     document.getElementById('top-btn-flags')?.addEventListener('click', () => this.toggleTopMenu('flags'), { signal });
-    document.getElementById('top-btn-milestones')?.addEventListener('click', () => this.toggleTopMenu('milestones'), { signal });
+    // Bottom-right clickable Captain's Log ticker
+    document.getElementById('live-ticker')?.addEventListener('click', () => this.toggleBottomMenu('log'), { signal });
 
     // Bottom dock tools & deck switcher
     document.getElementById('dock-tool-select')?.addEventListener('click', () => {
@@ -180,7 +210,12 @@ export class SimHud {
         this.openTopMenu = null;
         this.openBottomMenu = null;
         const res = this.sim.startVoyage();
-        if (!res.ok && res.message) this.showToast(res.message, 'err');
+        if (!res.ok && res.message) {
+          this.showToast(res.message, 'err');
+          soundFx.playAlert();
+        } else {
+          soundFx.playFoghorn();
+        }
       },
       { signal }
     );
@@ -189,6 +224,45 @@ export class SimHud {
     document.getElementById('btn-speed-0')?.addEventListener('click', () => this.sim.setSpeed(0), { signal });
     document.getElementById('btn-speed-1')?.addEventListener('click', () => this.sim.setSpeed(1), { signal });
     document.getElementById('btn-speed-2')?.addEventListener('click', () => this.sim.setSpeed(2), { signal });
+
+    // Audio Mute & Fresh Ship Reset buttons
+    document.getElementById('btn-mute')?.addEventListener(
+      'click',
+      (e) => {
+        const muted = soundFx.toggleMute();
+        (e.currentTarget as HTMLElement).textContent = muted ? '🔇' : '🔊';
+      },
+      { signal }
+    );
+    document.getElementById('btn-reset-ship')?.addEventListener(
+      'click',
+      () => {
+        if (window.confirm('Start a brand-new blank Coastal Bucket? (Clears your saved ship)')) {
+          this.bridge.onResetShip();
+        }
+      },
+      { signal }
+    );
+
+    // Top-Right Oxygen-Not-Included Overlay lens buttons
+    document.querySelectorAll<HTMLElement>('[data-overlay]').forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        () => {
+          this.bridge.onSetOverlay(btn.dataset.overlay as OverlayMode);
+        },
+        { signal }
+      );
+    });
+
+    // Collapsible Left Progression Rail
+    const setRailCollapsed = (collapsed: boolean) => {
+      document.getElementById('left-rail')?.classList.toggle('collapsed', collapsed);
+      const fab = document.getElementById('btn-expand-rail');
+      if (fab) fab.style.display = collapsed ? 'inline-flex' : 'none';
+    };
+    document.getElementById('btn-toggle-rail')?.addEventListener('click', () => setRailCollapsed(true), { signal });
+    document.getElementById('btn-expand-rail')?.addEventListener('click', () => setRailCollapsed(false), { signal });
   }
 
   private setTextCached(id: string, text: string): void {
@@ -201,10 +275,36 @@ export class SimHud {
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
     this.renderTopBar(snap);
+    this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);
     this.renderLiveTicker(snap);
+    this.renderMinimapAndOverlays(snap);
     this.renderRoomInspector(snap);
+    this.renderAchievementBanner(snap);
     this.renderModals(snap);
+
+    const railSig = JSON.stringify({
+      phase: snap.phase,
+      vessel: snap.vesselClassId,
+      hull: `${snap.hullWidth}x${snap.hullHeight}x${snap.deckCount}`,
+      cap: `${snap.capacity}/${snap.maxCapacity}`,
+      sc: snap.serviceCapacity,
+      staff: `${snap.staff.length}/${snap.staffCapacity}`,
+      funds: Math.floor(snap.funds / 10),
+      stars: snap.stars,
+      rep: snap.reputation,
+      tier: snap.progressionTier,
+      voyage: snap.voyageNumber,
+      hall: snap.hallwayReport.disconnectedRoomCodes.join(','),
+      pl: `${snap.projectedPL.estNetProfit}:${snap.projectedPL.blockers.length}:${snap.projectedPL.warnings.length}`,
+      ms: snap.milestones.filter((m) => m.completed).length,
+      ach: snap.unlockedAchievements.length,
+      rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}`).join(','),
+    });
+    if (railSig !== this.lastLeftRailSig) {
+      this.lastLeftRailSig = railSig;
+      this.renderLeftRail(snap);
+    }
 
     const deck = this.bridge.getDeckInfo();
     const drawerSig = JSON.stringify({
@@ -227,7 +327,7 @@ export class SimHud {
       tech: snap.unlockedTech,
       ms: snap.milestones.filter((m) => m.completed).length,
       staff: snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.activeRoomId}:${s.tipsEarned}`),
-      rooms: snap.rooms.map((r) => `${r.id}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
+      rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
       logTop: snap.logs[0]?.id ?? 0,
     });
 
@@ -238,15 +338,21 @@ export class SimHud {
   }
 
   private renderTopBar(snap: SimSnapshot): void {
-    this.setTextCached('top-ship-class', `${'★'.repeat(snap.stars)} ${snap.shipClassName}`);
+    this.setTextCached('top-ship-class', `🔧 Upgrades (${'★'.repeat(snap.stars)})`);
     this.setTextCached('top-funds', `$${snap.funds.toLocaleString()}`);
     this.setTextCached(
       'top-passengers',
       snap.phase === 'sailing'
         ? `${snap.passengers}/${snap.capacity} aboard`
-        : `${snap.capacity}/${snap.maxCapacity} berths`
+        : `${snap.capacity}/${snap.maxCapacity} pax`
     );
-    this.setTextCached('top-rep', `· Rep ${snap.reputation}`);
+    this.setTextCached('top-rep', `· ${snap.stars}★`);
+    this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
+    const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
+    this.setTextCached(
+      'top-route-pill',
+      snap.selectedRoute.length > 1 ? `🗺 ${snap.selectedRoute.length} Stops` : `🗺 ${firstPortName}`
+    );
 
     const debtTag = document.getElementById('top-debt-tag');
     if (debtTag) {
@@ -259,7 +365,10 @@ export class SimHud {
     }
 
     const flagDef = FLAG_CATALOG[snap.activeFlag];
-    const flagText = `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
+    const flagText =
+      snap.activeFlag === 'domestic' && snap.maritimeHeat === 0
+        ? '🚩 Flags'
+        : `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
     this.setTextCached('top-flag-pill', flagText);
 
     const intlPill = document.getElementById('top-intl-pill');
@@ -268,6 +377,8 @@ export class SimHud {
     const topMap: Record<TopMenuId, string> = {
       shipyard: 'top-btn-shipyard',
       finance: 'top-btn-finance',
+      crew: 'top-btn-crew',
+      voyage: 'top-btn-voyage',
       flags: 'top-btn-flags',
       milestones: 'top-btn-milestones',
     };
@@ -277,26 +388,20 @@ export class SimHud {
 
     const phaseEl = document.getElementById('top-phase-pill');
     if (phaseEl) {
-      let phaseText = '';
-      let phaseCls = 'phase-pill drydock';
       if (snap.phase === 'drydock') {
-        const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
-        const routeNames = snap.selectedRoute.map((id) => getPortById(id)?.name ?? id).join(' → ');
-        phaseText = `DRYDOCK · ${lenLabel} → ${routeNames || 'Pick Port'}`;
-      } else if (snap.phase === 'sailing') {
-        phaseCls = 'phase-pill sailing';
-        if (snap.isPerpetualVoyage) {
-          phaseText = `∞ PERPETUAL · Day ${snap.cruiseDay}`;
-        } else {
-          const dest = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? '')?.name ?? 'At Sea';
-          phaseText = `VOYAGE #${snap.voyageNumber} · Day ${snap.cruiseDay} · ${dest}`;
-        }
+        phaseEl.style.display = 'none';
       } else {
-        phaseCls = 'phase-pill docked';
-        phaseText = `DOCKED · Voyage #${snap.voyageNumber}`;
+        phaseEl.style.display = 'inline-flex';
+        const phaseCls = snap.phase === 'sailing' ? 'phase-pill sailing' : 'phase-pill docked';
+        const phaseText =
+          snap.phase === 'sailing'
+            ? snap.isPerpetualVoyage
+              ? `∞ Day ${snap.cruiseDay}`
+              : `Day ${snap.cruiseDay}`
+            : 'DOCKED';
+        this.setTextCached('top-phase-pill', phaseText);
+        if (phaseEl.className !== phaseCls) phaseEl.className = phaseCls;
       }
-      this.setTextCached('top-phase-pill', phaseText);
-      if (phaseEl.className !== phaseCls) phaseEl.className = phaseCls;
     }
 
     const progressWrap = document.getElementById('voyage-progress-wrap');
@@ -351,7 +456,7 @@ export class SimHud {
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
     if (demBtn) {
       demBtn.classList.toggle('active', this.toolMode === 'demolish');
-      demBtn.disabled = snap.phase !== 'drydock';
+      demBtn.disabled = false;
     }
 
     document.querySelectorAll<HTMLElement>('[data-bottom-menu]').forEach((btn) => {
@@ -359,24 +464,23 @@ export class SimHud {
       btn.classList.toggle('open', this.openBottomMenu === id);
     });
 
-    // Badges on Unlocks & Crew buttons
-    const affordableUnlocks = TECH_CATALOG.filter(
-      (t) =>
-        !snap.unlockedTech.includes(t.id) &&
-        snap.voyageNumber >= t.minVoyages &&
-        snap.stars >= t.minStars &&
-        snap.funds >= t.cost
-    ).length;
+    // Badges on Tiers, Crew & Awards buttons
     const uBadge = document.getElementById('badge-unlocks');
     if (uBadge) {
-      uBadge.style.display = affordableUnlocks > 0 ? 'inline-flex' : 'none';
-      this.setTextCached('badge-unlocks', String(affordableUnlocks));
+      uBadge.style.display = 'inline-flex';
+      this.setTextCached('badge-unlocks', `T${snap.progressionTier}/4`);
     }
 
     const cBadge = document.getElementById('badge-crew');
     if (cBadge) {
       cBadge.style.display = 'inline-flex';
       this.setTextCached('badge-crew', `${snap.staff.length}/${snap.staffCapacity}`);
+    }
+
+    const aBadge = document.getElementById('badge-awards');
+    if (aBadge) {
+      aBadge.style.display = 'inline-flex';
+      this.setTextCached('badge-awards', `${snap.unlockedAchievements.length}/${ACHIEVEMENT_CATALOG.length}`);
     }
 
     // Active tool floating indicator pill (shows when actively zoning, placing walls, or clearing)
@@ -397,14 +501,222 @@ export class SimHud {
         );
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Wall Tool — click edge start & end for straight wall · Right-click or Esc cancels');
+        this.setTextCached('active-tool-pill', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Clear Tool — click any room tile to shrink or salvage (50% refund) · Esc to finish');
+        this.setTextCached('active-tool-pill', 'Clear Tool — click any red-highlighted wall edge to delete wall, or click a room tile to remove · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }
     }
+  }
+
+  private renderVoyageTracker(snap: SimSnapshot): void {
+    const marker = document.getElementById('vt-ship-marker');
+    const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
+    const destName = destPort?.name ?? 'Bait Bay';
+    const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
+
+    if (snap.phase === 'drydock') {
+      this.setTextCached('vt-status', '⚓ Moored at Pier 9 Drydock');
+      this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
+      if (marker) marker.style.left = '3%';
+      return;
+    }
+
+    if (snap.phase === 'docked') {
+      this.setTextCached('vt-status', `🏁 Returned to Pier 9 · Voyage #${snap.voyageNumber}`);
+      this.setTextCached('vt-dest', 'Review Debrief');
+      if (marker) marker.style.left = '97%';
+      return;
+    }
+
+    // Actively sailing!
+    const pct = Math.round(snap.legProgress * 100);
+    const leftPct = Math.max(4, Math.min(96, 4 + snap.legProgress * 92));
+    if (marker) marker.style.left = `${leftPct.toFixed(1)}%`;
+
+    if (snap.isPerpetualVoyage) {
+      this.setTextCached('vt-status', `🌊 OPEN SEA · ∞ Perpetual Casino (Day ${snap.cruiseDay})`);
+      this.setTextCached('vt-dest', `${snap.passengers} trapped guests · ${pct}%`);
+    } else if (snap.inInternationalWaters) {
+      this.setTextCached('vt-status', `🌊 International Waters (12nm+) · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+    } else if (snap.legProgress < 0.22) {
+      this.setTextCached('vt-status', `⛵ Departing Pier 9 · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+    } else {
+      this.setTextCached('vt-status', `⚓ Approaching ${destName} · Day ${snap.cruiseDay}`);
+      this.setTextCached('vt-dest', `${pct}% complete`);
+    }
+  }
+
+  private renderAchievementBanner(snap: SimSnapshot): void {
+    const latest = snap.latestAchievement;
+    if (!latest || latest.seq <= this.lastAchievementSeq) return;
+    this.lastAchievementSeq = latest.seq;
+    const el = document.getElementById('achievement-banner');
+    if (!el) return;
+    el.innerHTML = `
+      <div style="font-size:0.68rem;color:#ffd54f;font-weight:800;letter-spacing:0.08em;">🏆 ACHIEVEMENT UNLOCKED</div>
+      <div><strong>${latest.icon} ${latest.title}</strong> <span style="color:#6bcf8e;font-weight:700;">+$${latest.rewardFunds}</span></div>
+    `;
+    el.className = 'achievement-banner visible';
+    if (this.achTimeout !== null) window.clearTimeout(this.achTimeout);
+    this.achTimeout = window.setTimeout(() => {
+      el.className = 'achievement-banner';
+    }, 4500);
+  }
+
+  private renderLeftRail(snap: SimSnapshot): void {
+    const body = document.getElementById('left-rail-body');
+    if (!body) return;
+
+    const inDrydock = snap.phase === 'drydock';
+    const v = VESSEL_CLASSES[snap.vesselClassId];
+    const nextIdx = VESSEL_ORDER.indexOf(snap.vesselClassId) + 1;
+    const nextV = nextIdx < VESSEL_ORDER.length ? VESSEL_CLASSES[VESSEL_ORDER[nextIdx]] : null;
+    const hullMaxed = snap.hullWidth >= v.maxWidth && snap.hullHeight >= v.maxHeight;
+    const decksMaxed = snap.deckCount >= v.maxDecks;
+    const canWiden = inDrydock && !hullMaxed && snap.funds >= v.widenHullCost;
+    const canStamp = inDrydock && !decksMaxed && snap.funds >= v.stampDeckCost;
+
+    const sc = snap.serviceCapacity;
+    const pl = snap.projectedPL;
+    const hall = snap.hallwayReport;
+    const hasCabins = snap.capacity > 0;
+    const hasFood = sc.food > 0;
+    const hasHeads = sc.utility > 0;
+    const hallOk = hall.disconnectedRoomCodes.length === 0;
+
+    // 1. Clean Voyage Forecast & Readiness Grid (no duplicate cramped build buttons or awkward wrapping!)
+    const plVerdictColor =
+      pl.blockers.length > 0 ? '#ffb74d' : pl.estNetProfit >= 0 ? '#6bcf8e' : '#ff7b7b';
+    const plVerdictText =
+      pl.blockers.length > 0
+        ? 'SETUP'
+        : pl.estNetProfit >= 0
+          ? `+$${pl.estNetProfit.toLocaleString()}`
+          : `-$${Math.abs(pl.estNetProfit).toLocaleString()}`;
+
+    const readinessChipsHtml = `
+      <div class="ready-grid">
+        <span class="ready-chip ${!hallOk ? 'bad' : snap.rooms.length > 0 ? 'ok' : ''}" title="Keep empty walkway tiles connecting every room to the Gangway">
+          ${!hallOk ? '✕' : snap.rooms.length > 0 ? '✓' : '·'} Hallway
+        </span>
+        <button type="button" class="ready-chip ${hasCabins ? 'ok' : ''}" data-open-bottom="cabins" title="Zone Passenger Cabins in Bottom Dock">
+          ${hasCabins ? '✓' : '○'} Cabins ${snap.capacity > 0 ? `(${snap.capacity})` : ''}
+        </button>
+        <button type="button" class="ready-chip ${hasFood ? 'ok' : ''}" data-open-bottom="food" title="Zone Food Area in Bottom Dock">
+          ${hasFood ? '✓' : '○'} Food ${sc.food > 0 ? `(${sc.food})` : ''}
+        </button>
+        <button type="button" class="ready-chip ${hasHeads ? 'ok' : ''}" data-open-bottom="ops" title="Zone Restrooms (Toilets) in Utilities">
+          ${hasHeads ? '✓' : '○'} Toilets ${sc.utility > 0 ? `(${sc.utility})` : ''}
+        </button>
+      </div>`;
+
+    const forecastNote = !hallOk
+      ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
+      : !hasCabins
+        ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click <strong>Set Sail!</strong></div>`
+        : pl.warnings.length > 0
+          ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>`
+          : `<div class="card-sub" style="color:#6bcf8e;">Ready to sail — projected to profit!</div>`;
+
+    const forecastHtml = inDrydock
+      ? `
+        <div class="rail-block ${pl.blockers.length === 0 && pl.estNetProfit >= 0 ? 'green-edge' : 'accent-edge'}">
+          <div class="rail-title">
+            <span>Voyage Forecast</span>
+            <strong style="color:${plVerdictColor};">${plVerdictText}</strong>
+          </div>
+          ${readinessChipsHtml}
+          ${
+            hasCabins
+              ? `<div class="pl-mini-grid">
+                  <span>Est. Guests</span><strong>${pl.estPassengers} pax</strong>
+                  <span>Est. Revenue</span><strong class="pos">+$${pl.estGrossRevenue.toLocaleString()}</strong>
+                  <span>Est. Expenses</span><strong class="neg">-$${pl.estTotalExpenses.toLocaleString()}</strong>
+                </div>`
+              : ''
+          }
+          ${forecastNote}
+        </div>`
+      : '';
+
+    // 2. SimTower Star Rating & Tier Ladder
+    const nextTier = PROGRESSION_TIERS.find((t) => t.tier === snap.progressionTier + 1);
+    const starPct =
+      snap.nextStarRep !== null
+        ? Math.min(100, Math.round((snap.reputation / Math.max(1, snap.nextStarRep)) * 100))
+        : 100;
+
+    const tierLabels = ['1.Starter', '2.Party', '3.Liner', '4.Mega'];
+    const ladderHtml = VESSEL_ORDER.map((id, i) => {
+      const cls =
+        i < nextIdx - 1 ? 'done' : id === snap.vesselClassId ? 'current' : '';
+      return `<div class="tier-pip ${cls}">${tierLabels[i]}</div>`;
+    }).join('');
+
+    const hullPct = Math.round(((snap.hullWidth * snap.hullHeight) / (v.maxWidth * v.maxHeight)) * 100);
+    const berthPct = Math.round((snap.capacity / Math.max(1, v.maxCapacity)) * 100);
+
+    const nextVesselBtn = nextV
+      ? (() => {
+          const net = Math.max(0, nextV.purchaseCost - v.tradeInValue);
+          const reqOk = snap.stars >= nextV.minStars && snap.voyageNumber >= nextV.minVoyages;
+          const canBuy = inDrydock && reqOk && snap.funds >= net;
+          const lockReason =
+            snap.voyageNumber < nextV.minVoyages
+              ? `Finish ${nextV.minVoyages} voyage`
+              : `Need ${nextV.minStars}★ rating`;
+          return `
+            <button type="button" class="primary-btn rail-btn-sm" data-upgrade-vessel="${nextV.id}" ${!canBuy ? 'disabled' : ''}>
+              ${!reqOk ? `Buy ${nextV.name} (${lockReason})` : `Buy ${nextV.name} ($${net.toLocaleString()})`}
+            </button>`;
+        })()
+      : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
+
+    const achDots = ACHIEVEMENT_CATALOG.map((a) => {
+      const earned = snap.unlockedAchievements.includes(a.id);
+      return `<button type="button" class="ach-dot ${earned ? 'earned' : ''}" data-open-bottom="achievements" title="${a.title}: ${a.description} (${earned ? 'Unlocked!' : `+$${a.rewardFunds}`})">${a.icon}</button>`;
+    }).join('');
+
+    body.innerHTML = `
+      ${forecastHtml}
+
+      <div class="rail-block gold-edge">
+        <div class="rail-title">
+          <span>🔧 Ship Upgrades</span>
+          <button type="button" class="mini-act" data-open-top="shipyard">All Upgrades</button>
+        </div>
+        <div class="mini-bar-row">
+          <span><strong>${v.name}</strong> (${'★'.repeat(snap.stars)})</span>
+          <strong>${snap.nextStarRep !== null ? `${snap.stars + 1}★: ${snap.reputation}/${snap.nextStarRep}` : 'MAX ★'}</strong>
+        </div>
+        <div class="mini-progress"><div style="width:${starPct}%"></div></div>
+        <div class="tier-ladder">${ladderHtml}</div>
+        <div class="mini-bar-row"><span>Size · Max Guests</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}</strong></div>
+        <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
+        <div class="row">
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>${hullMaxed ? 'Hull Max' : `Widen $${v.widenHullCost.toLocaleString()}`}</button>
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost.toLocaleString()}`}</button>
+        </div>
+        ${nextVesselBtn}
+        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Borrow cash anytime to upgrade faster">🏦 Quick Loan +$5,000</button>
+        ${nextTier ? `<div class="card-sub">Next unlock: <strong>${nextTier.name}</strong> (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
+      </div>
+
+      <div class="rail-block">
+        <div class="rail-title">
+          <span>Achievements</span>
+          <span style="color:#ffd54f;">${snap.unlockedAchievements.length}/${ACHIEVEMENT_CATALOG.length}</span>
+        </div>
+        <div class="ach-strip">${achDots}</div>
+      </div>
+    `;
+
+    this.bindDrawerHandlers(body, snap);
   }
 
   private renderLiveTicker(snap: SimSnapshot): void {
@@ -419,6 +731,140 @@ export class SimHud {
     }
   }
 
+  private renderMinimapAndOverlays(snap: SimSnapshot): void {
+    const body = document.getElementById('minimap-body');
+    if (!body) return;
+    const mode = this.bridge.getOverlayMode();
+    const deck = this.bridge.getDeckInfo();
+    const walls = this.bridge.getWallSegments(deck.activeDeck);
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === deck.activeDeck);
+
+    document.querySelectorAll<HTMLElement>('[data-overlay]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.overlay === mode);
+    });
+
+    const sig = `${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
+      roomsOnDeck.map((r) => `${r.id}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 10)}`).join(',') +
+      `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}`;
+    if (sig === this.lastMinimapSig) return;
+    this.lastMinimapSig = sig;
+
+    const data = this.bridge.getOverlayData();
+    const roomAtCell = new Map<string, (typeof roomsOnDeck)[number]>();
+    for (const r of roomsOnDeck) {
+      for (const c of r.cells) roomAtCell.set(`${c.x},${c.y}`, r);
+    }
+    const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
+    const gw = snap.hallwayReport.gangwayCell;
+
+    const cellPx = Math.max(8, Math.min(20, Math.floor(178 / Math.max(deck.width, 1))));
+    const svgW = deck.width * cellPx + 2;
+    const svgH = deck.height * cellPx + 2;
+
+    let rectsSvg = '';
+    for (let y = 0; y < deck.height; y++) {
+      for (let x = 0; x < deck.width; x++) {
+        const room = roomAtCell.get(`${x},${y}`);
+        const idx = y * deck.width + x;
+        let fill = '#182b3f';
+
+        if (mode === 'normal') {
+          if (x === gw.x && y === gw.y) fill = '#2b6cb0';
+          else if (room) {
+            fill = room.broken
+              ? '#b91c1c'
+              : `#${ROOM_CATALOG[room.typeId].color.toString(16).padStart(6, '0')}`;
+          }
+        } else if (mode === 'flow') {
+          if (room) {
+            const st = snap.roomStaffing[room.id];
+            fill = discSet.has(room.id)
+              ? '#ff3d5a'
+              : st?.status === 'closed'
+                ? '#ef4444'
+                : st?.status === 'understaffed'
+                  ? '#f59e0b'
+                  : '#22c55e';
+          } else {
+            fill = '#38bdf8';
+          }
+        } else {
+          const val =
+            mode === 'view'
+              ? data.oceanView[idx]
+              : mode === 'noise'
+                ? data.noise[idx]
+                : data.hygiene[idx];
+          const st = getOverlayTileStyle(mode, val);
+          fill = `#${st.color.toString(16).padStart(6, '0')}`;
+        }
+
+        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx - 1}" height="${cellPx - 1}" rx="1.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
+      }
+    }
+
+    // Crisp wall lines on exact tile edges
+    let wallsSvg = '';
+    for (const seg of walls) {
+      const x0 = 1 + seg.x * cellPx;
+      const y0 = 1 + seg.y * cellPx;
+      let lx1 = x0;
+      let ly1 = y0;
+      let lx2 = x0;
+      let ly2 = y0;
+      if (seg.edge === 0) {
+        lx2 = x0 + cellPx;
+      } else if (seg.edge === 1) {
+        lx1 = x0 + cellPx;
+        lx2 = x0 + cellPx;
+        ly2 = y0 + cellPx;
+      } else if (seg.edge === 2) {
+        ly1 = y0 + cellPx;
+        lx2 = x0 + cellPx;
+        ly2 = y0 + cellPx;
+      } else {
+        ly2 = y0 + cellPx;
+      }
+      wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
+    }
+
+    const gwCx = 1 + gw.x * cellPx + cellPx / 2;
+    const gwCy = 1 + gw.y * cellPx + cellPx / 2;
+    const gwMark = `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="#ffd54f" stroke="#0b131e" stroke-width="1" />`;
+
+    const deckTabs = Array.from({ length: deck.deckCount }, (_, z) => {
+      const cnt = snap.rooms.filter((r) => r.z === z).length;
+      return `<button type="button" class="mm-deck-tab ${z === deck.activeDeck ? 'active' : ''}" data-mm-deck="${z}">D${z + 1}<span>(${cnt})</span></button>`;
+    }).join('');
+
+    const legendByMode: Record<OverlayMode, string> = {
+      normal: 'Blueprint · Gold dot = Gangway / Stairs',
+      view: '🌊 Ocean View: Cyan hull edges = +25% Cabin Fare!',
+      noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
+      hygiene: '🦠 Hygiene: Green = Smell/Clogs · Walls block odor!',
+      flow: '🚶 Flow: Cyan = Hallway · Green = OK · Red = Blocked/Closed',
+    };
+
+    body.innerHTML = `
+      <div class="mm-svg-wrap">
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="mm-svg">
+          <rect x="0" y="0" width="${svgW}" height="${svgH}" rx="4" fill="#0b1522" />
+          ${rectsSvg}
+          ${wallsSvg}
+          ${gwMark}
+        </svg>
+      </div>
+      <div class="mm-decks">${deckTabs}</div>
+      <div class="mm-legend">${legendByMode[mode]}</div>
+    `;
+
+    body.querySelectorAll<HTMLElement>('[data-mm-deck]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bridge.onSelectDeck(Number(btn.dataset.mmDeck));
+      });
+    });
+  }
+
   private renderRoomInspector(snap: SimSnapshot): void {
     const el = document.getElementById('room-inspector');
     if (!el) return;
@@ -431,8 +877,10 @@ export class SimHud {
           )
         : null;
 
+    const stInfo = room ? snap.roomStaffing[room.id] : undefined;
+    const envInfo = room ? snap.roomEnv[room.id] : undefined;
     const sig = room
-      ? `${room.id}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -444,12 +892,53 @@ export class SimHud {
     }
 
     const def = ROOM_CATALOG[room.typeId];
+    const isDisconnected = snap.hallwayReport.disconnectedRoomIds.includes(room.id);
     const capDesc =
       def.staffCapacity > 0
         ? `${room.cells.length} cell(s) · +${def.staffCapacity} crew bunks`
         : def.countMode === 'per_room'
           ? `${room.cells.length} cell(s) · Fixed +${def.capacity} pax/room`
-          : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+          : stInfo
+            ? `${room.cells.length} cell(s) · Handles ${stInfo.effectiveCapacity}/${stInfo.rawCapacity} pax (${Math.round(stInfo.multiplier * 100)}%)`
+            : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+
+    const staffingBadgeHtml =
+      stInfo && stInfo.requiredStaffCount > 0
+        ? stInfo.status === 'closed'
+          ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until staffed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
+          : stInfo.status === 'understaffed'
+            ? `<div class="guide-warn">⚠ ${stInfo.label} <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
+            : `<div class="pill ok-pill" style="align-self:flex-start;">${stInfo.label}</div>`
+        : '';
+
+    // In-place Zone Upgrade section (tied cleanly to SimTower Progression Tier!)
+    let upgradeHtml = '';
+    if (def.upgradesTo && def.upgradeCost) {
+      const nextDef = ROOM_CATALOG[def.upgradesTo];
+      const reqTier = nextDef.requiredTier ?? 1;
+      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+      const unlocked = snap.progressionTier >= reqTier;
+      const inDrydock = snap.phase === 'drydock';
+      const canUpgrade = inDrydock && unlocked && snap.funds >= def.upgradeCost;
+      if (!unlocked) {
+        upgradeHtml = `
+          <div class="card locked" style="padding:6px 8px;">
+            <div class="card-head">
+              <strong>⬆ Next: ${nextDef.name}</strong>
+              <span class="pill locked-pill">Tier ${reqTier}</span>
+            </div>
+            <div class="card-sub">Auto-unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong></div>
+            <button type="button" class="rail-btn-sm" id="insp-open-unlocks">View ⭐ Tier Roadmap</button>
+          </div>`;
+      } else {
+        upgradeHtml = `
+          <button type="button" class="primary-btn" id="insp-upgrade-zone" ${!canUpgrade ? 'disabled' : ''}>
+            ${!inDrydock ? `Upgrade in Drydock → ${nextDef.shortLabel}` : `⬆ Upgrade → ${nextDef.name} ($${def.upgradeCost})`}
+          </button>`;
+      }
+    } else if (def.upgradeOnly) {
+      upgradeHtml = `<div class="pill ok-pill" style="align-self:flex-start;">★ Max Tier Zone</div>`;
+    }
 
     const assigned = snap.staff.filter((s) => s.assignedRoomId === room.id);
     const staffPicker =
@@ -469,6 +958,14 @@ export class SimHud {
           </label>`
         : '';
 
+    const envChipsHtml = envInfo
+      ? `<div class="env-chip-row">
+          ${def.category === 'cabin' ? `<span class="pill ${envInfo.hasOceanView ? 'ok-pill' : 'locked-pill'}">${envInfo.hasOceanView ? `🌊 Ocean View +${envInfo.fareViewBonusPct}%` : '📦 Inside Cabin'}</span>` : ''}
+          <span class="pill ${envInfo.isNoisy ? 'warn-pill' : 'locked-pill'}">${envInfo.isNoisy ? `🔊 ${envInfo.noiseDb} dB Noisy` : `🔇 ${envInfo.noiseDb} dB`}</span>
+          ${envInfo.isSmelly ? `<span class="pill warn-pill">🦠 Odor (${envInfo.hygieneScore}%)</span>` : ''}
+        </div>`
+      : '';
+
     el.className = 'room-inspector open';
     el.setAttribute('aria-hidden', 'false');
     el.innerHTML = `
@@ -477,11 +974,29 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
+      ${envChipsHtml}
+      ${staffingBadgeHtml}
+      ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
+      ${upgradeHtml}
       ${staffPicker}
     `;
 
+    el.querySelector('#insp-upgrade-zone')?.addEventListener('click', () => {
+      const res = this.sim.upgradeRoomZone(room.id);
+      if (!res.ok && res.message) this.showToast(res.message, 'err');
+      else {
+        this.showToast(`Room ${room.code} upgraded!`, 'ok');
+        soundFx.playUpgrade();
+      }
+    });
+    el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
+      this.toggleTopMenu('shipyard');
+    });
+    el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
+      this.toggleTopMenu('crew');
+    });
     el.querySelector<HTMLSelectElement>('#insp-assign-staff')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
       if (val) this.sim.assignStaffToRoom(val, room.id);
@@ -525,6 +1040,9 @@ export class SimHud {
   // ── TOP POPOVER SUBMENUS ───────────────────────────────────────────────────────────────
 
   private renderTopMenuHtml(snap: SimSnapshot, menu: TopMenuId): string {
+    if (menu === 'crew' || menu === 'voyage') {
+      return this.renderBottomMenuHtml(snap, menu);
+    }
     const inDrydock = snap.phase === 'drydock';
 
     if (menu === 'shipyard') {
@@ -557,35 +1075,52 @@ export class SimHud {
           })()
         : `<div class="card owned"><div class="card-head"><strong>Flagship Leviathan Commissioned!</strong><span class="pill ok-pill">MAX CLASS</span></div></div>`;
 
+      const tierCards = PROGRESSION_TIERS.map((t) => {
+        const unlocked = snap.progressionTier >= t.tier;
+        const current = snap.progressionTier === t.tier;
+        const itemsHtml = t.unlocks.map((u) => `<li>${unlocked ? '✅' : '🔒'} ${u}</li>`).join('');
+        return `
+          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}">
+            <div class="card-head">
+              <strong>${t.name}</strong>
+              <span class="pill ${unlocked ? 'ok-pill' : 'locked-pill'}">${current ? 'ACTIVE' : unlocked ? 'UNLOCKED' : `TIER ${t.tier}`}</span>
+            </div>
+            <div class="card-meta">${t.requirementLabel}</div>
+            <ul class="tier-unlock-list">${itemsHtml}</ul>
+          </div>`;
+      }).join('');
+
       return `
         <div class="drawer-header">
           <div>
-            <h3>Shipyard · Vessel Hull Limits & Upgrades</h3>
-            <p class="drawer-sub">Expand your current vessel up to its structural cap, then trade it in for a bigger class.</p>
+            <h3>🔧 Ship Upgrades &amp; Star Unlocks · ${v.name} (${'★'.repeat(snap.stars)})</h3>
+            <p class="drawer-sub">1) Expand your hull or buy a bigger ship below · 2) Click any room on your deck to upgrade it Lv 1 → Lv 2 → Lv 3 as you reach higher Tiers!</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
         <div class="submenu-grid wide">
           <div class="card ${snap.hullAtMaxStats ? 'owned' : ''}">
             <div class="card-head">
-              <strong>Current: ${v.name}</strong>
-              ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Class ${v.tier}</span>`}
+              <strong>Current Ship: ${v.name}</strong>
+              ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/4</span>`}
             </div>
             <div class="card-meta">
-              Hull ${snap.hullWidth}×${snap.hullHeight} / ${v.maxWidth}×${v.maxHeight} · Decks ${snap.deckCount}/${v.maxDecks} · Berths ${snap.capacity}/${v.maxCapacity}
+              Deck Size ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
             <div class="card-sub">${v.tagline}</div>
             <div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
-                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${v.widenHullCost})`}
+                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${v.widenHullCost.toLocaleString()})`}
               </button>
               <button type="button" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>
-                ${decksMaxed ? 'Decks Maxed' : `+Stamp Deck ($${v.stampDeckCost})`}
+                ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${v.stampDeckCost.toLocaleString()})`}
               </button>
             </div>
           </div>
           ${nextCard}
-        </div>`;
+        </div>
+        <div class="sub-section-title">What Unlocks Automatically as You Level Up (No Extra Tech Fees!)</div>
+        <div class="submenu-grid wide">${tierCards}</div>`;
     }
 
     if (menu === 'finance') {
@@ -616,11 +1151,12 @@ export class SimHud {
           ${
             snap.debtBalance > 0
               ? `<div class="row" style="margin-top:4px;">
-                  <button type="button" data-pay-debt="500" ${snap.funds < Math.min(500, snap.debtBalance) ? 'disabled' : ''}>Pay Down $500</button>
+                  <button type="button" data-pay-debt="1000" ${snap.funds < Math.min(1000, snap.debtBalance) ? 'disabled' : ''}>Pay Down $1,000</button>
                   <button type="button" data-pay-debt="${snap.debtBalance}" ${snap.funds < snap.debtBalance ? 'disabled' : ''}>Pay Off All ($${snap.debtBalance.toLocaleString()})</button>
                 </div>`
               : `<div class="card-sub">Currently 100% debt-free.</div>`
           }
+          ${this.renderProfitHistoryHtml(snap.voyageHistory)}
         </div>
         <div class="submenu-grid">${loanCards}</div>`;
     }
@@ -721,7 +1257,9 @@ export class SimHud {
       const cards = group.ids
         .map((typeId) => {
           const def = ROOM_CATALOG[typeId];
-          const unlocked = !def.requiredTech || snap.unlockedTech.includes(def.requiredTech);
+          const reqTier = def.requiredTier ?? 1;
+          const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+          const unlocked = snap.progressionTier >= reqTier;
           const active = this.toolMode === 'build' && this.selectedBuildRoom === typeId;
           const canAfford = snap.funds >= Math.min(def.cost, def.costPerCell);
 
@@ -731,9 +1269,9 @@ export class SimHud {
                 <div class="card-head">
                   <span class="swatch" style="background:#${def.color.toString(16).padStart(6, '0')}"></span>
                   <strong>${def.name}</strong>
-                  <span class="pill locked-pill">Locked</span>
+                  <span class="pill locked-pill">Tier ${reqTier}</span>
                 </div>
-                <div class="card-sub">Unlock in <strong>🔓 Unlocks</strong> · ${def.chaosHint}</div>
+                <div class="card-sub">Auto-unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong> · ${def.chaosHint}</div>
               </div>`;
           }
 
@@ -785,8 +1323,8 @@ export class SimHud {
           </div>`
         : `
           <div class="card locked" style="margin-bottom:10px;">
-            <div class="card-head"><strong>Smart Manager</strong><span class="pill locked-pill">Early Unlock ($700 in Unlocks)</span></div>
-            <div class="card-sub">Complete 1 voyage to unlock auto-dispatch—or micromanage any room directly for +30% speed & tips!</div>
+            <div class="card-head"><strong>Smart Manager (Chief Purser AI)</strong><span class="pill locked-pill">Auto-Unlocks at Tier 2</span></div>
+            <div class="card-sub">Reach 2★ (18 Rep) or buy the Party Ferry to auto-unlock AI auto-dispatch. Meanwhile, assign crew to specific rooms for +30% speed &amp; VIP tips!</div>
           </div>`;
 
       const roomOptions = snap.rooms
@@ -827,11 +1365,11 @@ export class SimHud {
               })
               .join('');
 
-      const roles: StaffRole[] = ['janitor', 'busboy', 'chef', 'waiter', 'dealer', 'medic'];
+      const roles: StaffRole[] = ['janitor', 'busboy', 'dealer', 'chef', 'waiter', 'medic'];
       const recruitCards = roles
         .map((role) => {
           const info = STAFF_ROLE_INFO[role];
-          const unlocked = !info.requiredTech || snap.unlockedTech.includes(info.requiredTech);
+          const unlocked = snap.progressionTier >= info.requiredTier;
           const hasBunk = snap.staff.length < snap.staffCapacity;
           const canHire = unlocked && hasBunk && snap.funds >= info.hireCost;
           return `
@@ -843,7 +1381,7 @@ export class SimHud {
               <div class="card-meta">$${info.wagePerLeg}/leg</div>
               <div class="card-sub">${info.perkSummary}</div>
               <button type="button" class="primary-btn" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
-                ${!unlocked ? 'Unlock Required' : !hasBunk ? 'Need Staff Cabin' : `Hire ($${info.hireCost})`}
+                ${!unlocked ? `Unlocks at Tier ${info.requiredTier}` : !hasBunk ? 'Need Staff Cabin' : `Hire ($${info.hireCost})`}
               </button>
             </div>`;
         })
@@ -869,21 +1407,18 @@ export class SimHud {
         const def = CRUISE_LENGTHS[id];
         const unlocked = snap.unlockedCruiseLengths.includes(id);
         const selected = snap.selectedCruiseLength === id;
-        const reqOk = snap.stars >= def.minStars && snap.voyageNumber >= def.minVoyages;
         if (!unlocked) {
+          const reqTier = def.minStars;
+          const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
           return `
-            <div class="card ${!reqOk ? 'locked' : id === 'perpetual' ? 'refit-card' : ''}">
+            <div class="card locked">
               <div class="card-head">
                 <strong>${def.name}</strong>
-                <span class="price">$${def.unlockCost.toLocaleString()}</span>
+                <span class="pill locked-pill">Tier ${reqTier}</span>
               </div>
               <div class="card-meta">×${def.fareMultiplier.toFixed(2)} fares</div>
               <div class="card-sub">${def.description}</div>
-              ${
-                !reqOk
-                  ? `<div class="card-req">Requires ${def.minStars}★ & ${def.minVoyages} voyage(s)</div>`
-                  : `<button type="button" class="primary-btn" data-buy-length="${id}" ${snap.funds < def.unlockCost ? 'disabled' : ''}>Unlock ($${def.unlockCost.toLocaleString()})</button>`
-              }
+              <div class="card-req">Auto-unlocks at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</div>
             </div>`;
         }
         return `
@@ -967,33 +1502,50 @@ export class SimHud {
     }
 
     if (menu === 'unlocks') {
-      const cards = TECH_CATALOG.map((tech) => {
-        const owned = snap.unlockedTech.includes(tech.id);
-        const reqOk = snap.voyageNumber >= tech.minVoyages && snap.stars >= tech.minStars;
-        const canBuy = !owned && reqOk && snap.funds >= tech.cost;
+      const cards = PROGRESSION_TIERS.map((t) => {
+        const unlocked = snap.progressionTier >= t.tier;
+        const current = snap.progressionTier === t.tier;
+        const itemsHtml = t.unlocks.map((u) => `<li>${unlocked ? '✅' : '🔒'} ${u}</li>`).join('');
         return `
-          <div class="card ${owned ? 'owned' : !reqOk ? 'locked' : ''}">
+          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}">
             <div class="card-head">
-              <strong>${tech.name}</strong>
-              ${owned ? '<span class="pill ok-pill">Unlocked</span>' : `<span class="price">$${tech.cost.toLocaleString()}</span>`}
+              <strong>${t.name}</strong>
+              <span class="pill ${unlocked ? 'ok-pill' : 'locked-pill'}">${current ? 'CURRENT TIER' : unlocked ? 'UNLOCKED' : `TIER ${t.tier}`}</span>
             </div>
-            <div class="card-sub">${tech.description}</div>
-            <div class="card-meta">${tech.unlocksText}</div>
-            ${
-              !owned
-                ? !reqOk
-                  ? `<div class="card-req">Requires ${tech.minStars}★ & ${tech.minVoyages} voyage(s)</div>`
-                  : `<button type="button" class="primary-btn" data-unlock-tech="${tech.id}" ${!canBuy ? 'disabled' : ''}>Unlock ($${tech.cost})</button>`
-                : ''
-            }
+            <div class="card-meta">${t.requirementLabel}</div>
+            <div class="card-sub">${t.summary}</div>
+            <ul class="tier-unlock-list">${itemsHtml}</ul>
           </div>`;
       }).join('');
 
       return `
         <div class="drawer-header">
           <div>
-            <h3>Progression Unlocks & Tech Tree</h3>
-            <p class="drawer-sub">Unlock rooms, culinary crew, casino dealers, Smart Manager, and false-flag gear as you grow!</p>
+            <h3>SimTower Progression Ladder · Currently Tier ${snap.progressionTier}/4 (${'★'.repeat(snap.stars)} · Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''})</h3>
+            <p class="drawer-sub">No random tech paywalls! Earn Stars from profitable voyages OR commission a bigger Vessel Class to auto-unlock each entire Tier.</p>
+          </div>
+          <button type="button" class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="submenu-grid wide">${cards}</div>`;
+    }
+
+    if (menu === 'achievements') {
+      const cards = ACHIEVEMENT_CATALOG.map((ach) => {
+        const earned = snap.unlockedAchievements.includes(ach.id);
+        return `
+          <div class="card ${earned ? 'owned' : ''}">
+            <div class="card-head">
+              <strong>${ach.icon} ${ach.title}</strong>
+              <span class="${earned ? 'pill ok-pill' : 'price'}">${earned ? 'UNLOCKED' : `+$${ach.rewardFunds}`}</span>
+            </div>
+            <div class="card-sub">${ach.description}</div>
+          </div>`;
+      }).join('');
+      return `
+        <div class="drawer-header">
+          <div>
+            <h3>Cruise Achievements (${snap.unlockedAchievements.length} / ${ACHIEVEMENT_CATALOG.length})</h3>
+            <p class="drawer-sub">Earn cash bonuses & bragging rights as you expand from a coastal bucket to an endless floating casino!</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1017,6 +1569,12 @@ export class SimHud {
 
   private bindDrawerHandlers(container: HTMLElement, snap: SimSnapshot): void {
     container.querySelector('[data-close-drawer]')?.addEventListener('click', () => this.closeMenus());
+    container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
+    });
+    container.querySelectorAll<HTMLElement>('[data-open-top]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleTopMenu(btn.dataset.openTop as TopMenuId));
+    });
 
     container.querySelectorAll<HTMLElement>('[data-build-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1033,20 +1591,29 @@ export class SimHud {
     container.querySelector('[data-widen-hull]')?.addEventListener('click', () => {
       const res = this.sim.widenVesselHull();
       if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else this.showToast('Hull widened!', 'ok');
+      else {
+        this.showToast('Hull widened!', 'ok');
+        soundFx.playUpgrade();
+      }
     });
 
     container.querySelector('[data-stamp-deck]')?.addEventListener('click', () => {
       const res = this.sim.stampVesselDeck();
       if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else this.showToast('New deck stamped!', 'ok');
+      else {
+        this.showToast('New deck stamped!', 'ok');
+        soundFx.playUpgrade();
+      }
     });
 
     container.querySelectorAll<HTMLElement>('[data-upgrade-vessel]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const res = this.sim.upgradeVesselClass(btn.dataset.upgradeVessel as VesselClassId);
         if (!res.ok && res.message) this.showToast(res.message, 'err');
-        else this.showToast('New Vessel Class commissioned!', 'ok');
+        else {
+          this.showToast('New Vessel Class commissioned!', 'ok');
+          soundFx.playUpgrade();
+        }
       });
     });
 
@@ -1054,7 +1621,10 @@ export class SimHud {
       btn.addEventListener('click', () => {
         const res = this.sim.takeLoan(btn.dataset.takeLoan!);
         if (!res.ok && res.message) this.showToast(res.message, 'err');
-        else this.showToast('Loan funded!', 'ok');
+        else {
+          this.showToast('Loan funded!', 'ok');
+          soundFx.playCash();
+        }
       });
     });
 
@@ -1145,6 +1715,7 @@ export class SimHud {
     this.lastModalKey = modalKey;
 
     if (snap.activeEvent) {
+      soundFx.playAlert();
       const { def, portName } = snap.activeEvent;
       const choicesHtml = def.choices
         .map((choice) => {
@@ -1189,39 +1760,108 @@ export class SimHud {
     }
 
     if (snap.phase === 'docked' && snap.lastSummary) {
+      soundFx.playDockBell();
       const s = snap.lastSummary;
+      const floated = s.netProfit >= 0;
       const hintsHtml =
         s.newlyUnlockedHints.length > 0
           ? `<div class="unlock-callout">${s.newlyUnlockedHints.map((h) => `<div>★ ${h}</div>`).join('')}</div>`
           : '';
+      const diagHtml = s.diagnosis.map((d) => `<li>${d}</li>`).join('');
+      const starProgressPct =
+        snap.nextStarRep !== null
+          ? Math.min(100, Math.round((snap.reputation / Math.max(1, snap.nextStarRep)) * 100))
+          : 100;
+
       overlay.className = 'modal-overlay open';
       overlay.innerHTML = `
-        <div class="modal-card debrief-card">
-          <div class="modal-badges">
-            <span class="sev-badge funny">${s.wasPerpetual ? `∞ PERPETUAL CASINO · ${s.daysAtSea} DAYS` : `VOYAGE #${s.voyageNumber} · ${s.daysAtSea} DAY(S)${s.returnedEarly ? ' · EARLY DOCK' : ''}`}</span>
-            <span class="source-badge">${s.routeNames.join(' → ')} · ${s.passengers} Passengers</span>
-          </div>
-          <h2>Returned to Pier 9 Drydock</h2>
-          ${hintsHtml}
-          <div class="ledger">
-            <div><span>Ticket Fares</span><span class="pos">+$${s.ticketRevenue.toLocaleString()}</span></div>
-            <div><span>Onboard Spend (Food & Casino)</span><span class="pos">+$${s.onboardRevenue.toLocaleString()}</span></div>
-            <div><span>Hands-On Micro Tips</span><span class="pos">+$${s.microTips.toLocaleString()}</span></div>
-            <div><span>Story Events +/-</span><span class="${s.eventFundsDelta >= 0 ? 'pos' : 'neg'}">${s.eventFundsDelta >= 0 ? '+' : ''}$${s.eventFundsDelta.toLocaleString()}</span></div>
-            <div><span>Port Fees</span><span class="neg">-$${s.portFees.toLocaleString()}</span></div>
-            <div><span>Room Upkeep</span><span class="neg">-$${s.roomUpkeep.toLocaleString()}</span></div>
-            <div><span>Crew Wages</span><span class="neg">-$${s.staffWages.toLocaleString()}</span></div>
-            ${s.loanPayments > 0 ? `<div><span>Bank Loan Payments</span><span class="neg">-$${s.loanPayments.toLocaleString()}</span></div>` : ''}
-            <div class="ledger-total">
-              <span>Net Voyage Profit</span>
-              <span class="${s.netProfit >= 0 ? 'pos' : 'neg'}">${s.netProfit >= 0 ? '+' : ''}$${s.netProfit.toLocaleString()}</span>
+        <div class="modal-card debrief-card balance-sheet-modal">
+          <div class="bs-header">
+            <div>
+              <div class="modal-badges">
+                <span class="sev-badge funny">${s.wasPerpetual ? `∞ PERPETUAL CASINO · ${s.daysAtSea} DAYS` : `VOYAGE #${s.voyageNumber} · ${s.daysAtSea} DAY(S)${s.returnedEarly ? ' · EARLY DOCK' : ''}`}</span>
+                <span class="source-badge">${s.routeNames.join(' → ')} · ${s.passengers} Paying Guests</span>
+              </div>
+              <h2>End-of-Voyage Balance Sheet</h2>
+            </div>
+            <div class="bs-verdict-group">
+              <div class="bs-stamp ${floated ? 'float' : 'sink'}">
+                ${floated ? 'FLOATED' : 'SANK'}
+                <span>${floated ? '+' : '-'}$${Math.abs(s.netProfit).toLocaleString()}</span>
+              </div>
+              <div class="bs-grade grade-${s.grade.toLowerCase()}">
+                <small>GRADE</small>
+                <strong>${s.grade}</strong>
+              </div>
             </div>
           </div>
-          <div class="debrief-meta">
-            Avg Happiness: <strong>${s.avgHappiness}%</strong> · Avg Health: <strong>${s.avgHealth}%</strong> · Reputation: <strong>${s.reputationDelta >= 0 ? '+' : ''}${s.reputationDelta}</strong>
+
+          ${hintsHtml}
+
+          <div class="bs-columns">
+            <div class="bs-col">
+              <div class="bs-col-title">INCOME STATEMENT (P&amp;L)</div>
+              <div class="ledger">
+                <div class="ledger-sec">REVENUE</div>
+                <div><span>Ticket Fares (${s.passengers} guests)</span><span class="pos">+$${s.ticketRevenue.toLocaleString()}</span></div>
+                <div><span>Onboard Spend (Food &amp; Fun)</span><span class="pos">+$${s.onboardRevenue.toLocaleString()}</span></div>
+                <div><span>Crew Hands-On VIP Tips</span><span class="pos">+$${s.microTips.toLocaleString()}</span></div>
+                ${s.eventFundsDelta > 0 ? `<div><span>Voyage Event Windfalls</span><span class="pos">+$${s.eventFundsDelta.toLocaleString()}</span></div>` : ''}
+                <div class="ledger-sub"><span>Gross Revenue</span><span class="pos">+$${s.grossRevenue.toLocaleString()}</span></div>
+
+                <div class="ledger-sec" style="margin-top:6px;">OPERATING EXPENSES</div>
+                <div><span>Port Docking Fees</span><span class="neg">-$${s.portFees.toLocaleString()}</span></div>
+                <div><span>Deck &amp; Room Upkeep</span><span class="neg">-$${s.roomUpkeep.toLocaleString()}</span></div>
+                <div><span>Crew Wages</span><span class="neg">-$${s.staffWages.toLocaleString()}</span></div>
+                ${s.eventFundsDelta < 0 ? `<div><span>Voyage Incident Costs</span><span class="neg">-$${Math.abs(s.eventFundsDelta).toLocaleString()}</span></div>` : ''}
+                ${s.loanPayments > 0 ? `<div><span>Bank Loan Payments</span><span class="neg">-$${s.loanPayments.toLocaleString()}</span></div>` : ''}
+                <div class="ledger-sub"><span>Total Expenses</span><span class="neg">-$${s.totalExpenses.toLocaleString()}</span></div>
+
+                <div class="ledger-total">
+                  <span>NET VOYAGE PROFIT</span>
+                  <span class="${floated ? 'pos' : 'neg'}">${floated ? '+' : '-'}$${Math.abs(s.netProfit).toLocaleString()}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="bs-col">
+              <div class="bs-col-title">BALANCE SHEET &amp; RATING</div>
+              <div class="ledger">
+                <div class="ledger-sec">ASSETS &amp; LIABILITIES</div>
+                <div><span>Cash on Hand</span><strong>$${s.cashAfter.toLocaleString()}</strong></div>
+                <div><span>Hull Trade-In Value</span><span>$${s.vesselAssetValue.toLocaleString()}</span></div>
+                <div><span>Installed Rooms Value</span><span>$${s.roomsAssetValue.toLocaleString()}</span></div>
+                <div><span>Maritime Bank Debt</span><span class="${s.debtAfter > 0 ? 'neg' : ''}">${s.debtAfter > 0 ? `-$${s.debtAfter.toLocaleString()}` : '$0'}</span></div>
+                <div class="ledger-total">
+                  <span>TOTAL NET WORTH</span>
+                  <span class="${s.netWorth >= 0 ? 'pos' : 'neg'}">$${s.netWorth.toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div class="bs-rating-box">
+                <div class="mini-bar-row">
+                  <span>Ship Rating: <strong>${'★'.repeat(s.starAfter)}</strong> (Tier ${s.tierAfter}/4)</span>
+                  <strong class="${s.reputationDelta >= 0 ? 'pos' : 'neg'}">Rep ${s.reputationDelta >= 0 ? '+' : ''}${s.reputationDelta}</strong>
+                </div>
+                <div class="mini-progress"><div style="width:${starProgressPct}%"></div></div>
+                <div class="bs-stats-grid">
+                  <div><span>Happy</span><strong>${s.avgHappiness}%</strong></div>
+                  <div><span>Fed</span><strong>${s.avgHunger}%</strong></div>
+                  <div><span>Fun</span><strong>${s.avgBoredom}%</strong></div>
+                  <div><span>Health</span><strong>${s.avgHealth}%</strong></div>
+                </div>
+              </div>
+            </div>
           </div>
-          ${s.eventsFaced.length > 0 ? `<div class="hint">Incidents survived: ${s.eventsFaced.join(' · ')}</div>` : ''}
-          <button type="button" class="primary-btn big-cta" id="btn-return-drydock">Enter Drydock & Upgrade Ship</button>
+
+          <div class="bs-diag-box">
+            <div class="bs-col-title" style="margin-bottom:4px;">CAPTAIN&apos;S VOYAGE DIAGNOSIS</div>
+            <ul>${diagHtml}</ul>
+          </div>
+          ${this.renderProfitHistoryHtml(snap.voyageHistory)}
+
+          ${s.eventsFaced.length > 0 ? `<div class="hint">Incidents weathered: ${s.eventsFaced.join(' · ')}</div>` : ''}
+          <button type="button" class="primary-btn big-cta" id="btn-return-drydock">Enter Drydock &amp; Reinvest →</button>
         </div>`;
 
       overlay.querySelector('#btn-return-drydock')?.addEventListener('click', () => {
@@ -1232,5 +1872,27 @@ export class SimHud {
 
     overlay.className = 'modal-overlay';
     overlay.innerHTML = '';
+  }
+
+  private renderProfitHistoryHtml(history: VoyageSummary[]): string {
+    if (history.length < 2) return '';
+    const maxAbs = Math.max(100, ...history.map((h) => Math.abs(h.netProfit)));
+    const bars = history
+      .map((h) => {
+        const pct = Math.max(12, Math.round((Math.abs(h.netProfit) / maxAbs) * 100));
+        const cls = h.netProfit >= 0 ? 'pos-bar' : 'neg-bar';
+        return `
+          <div class="hist-col" title="Voyage #${h.voyageNumber}: ${h.netProfit >= 0 ? '+' : '-'}$${Math.abs(h.netProfit).toLocaleString()} (Grade ${h.grade})">
+            <div class="hist-val">${h.netProfit >= 0 ? '+' : '-'}$${Math.abs(h.netProfit)}</div>
+            <div class="hist-track"><div class="hist-bar ${cls}" style="height:${pct}%"></div></div>
+            <div class="hist-lbl">V${h.voyageNumber}</div>
+          </div>`;
+      })
+      .join('');
+    return `
+      <div class="hist-wrap">
+        <div class="bs-col-title" style="margin-bottom:4px;">VOYAGE PROFIT TREND (LAST ${history.length} RUNS)</div>
+        <div class="hist-chart">${bars}</div>
+      </div>`;
   }
 }
