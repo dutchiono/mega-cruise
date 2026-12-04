@@ -622,7 +622,7 @@ export const TECH_CATALOG: TechDef[] = [
   },
   {
     id: 'unlock_buffet',
-    name: 'All-You-Can-Eat Galley (Busboys)',
+    name: 'All-You-Can-Eat Galley (Short Order Cooks)',
     cost: 850,
     minVoyages: 1,
     minStars: 1,

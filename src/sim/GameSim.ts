@@ -652,7 +652,7 @@ export class GameSim {
       warnings.push(
         sc.food === 0
           ? 'No open Food Area — zone or staff Food so guests don’t starve!'
-          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Busboy/Chef.`
+          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Short Order Cook/Chef.`
       );
     }
     if (cap > 0 && sc.utility < estPassengers) {
@@ -2420,7 +2420,7 @@ export class GameSim {
     if (sc.food === 0) {
       diagnosis.push('⚠ No open Food Area onboard — zone & staff Food to feed guests & boost onboard spend.');
     } else if (sc.food < this.passengers) {
-      diagnosis.push(`⚠ Staffed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Busboy/Chef.`);
+      diagnosis.push(`⚠ Staffed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Short Order Cook/Chef.`);
     } else {
       diagnosis.push(`✅ Staffed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
     }
