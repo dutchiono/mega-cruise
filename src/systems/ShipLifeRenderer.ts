@@ -40,6 +40,8 @@ interface CrewAgent {
   targetY: number;
   path: { x: number; y: number }[];
   lastTargetKey: string;
+  /** Room id we're committed to until arrival (blocks mid-path repath thrash). */
+  commitRoomId: string | null;
   phaseOffset: number;
 }
 
@@ -881,7 +883,7 @@ export class ShipLifeRenderer {
       const cell = targetRoom.cells[0];
       const tx = clamp(cell.x + 0.16, 0.1, width - 0.9);
       const ty = clamp(cell.y - 0.12, 0.1, height - 0.9);
-      const tKey = `${activeDeck}:${cell.x},${cell.y}`;
+      const tKey = `${activeDeck}:${targetRoom.id}:${cell.x},${cell.y}`;
 
       if (!agent) {
         agent = {
@@ -893,18 +895,30 @@ export class ShipLifeRenderer {
           targetY: ty,
           path: [],
           lastTargetKey: tKey,
+          commitRoomId: targetRoom.id,
           phaseOffset: this.crewById.size * 1.7,
         };
         this.crewById.set(member.id, agent);
-      } else if (agent.lastTargetKey !== tKey) {
-        agent.lastTargetKey = tKey;
-        agent.targetX = tx;
-        agent.targetY = ty;
-        agent.path = findPath
-          ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
-              idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
-            )
-          : [{ x: tx, y: ty }];
+      } else {
+        const enRoute = agent.path.length > 0;
+        const atDest =
+          !enRoute &&
+          Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) <= 0.08;
+        const roomChanged = agent.commitRoomId !== targetRoom.id;
+        // Finish the current path before accepting a new room (kills vibrate/oscillate).
+        const canRepath =
+          agent.lastTargetKey !== tKey && (!enRoute || atDest || !agent.commitRoomId);
+        if (canRepath && (roomChanged || !enRoute)) {
+          agent.lastTargetKey = tKey;
+          agent.commitRoomId = targetRoom.id;
+          agent.targetX = tx;
+          agent.targetY = ty;
+          agent.path = findPath
+            ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
+                idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
+              )
+            : [{ x: tx, y: ty }];
+        }
       }
 
       const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };

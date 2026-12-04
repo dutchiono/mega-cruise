@@ -2070,12 +2070,11 @@ export class GameSim {
       const assignedIds = getAssignedRoomIds(member);
 
       if (member.role === 'housekeeping' && assignedIds.length > 0) {
-        // Cycle cleaning across covered cabins
+        // Multi-cabin coverage: stick to one cabin until clean enough (avoids NPC path thrash).
         const covered = assignedIds
           .map((id) => this.rooms.find((r) => r.id === id))
-          .filter((r): r is RoomInstance => Boolean(r))
-          .sort((a, b) => a.cleanliness - b.cleanliness);
-        target = covered[0];
+          .filter((r): r is RoomInstance => Boolean(r));
+        target = this.pickStickyDirtTarget(covered, member.activeRoomId);
         efficiency = 1.3;
         isManual = true;
       } else if (assignedIds.length > 0) {
@@ -2083,10 +2082,10 @@ export class GameSim {
         efficiency = 1.3;
         isManual = true;
       } else if (this.smartManagerEnabled) {
-        target = this.pickSmartTarget(member.role);
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
         efficiency = 1.0;
       } else {
-        target = this.pickSmartTarget(member.role);
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
         efficiency = 0.35;
       }
 
@@ -2181,7 +2180,44 @@ export class GameSim {
     }
   }
 
-  private pickSmartTarget(role: StaffRole): RoomInstance | undefined {
+  /**
+   * Sticky dirt target for multi-room cleaners (esp. housekeeping).
+   * Stay on the current room until it's mostly clean, unless another is clearly dirtier
+   * (hysteresis) — prevents activeRoomId flip-flops that make NPCs vibrate mid-path.
+   */
+  private pickStickyDirtTarget(
+    rooms: RoomInstance[],
+    stickyRoomId: string | null | undefined
+  ): RoomInstance | undefined {
+    if (rooms.length === 0) return undefined;
+    const STICK_UNTIL = 82;
+    const HYSTERESIS = 15;
+    const ranked = [...rooms].sort((a, b) => {
+      if (a.broken !== b.broken) return a.broken ? -1 : 1;
+      if (a.cleanliness !== b.cleanliness) return a.cleanliness - b.cleanliness;
+      return a.id.localeCompare(b.id);
+    });
+    const dirtiest = ranked[0];
+    const current = stickyRoomId ? rooms.find((r) => r.id === stickyRoomId) : undefined;
+    if (!current) return dirtiest;
+    if (current.broken) return current;
+    if (dirtiest.broken && !current.broken) return dirtiest;
+    if (current.cleanliness >= STICK_UNTIL) {
+      return ranked.find((r) => r.cleanliness < STICK_UNTIL || r.broken) ?? current;
+    }
+    if (
+      dirtiest.id !== current.id &&
+      dirtiest.cleanliness < current.cleanliness - HYSTERESIS
+    ) {
+      return dirtiest;
+    }
+    return current;
+  }
+
+  private pickSmartTarget(
+    role: StaffRole,
+    stickyRoomId?: string | null
+  ): RoomInstance | undefined {
     if (this.rooms.length === 0) return undefined;
     const eligible = getEligibleRoomsForRole(role, this.rooms);
     if (eligible.length === 0) return undefined;
@@ -2191,10 +2227,7 @@ export class GameSim {
       role === 'janitor' ||
       role === 'short_order_cook'
     ) {
-      return [...eligible].sort((a, b) => {
-        if (a.broken !== b.broken) return a.broken ? -1 : 1;
-        return a.cleanliness - b.cleanliness;
-      })[0];
+      return this.pickStickyDirtTarget(eligible, stickyRoomId);
     }
     if (role === 'bartender') {
       return (
