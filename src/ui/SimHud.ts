@@ -34,19 +34,19 @@ type BottomMenuId =
 
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
   cabins: {
-    title: 'Cabins & Quarters (Per-Room Capacity)',
-    sub: 'Drag any rectangle to zone a room — passenger/crew headcount is fixed per room regardless of size.',
-    ids: ['bunk', 'cabin', 'deluxe_cabin', 'staff_cabin'],
+    title: 'Cabins & Crew Quarters (Drag Zone → Upgrade In-Place!)',
+    sub: 'Drag any rectangle to zone a cabin. Click any zoned cabin later to upgrade Single → Double → Deluxe Suite in-place!',
+    ids: ['bunk', 'staff_cabin'],
   },
   food: {
-    title: 'Food Areas (Per-Cell Throughput)',
-    sub: 'Drag larger rectangles or paint adjacent tiles to scale diners served per cell.',
-    ids: ['snack', 'buffet', 'restaurant'],
+    title: 'Food Areas (Drag Zone → Upgrade In-Place!)',
+    sub: 'Start with a Hotdog Shack (2 pax/cell), then click the zone to upgrade → Seafood Buffet → Michelin Restaurant!',
+    ids: ['snack'],
   },
   fun: {
-    title: 'Entertainment & Casinos (Per-Cell Throughput)',
-    sub: 'Bigger floor zones serve more guests and multiply onboard spending.',
-    ids: ['slots', 'blackjack', 'pool', 'theater'],
+    title: 'Entertainment & Pools (Drag Zone → Upgrade In-Place!)',
+    sub: 'Zone an Entertainment floor (Slot Floor → Blackjack → Grand Theater) or add an open-air Lido Pool Deck.',
+    ids: ['slots', 'pool'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -244,6 +244,7 @@ export class SimHud {
       tech: snap.unlockedTech,
       ms: snap.milestones.filter((m) => m.completed).length,
       ach: snap.unlockedAchievements.length,
+      rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}`).join(','),
     });
     if (railSig !== this.lastLeftRailSig) {
       this.lastLeftRailSig = railSig;
@@ -271,7 +272,7 @@ export class SimHud {
       tech: snap.unlockedTech,
       ms: snap.milestones.filter((m) => m.completed).length,
       staff: snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.activeRoomId}:${s.tipsEarned}`),
-      rooms: snap.rooms.map((r) => `${r.id}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
+      rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
       logTop: snap.logs[0]?.id ?? 0,
     });
 
@@ -659,7 +660,7 @@ export class SimHud {
         : null;
 
     const sig = room
-      ? `${room.id}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${Math.floor(snap.funds / 10)}:${snap.unlockedTech.join(',')}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -677,6 +678,32 @@ export class SimHud {
         : def.countMode === 'per_room'
           ? `${room.cells.length} cell(s) · Fixed +${def.capacity} pax/room`
           : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+
+    // In-place Zone Upgrade section!
+    let upgradeHtml = '';
+    if (def.upgradesTo && def.upgradeCost) {
+      const nextDef = ROOM_CATALOG[def.upgradesTo];
+      const techUnlocked = !nextDef.requiredTech || snap.unlockedTech.includes(nextDef.requiredTech);
+      const inDrydock = snap.phase === 'drydock';
+      const canUpgrade = inDrydock && techUnlocked && snap.funds >= def.upgradeCost;
+      if (!techUnlocked) {
+        upgradeHtml = `
+          <div class="card locked" style="padding:6px 8px;">
+            <div class="card-head">
+              <strong>⬆ Next: ${nextDef.name}</strong>
+              <span class="pill locked-pill">Locked</span>
+            </div>
+            <button type="button" class="rail-btn-sm" id="insp-open-unlocks">Unlock in 🔓 Upgrades</button>
+          </div>`;
+      } else {
+        upgradeHtml = `
+          <button type="button" class="primary-btn" id="insp-upgrade-zone" ${!canUpgrade ? 'disabled' : ''}>
+            ${!inDrydock ? `Upgrade in Drydock → ${nextDef.shortLabel}` : `⬆ Upgrade → ${nextDef.name} ($${def.upgradeCost})`}
+          </button>`;
+      }
+    } else if (def.upgradeOnly) {
+      upgradeHtml = `<div class="pill ok-pill" style="align-self:flex-start;">★ Max Tier Zone</div>`;
+    }
 
     const assigned = snap.staff.filter((s) => s.assignedRoomId === room.id);
     const staffPicker =
@@ -706,9 +733,18 @@ export class SimHud {
       <div class="card-meta">${capDesc}</div>
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
+      ${upgradeHtml}
       ${staffPicker}
     `;
 
+    el.querySelector('#insp-upgrade-zone')?.addEventListener('click', () => {
+      const res = this.sim.upgradeRoomZone(room.id);
+      if (!res.ok && res.message) this.showToast(res.message, 'err');
+      else this.showToast(`Room ${room.code} upgraded!`, 'ok');
+    });
+    el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
+      this.toggleBottomMenu('unlocks');
+    });
     el.querySelector<HTMLSelectElement>('#insp-assign-staff')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
       if (val) this.sim.assignStaffToRoom(val, room.id);

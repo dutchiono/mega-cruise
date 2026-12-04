@@ -57,7 +57,7 @@ export function MegaCruiseApp() {
             id="top-btn-finance"
             title="Open Balance Sheet & Unlimited Bank Loans"
           >
-            <span id="top-funds">$1,450</span>
+            <span id="top-funds">$2,200</span>
             <span id="top-debt-tag" className="mini-tag" style={{ display: 'none' }} />
             <span className="caret">▾</span>
           </button>
@@ -118,7 +118,7 @@ export function MegaCruiseApp() {
             id="top-btn-milestones"
             title="View Capacity Check & Milestones"
           >
-            <span id="top-passengers">2/20 berths</span>
+            <span id="top-passengers">0/20 berths</span>
             <span id="top-rep" className="muted-sep">· Rep 5</span>
             <span className="caret">▾</span>
           </button>

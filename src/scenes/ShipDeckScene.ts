@@ -224,15 +224,11 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private seedStarterWalls(): void {
-    // Frame the starter Coastal Bucket's back bulkhead & cabin partitions with Mike's extruded 3D walls!
+    // Clean empty starter deck with only the back exterior hull bulkheads (no interior pre-built rooms!)
     const w = this.deckManager.getWidth();
     const h = this.deckManager.getHeight();
-    // Back bulkhead along top-left & top-right hull edges (leaves front open for clear iso view)
     for (let x = 0; x < w; x++) this.deckManager.addWall(x, 0, 0, 0);
     for (let y = 0; y < h; y++) this.deckManager.addWall(0, y, 3, 0);
-    // Partition wall separating 1A & 1B Single Cabins + wall dividing cabins from walkway
-    this.deckManager.addWall(0, 0, 1, 0);
-    this.deckManager.addWall(1, 0, 1, 0);
   }
 
   private centerGrid(): void {
@@ -271,7 +267,7 @@ export class ShipDeckScene extends Phaser.Scene {
       roomsOnDeck
         .map(
           (r) =>
-            `${r.id}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
+            `${r.id}:${r.typeId}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
         )
         .join(';');
 

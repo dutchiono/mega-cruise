@@ -156,8 +156,14 @@ export interface RoomDef {
   spendPerGuest: number;
   /** How quickly cleanliness decays during sailing (0-100 scale per second). */
   messRate: number;
-  /** Tech required to build (undefined = available from start). */
+  /** Tech required to build or upgrade into this tier (undefined = available from start). */
   requiredTech?: TechId;
+  /** Optional next tier this dragged zone can be upgraded into in-place! */
+  upgradesTo?: RoomTypeId;
+  /** Flat upgrade fee to evolve this existing zone to the next tier in-place. */
+  upgradeCost?: number;
+  /** True when this tier is obtained by upgrading an existing zone rather than placed fresh. */
+  upgradeOnly?: boolean;
   /** Preferred staff role that boosts or services this room. */
   preferredRole?: StaffRole;
   description: string;

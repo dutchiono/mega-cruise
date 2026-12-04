@@ -355,11 +355,11 @@ export class ShipLifeRenderer {
     offsetX: number,
     offsetY: number
   ): void {
-    // Show live passengers during sailing (plus a few boarding guests in drydock so deck feels alive!)
+    // Only spawn walking passengers when actually sailing with boarded guests (empty boat = empty deck!)
     const targetCount =
-      snap.phase === 'sailing'
-        ? Math.min(MAX_PASSENGERS, Math.max(3, snap.passengers))
-        : Math.min(4, Math.max(1, snap.capacity));
+      snap.phase === 'sailing' && snap.passengers > 0
+        ? Math.min(MAX_PASSENGERS, snap.passengers)
+        : 0;
 
     this.popCooldown = Math.max(0, this.popCooldown - dt);
 

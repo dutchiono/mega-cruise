@@ -51,7 +51,7 @@ type Listener = (snapshot: SimSnapshot) => void;
 export class GameSim {
   private phase: VoyagePhase = 'drydock';
   private voyageNumber = 0;
-  private funds = 1450;
+  private funds = 2200;
   private debtBalance = 0;
   private debtPaymentPerLeg = 0;
   private reputation = 5;
@@ -128,28 +128,9 @@ export class GameSim {
   }
 
   private seedStarterShip(): void {
-    // Cramped 1-deck starter ship ("Coastal Bucket"):
-    // 2 Single Cabins (+1 pax each = 2 pax), 1 Staff Cabin (houses 2 crew), 2-cell Hotdog Shack (serves 4), 1-cell Head (serves 4).
-    this.createRoomInternal('bunk', 0, 0, 0);
-    this.createRoomInternal('bunk', 1, 0, 0);
-    this.createRoomInternal('staff_cabin', 0, 3, 0);
-    const dogs = this.createRoomInternal('snack', 3, 1, 0);
-    dogs.cells.push({ x: 4, y: 1 });
-    const toilet = this.createRoomInternal('toilet', 4, 2, 0);
-
-    const carl: StaffMember = {
-      id: `staff-${this.nextStaffSeq++}`,
-      name: 'Carl',
-      role: 'janitor',
-      wagePerLeg: STAFF_ROLE_INFO.janitor.wagePerLeg,
-      assignedRoomId: toilet.id,
-      activeRoomId: toilet.id,
-      tipsEarned: 0,
-    };
-    this.staff.push(carl);
-
+    // Blank empty 6×4 Coastal Bucket — build every room, wall, and hire from scratch!
     this.pushLog(
-      'Welcome aboard! Drag rectangles to zone Cabins (fixed pax/room), Staff Cabins (+2 crew bunks), or Dining/Fun zones (scales per cell)!',
+      'Welcome aboard your blank 6×4 Coastal Bucket! Start in the bottom dock: zone a Passenger Cabin, Food Area, and Ship Head, then hit Set Sail!',
       'info'
     );
   }
@@ -227,9 +208,16 @@ export class GameSim {
     const v = VESSEL_CLASSES[this.vesselClassId];
     return [
       {
+        id: 'ms_first_build',
+        title: 'Fit Out the Deck',
+        detail: 'Zone your first Passenger Cabin & Food Area on the blank deck.',
+        rewardFunds: 200,
+        completed: this.completedMilestones.has('ms_first_build'),
+      },
+      {
         id: 'ms_first_voyage',
         title: 'Maiden Voyage',
-        detail: 'Complete your first cruise loop and return to Pier 9 Drydock.',
+        detail: 'Hit Set Sail! and complete your first cruise loop.',
         rewardFunds: 250,
         completed: this.completedMilestones.has('ms_first_voyage'),
       },
@@ -272,7 +260,10 @@ export class GameSim {
   }
 
   private checkMilestones(): void {
+    const hasCabin = this.rooms.some((r) => ROOM_CATALOG[r.typeId].category === 'cabin');
+    const hasFood = this.rooms.some((r) => ROOM_CATALOG[r.typeId].category === 'food');
     const checks: { id: string; met: boolean; reward: number; title: string }[] = [
+      { id: 'ms_first_build', met: hasCabin && hasFood, reward: 200, title: 'Fit Out the Deck' },
       { id: 'ms_first_voyage', met: this.voyageNumber >= 1 && this.phase !== 'sailing', reward: 250, title: 'Maiden Voyage' },
       {
         id: 'ms_expand_vessel',
@@ -744,6 +735,58 @@ export class GameSim {
       if (neighbor && neighbor.typeId === typeId) return neighbor;
     }
     return undefined;
+  }
+
+  /**
+   * Upgrade an existing dragged zone in-place to the next tier
+   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Hotdog Shack → Buffet → Michelin Restaurant;
+   *  Slot Floor → Blackjack Tables → Grand Theater).
+   */
+  upgradeRoomZone(roomId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Return to Drydock to upgrade rooms.' };
+    }
+    const room = this.rooms.find((r) => r.id === roomId);
+    if (!room) return { ok: false, message: 'Room not found.' };
+
+    const curDef = ROOM_CATALOG[room.typeId];
+    if (!curDef.upgradesTo || !curDef.upgradeCost) {
+      return { ok: false, message: `${curDef.name} is already at max tier!` };
+    }
+    const nextDef = ROOM_CATALOG[curDef.upgradesTo];
+    if (nextDef.requiredTech && !this.unlockedTech.has(nextDef.requiredTech)) {
+      return {
+        ok: false,
+        message: `Unlock ${nextDef.name} in 🔓 Upgrades first!`,
+      };
+    }
+
+    const extraCap = Math.max(0, nextDef.capacity - curDef.capacity);
+    const vessel = VESSEL_CLASSES[this.vesselClassId];
+    if (extraCap > 0 && this.getCapacity() + extraCap > vessel.maxCapacity) {
+      return {
+        ok: false,
+        message: `${vessel.name} maxed at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class first.`,
+      };
+    }
+
+    const cost = curDef.upgradeCost;
+    if (this.funds < cost) {
+      return { ok: false, message: `Need $${cost.toLocaleString()} (Quick Loan always available!).` };
+    }
+
+    this.funds -= cost;
+    room.typeId = nextDef.id;
+    room.cleanliness = 100;
+    room.broken = false;
+    this.pushLog(
+      `Upgraded Room ${room.code}: ${curDef.shortLabel} → ${nextDef.name} (-$${cost.toLocaleString()})!`,
+      'good'
+    );
+    this.checkMilestones();
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
   }
 
   removeRoom(x: number, y: number, z: number): { ok: boolean; message?: string } {
