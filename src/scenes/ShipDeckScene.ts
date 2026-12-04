@@ -9,12 +9,13 @@ import { OverlayMode, RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
+import { IsoTilesetAtlas } from '@/systems/IsoTilesetAtlas';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 import { getIsometricTilePoints, isoToScreen } from '@/utils/isometric';
 
-const SAVE_STORAGE_KEY = 'mega_cruise_save_v1';
+const SAVE_STORAGE_KEY = 'mega_cruise_save_v2';
 
 /**
  * Playable isometric multi-deck cruise scene:
@@ -31,6 +32,11 @@ export class ShipDeckScene extends Phaser.Scene {
   private overlayGraphics!: Phaser.GameObjects.Graphics;
   private hoverGraphics!: Phaser.GameObjects.Graphics;
   private selectGraphics!: Phaser.GameObjects.Graphics;
+  /** Pooled GPU sprite layers for textured teak deck planks, autotiled room floors, borders & 3D props! */
+  private floorTilePool: Phaser.GameObjects.Image[] = [];
+  private roomFloorPool: Phaser.GameObjects.Image[] = [];
+  private roomTrimPool: Phaser.GameObjects.Image[] = [];
+  private roomPropPool: Phaser.GameObjects.Image[] = [];
   private overlayMode: OverlayMode = 'normal';
   private saveTimer: number | null = null;
   private isHydratingSave = false;
@@ -79,8 +85,11 @@ export class ShipDeckScene extends Phaser.Scene {
     );
     this.seedStarterWalls();
 
+    // Generate procedural isometric tilesets, autotile borders, 3D props & seamless ocean textures ONCE!
+    IsoTilesetAtlas.ensureGenerated(this);
+
     this.floorGraphics = this.add.graphics().setDepth(0);
-    this.roomGraphics = this.add.graphics().setDepth(2);
+    this.roomGraphics = this.add.graphics().setDepth(2.1);
     this.overlayGraphics = this.add.graphics().setDepth(2.6);
     this.selectGraphics = this.add.graphics().setDepth(4);
     this.hoverGraphics = this.add.graphics().setDepth(5);
@@ -118,8 +127,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redraw();
 
     this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
-    // Start zoomed in nicely on the small 6x4 starter Coastal Bucket
-    this.cameras.main.setZoom(1.35);
+    // Clean default zoom framing the roomy 10×6 Coastal Bucket cleanly between Left Rail & Minimap!
+    this.cameras.main.setZoom(1.08);
     this.input.mouse?.disableContextMenu();
 
     this.cameraController = new CameraController(
@@ -210,6 +219,14 @@ export class ShipDeckScene extends Phaser.Scene {
     this.hud?.dispose();
     this.lifeRenderer?.destroy();
     this.cameraController?.dispose();
+    for (const s of this.floorTilePool) s.destroy();
+    for (const s of this.roomFloorPool) s.destroy();
+    for (const s of this.roomTrimPool) s.destroy();
+    for (const s of this.roomPropPool) s.destroy();
+    this.floorTilePool.length = 0;
+    this.roomFloorPool.length = 0;
+    this.roomTrimPool.length = 0;
+    this.roomPropPool.length = 0;
     this.input?.off('pointerdown', this.onPointerDown);
     this.input?.off('pointerup', this.onPointerUp);
     this.input?.off('pointermove', this.onPointerMove);
@@ -217,6 +234,7 @@ export class ShipDeckScene extends Phaser.Scene {
   };
 
   private readonly onResize = (): void => {
+    this.lifeRenderer?.onResize(this.scale.width || GAME_CONFIG.width, this.scale.height || GAME_CONFIG.height);
     this.centerGrid();
     this.redraw();
   };
@@ -415,12 +433,114 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private redraw(): void {
-    DeckRenderer.drawFloor(this.deckManager, this.floorGraphics, this.gridOffsetX, this.gridOffsetY);
-    this.redrawRooms();
+    this.floorGraphics.clear();
+    this.redrawDeckPlankSprites();
+    this.redrawRooms(true);
     this.redrawOverlay();
     this.redrawWalls();
     this.redrawSelection();
     this.redrawHover();
+  }
+
+  /**
+   * Renders pooled GPU sprite tiles for varnished teak deck planking + Gangway/Stairs!
+   */
+  private redrawDeckPlankSprites(): void {
+    const w = this.deckManager.getWidth();
+    const h = this.deckManager.getHeight();
+    const z = this.deckManager.getActiveDeck();
+    const gangway = this.deckManager.getGangwayCell();
+    const themeIdx = z % 4;
+    let used = 0;
+
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) {
+        const scr = isoToScreen(x, y);
+        const sx = Math.round(scr.x + this.gridOffsetX);
+        const sy = Math.round(scr.y + this.gridOffsetY);
+        const isGw = x === gangway.x && y === gangway.y;
+        const key = isGw
+          ? z === 0
+            ? 'tile-gangway'
+            : 'tile-stairs'
+          : `deck-floor-${themeIdx}-${(x + y) % 2}`;
+
+        let img = this.floorTilePool[used];
+        if (!img) {
+          img = this.add.image(sx, sy, key).setOrigin(0.5, 0.5).setDepth(0.5);
+          this.floorTilePool.push(img);
+        } else {
+          if (img.texture.key !== key) img.setTexture(key);
+          img.setPosition(sx, sy).setVisible(true);
+        }
+        used++;
+      }
+    }
+    for (let i = used; i < this.floorTilePool.length; i++) {
+      this.floorTilePool[i].setVisible(false);
+    }
+  }
+
+  /**
+   * 4-neighbor bitmask autotiling for rooms:
+   * - Patterned room floor tileset (carpet / marble / diner checkerboard / sparkling pool water)
+   * - 16-variant autotiled pool stone coping or architectural baseboard trim on outer edges only
+   * - 3D shaded isometric furniture props smartly spaced inside each zone!
+   */
+  private redrawAutotiledRoomSprites(roomsOnDeck: ReturnType<GameSim['getSnapshot']>['rooms']): void {
+    let floorUsed = 0;
+    let trimUsed = 0;
+    let propUsed = 0;
+
+    const acquire = (pool: Phaser.GameObjects.Image[], idx: number, x: number, y: number, key: string, depth: number) => {
+      let img = pool[idx];
+      if (!img) {
+        img = this.add.image(x, y, key).setOrigin(0.5, 0.5).setDepth(depth);
+        pool.push(img);
+      } else {
+        if (img.texture.key !== key) img.setTexture(key);
+        img.setPosition(x, y).setDepth(depth).setVisible(true);
+      }
+      return img;
+    };
+
+    for (const room of roomsOnDeck) {
+      const cellSet = new Set(room.cells.map((c) => `${c.x},${c.y}`));
+      const floorKey = `room-floor-${room.typeId}`;
+      const propKey = `prop-${room.typeId}`;
+      const isPool = room.typeId === 'pool';
+
+      room.cells.forEach((cell, cellIdx) => {
+        const scr = isoToScreen(cell.x, cell.y);
+        const sx = Math.round(scr.x + this.gridOffsetX);
+        const sy = Math.round(scr.y + this.gridOffsetY);
+
+        // 1. Patterned floor tile
+        acquire(this.roomFloorPool, floorUsed++, sx, sy, floorKey, 1.4);
+
+        // 2. 4-neighbor same-room bitmask autotile (N=1, E=2, S=4, W=8)
+        let mask = 0;
+        if (cellSet.has(`${cell.x},${cell.y - 1}`)) mask |= 1;
+        if (cellSet.has(`${cell.x + 1},${cell.y}`)) mask |= 2;
+        if (cellSet.has(`${cell.x},${cell.y + 1}`)) mask |= 4;
+        if (cellSet.has(`${cell.x - 1},${cell.y}`)) mask |= 8;
+        const trimKey = isPool ? `pool-coping-${mask}` : `room-trim-${mask}`;
+        acquire(this.roomTrimPool, trimUsed++, sx, sy, trimKey, 1.7);
+
+        // 3. Smartly spaced 3D isometric furniture prop sprite (avoid crowding multi-cell pools/cabins)
+        const showProp =
+          room.cells.length === 1 ||
+          (isPool ? cellIdx === 0 || cellIdx % 4 === 2 : cellIdx % 2 === 0 || room.cells.length <= 2);
+        if (showProp) {
+          const propDepth = 2.25 + sy * 0.0001;
+          acquire(this.roomPropPool, propUsed++, sx, sy - 9, propKey, propDepth);
+        }
+      });
+    }
+
+    for (let i = floorUsed; i < this.roomFloorPool.length; i++) this.roomFloorPool[i].setVisible(false);
+    for (let i = trimUsed; i < this.roomTrimPool.length; i++) this.roomTrimPool[i].setVisible(false);
+    for (let i = propUsed; i < this.roomPropPool.length; i++) this.roomPropPool[i].setVisible(false);
   }
 
   private redrawRooms(force = false): void {
@@ -447,6 +567,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
     const manualRoomIds = new Set(manualByRoomId.keys());
     this.syncDeckManagerRoomTypes(snap.rooms);
+    this.redrawAutotiledRoomSprites(roomsOnDeck);
     DeckRenderer.drawRooms(
       roomsOnDeck,
       manualRoomIds,

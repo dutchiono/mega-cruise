@@ -74,6 +74,9 @@ const MAX_POPS = 14;
  * - Pooled floating cash/emote pops (+$24, 🌭, 🎰, 🤢)
  */
 export class ShipLifeRenderer {
+  private oceanBaseSprite: Phaser.GameObjects.TileSprite | null = null;
+  private oceanShimmerSprite: Phaser.GameObjects.TileSprite | null = null;
+  private lastIntlTexture = false;
   private oceanGraphics: Phaser.GameObjects.Graphics;
   private hullGraphics: Phaser.GameObjects.Graphics;
   private agentGraphics: Phaser.GameObjects.Graphics;
@@ -87,7 +90,27 @@ export class ShipLifeRenderer {
   private lastHullKey = '';
   private popCooldown = 0;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(private readonly scene: Phaser.Scene) {
+    // Full-viewport parallax animated ocean TileSprites (GPU accelerated, zero per-frame allocations!)
+    const sw = Math.max(1920, scene.scale.width || 1280) + 128;
+    const sh = Math.max(1200, scene.scale.height || 800) + 128;
+    if (scene.textures.exists('ocean-water-base')) {
+      this.oceanBaseSprite = scene.add
+        .tileSprite(0, 0, sw, sh, 'ocean-water-base')
+        .setOrigin(0, 0)
+        .setScrollFactor(0)
+        .setDepth(-4);
+    }
+    if (scene.textures.exists('ocean-water-shimmer')) {
+      this.oceanShimmerSprite = scene.add
+        .tileSprite(0, 0, sw, sh, 'ocean-water-shimmer')
+        .setOrigin(0, 0)
+        .setScrollFactor(0)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.55)
+        .setDepth(-3);
+    }
+
     this.oceanGraphics = scene.add.graphics().setDepth(-2);
     this.hullGraphics = scene.add.graphics().setDepth(-1);
     this.agentGraphics = scene.add.graphics().setDepth(5.5);
@@ -128,12 +151,21 @@ export class ShipLifeRenderer {
   }
 
   destroy(): void {
+    this.oceanBaseSprite?.destroy();
+    this.oceanShimmerSprite?.destroy();
     this.oceanGraphics.destroy();
     this.hullGraphics.destroy();
     this.agentGraphics.destroy();
     for (const p of this.pops) p.textObj.destroy();
     this.pops.length = 0;
     this.crewById.clear();
+  }
+
+  onResize(viewW: number, viewH: number): void {
+    const w = Math.max(viewW, 1280) + 128;
+    const h = Math.max(viewH, 800) + 128;
+    this.oceanBaseSprite?.setSize(w, h);
+    this.oceanShimmerSprite?.setSize(w, h);
   }
 
   invalidateHull(): void {
@@ -609,59 +641,90 @@ export class ShipLifeRenderer {
     isSailing: boolean,
     inIntlWaters: boolean
   ): void {
+    // 1. Update parallax GPU TileSprite ocean water!
+    if (this.oceanBaseSprite && inIntlWaters !== this.lastIntlTexture) {
+      this.lastIntlTexture = inIntlWaters;
+      this.oceanBaseSprite.setTexture(inIntlWaters ? 'ocean-water-intl' : 'ocean-water-base');
+    }
+    const cam = this.scene.cameras.main;
+    const driftSpeed = isSailing ? this.oceanScroll : this.timeSec * 8;
+    if (this.oceanBaseSprite) {
+      this.oceanBaseSprite.tilePositionX = cam.scrollX * 0.85 + driftSpeed * 1.15;
+      this.oceanBaseSprite.tilePositionY = cam.scrollY * 0.85 + driftSpeed * 0.58;
+    }
+    if (this.oceanShimmerSprite) {
+      this.oceanShimmerSprite.tilePositionX =
+        cam.scrollX * 0.92 + driftSpeed * 1.6 + Math.sin(this.timeSec * 0.9) * 14;
+      this.oceanShimmerSprite.tilePositionY =
+        cam.scrollY * 0.92 + driftSpeed * 0.8 + Math.cos(this.timeSec * 0.7) * 8;
+      this.oceanShimmerSprite.setAlpha(isSailing ? 0.65 : 0.42);
+    }
+
     const g = this.oceanGraphics;
     g.clear();
 
-    const center = isoToScreen((width - 1) / 2, (height - 1) / 2);
-    const cx = center.x + offsetX;
-    const cy = center.y + offsetY;
+    const top = isoToScreen(0, 0);
+    const right = isoToScreen(width - 1, 0);
+    const bottom = isoToScreen(width - 1, height - 1);
+    const left = isoToScreen(0, height - 1);
 
-    // Animated diagonal sea swells scrolling backward (-X, -Y in iso = ship moving forward +X!)
-    const swellColor = inIntlWaters ? 0x6b4ca8 : 0x3b7ea8;
-    const scroll = isSailing ? this.oceanScroll : Math.sin(this.timeSec * 1.4) * 6;
+    const pLeft = { x: left.x - TILE_WIDTH / 2 + offsetX, y: left.y + offsetY };
+    const pBottom = { x: bottom.x + offsetX, y: bottom.y + TILE_HEIGHT / 2 + offsetY };
+    const pRight = { x: right.x + TILE_WIDTH / 2 + offsetX, y: right.y + offsetY };
+    const bowTip = {
+      x: (pRight.x + pBottom.x) / 2 + TILE_WIDTH * 1.18,
+      y: (pRight.y + pBottom.y) / 2 + TILE_HEIGHT * 1.18,
+    };
 
-    for (let row = -5; row <= 5; row++) {
-      for (let col = -4; col <= 4; col++) {
-        const baseX = cx + col * 155 + row * 48 - scroll * 1.15;
-        const baseY = cy + row * 82 - col * 24 - scroll * 0.58;
-        const bob = Math.sin(this.timeSec * 2.2 + row * 1.3 + col * 0.9) * 3;
-        const len = isSailing ? 42 : 28;
-        const alpha = isSailing ? 0.24 : 0.14;
-        g.lineStyle(2, swellColor, alpha);
-        g.lineBetween(baseX, baseY + bob, baseX + len, baseY + len * 0.5 + bob);
-      }
-    }
+    // 2. Soft lapping waterline foam ring hugging the ship's steel hull at all times!
+    const keel = HULL_KEEL_HEIGHT_PX;
+    const lap = Math.sin(this.timeSec * (isSailing ? 6.2 : 2.2)) * 2.5;
+    g.lineStyle(isSailing ? 4.5 : 2.8, 0xe0f7ff, isSailing ? 0.52 : 0.34);
+    g.lineBetween(pLeft.x - 9 - lap, pLeft.y + keel - 1, pBottom.x, pBottom.y + keel + 4 + lap * 0.5);
+    g.lineBetween(pBottom.x, pBottom.y + keel + 4 + lap * 0.5, bowTip.x + 6 + lap, bowTip.y + keel - 4);
+    g.lineStyle(1.8, 0xffffff, isSailing ? 0.36 : 0.2);
+    g.lineBetween(pLeft.x - 14 - lap * 1.3, pLeft.y + keel + 3, pBottom.x, pBottom.y + keel + 9 + lap);
+    g.lineBetween(pBottom.x, pBottom.y + keel + 9 + lap, bowTip.x + 11 + lap * 1.2, bowTip.y + keel);
 
-    // Trailing white foam wake & bow spray when actively sailing!
+    // 3. Roaring frothy V-wake & sunlit bow spray plume when actively sailing!
     if (isSailing) {
-      const top = isoToScreen(0, 0);
-      const right = isoToScreen(width - 1, 0);
-      const bottom = isoToScreen(width - 1, height - 1);
-      const left = isoToScreen(0, height - 1);
+      const sternX = (top.x + left.x) / 2 + offsetX - TILE_WIDTH * 0.52;
+      const sternY = (top.y + left.y) / 2 + offsetY - TILE_HEIGHT * 0.52 + keel * 0.72;
 
-      const sternX = (top.x + left.x) / 2 + offsetX - TILE_WIDTH * 0.5;
-      const sternY = (top.y + left.y) / 2 + offsetY - TILE_HEIGHT * 0.5 + 16;
+      // Translucent frothy turquoise wake fan behind stern
+      g.fillStyle(0xb3ecff, 0.16);
+      g.beginPath();
+      g.moveTo(sternX, sternY);
+      g.lineTo(sternX - 240, sternY - 90);
+      g.lineTo(sternX - 210, sternY - 145);
+      g.closePath();
+      g.fillPath();
 
-      // Twin frothy wake ribbons streaming off the stern (-X direction in iso = up-left)
-      for (let k = 0; k < 7; k++) {
-        const t = ((k / 7 + (this.timeSec * 0.9) % 1) % 1);
-        const dist = 16 + t * 210;
+      // Twin animated frothy wake ribbons streaming off the stern (-X direction in iso = up-left)
+      for (let k = 0; k < 10; k++) {
+        const t = ((k / 10 + (this.timeSec * 0.95) % 1) % 1);
+        const dist = 14 + t * 260;
         const wx = sternX - dist * 1.05;
         const wy = sternY - dist * 0.52;
-        const spread = 12 + t * 44;
-        const alpha = (1 - t) * 0.42;
-        g.lineStyle(3.5 - t * 2, 0xd8f3ff, alpha);
-        g.lineBetween(wx - spread * 0.4, wy + spread * 0.5, wx - spread * 0.4 - 18, wy + spread * 0.5 - 9);
-        g.lineBetween(wx + spread * 0.5, wy - spread * 0.25, wx + spread * 0.5 - 18, wy - spread * 0.25 - 9);
+        const spread = 14 + t * 56;
+        const alpha = (1 - t) * 0.52;
+        g.lineStyle(4.2 - t * 2.4, 0xe8faff, alpha);
+        g.lineBetween(wx - spread * 0.35, wy + spread * 0.52, wx - spread * 0.35 - 24, wy + spread * 0.52 - 12);
+        g.lineBetween(wx + spread * 0.48, wy - spread * 0.25, wx + spread * 0.48 - 24, wy - spread * 0.25 - 12);
+        // Center propeller froth bubbles
+        g.fillStyle(0xffffff, alpha * 0.65);
+        g.fillEllipse(wx, wy, 10 + t * 14, 5 + t * 6);
       }
 
-      // Bow wave spray at the front tip
-      const bowX = (right.x + bottom.x) / 2 + offsetX + TILE_WIDTH * 1.15;
-      const bowY = (right.y + bottom.y) / 2 + offsetY + TILE_HEIGHT * 1.15 + 10;
-      const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 8);
-      g.lineStyle(2.5, 0xe8f9ff, 0.35 + pulse * 0.3);
-      g.lineBetween(bowX, bowY, bowX - 24 - pulse * 8, bowY + 4);
-      g.lineBetween(bowX, bowY, bowX - 8, bowY - 16 - pulse * 5);
+      // Bow wave spray arcs breaking off the pointed bow stem
+      const bowX = bowTip.x;
+      const bowY = bowTip.y + keel - 6;
+      const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 9);
+      g.lineStyle(3, 0xffffff, 0.48 + pulse * 0.32);
+      g.lineBetween(bowX + 2, bowY, bowX - 30 - pulse * 10, bowY + 7);
+      g.lineBetween(bowX + 2, bowY, bowX - 12, bowY - 22 - pulse * 7);
+      g.fillStyle(0xe8fbff, 0.45 + pulse * 0.25);
+      g.fillEllipse(bowX + 3, bowY, 10 + pulse * 6, 5 + pulse * 3);
     }
   }
 

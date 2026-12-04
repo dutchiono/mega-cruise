@@ -685,7 +685,7 @@ export class SimHud {
           <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost}`}</button>
         </div>
         ${nextVesselBtn}
-        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Always available if you need cash!">🏦 Quick Loan +$1,500</button>
+        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Always available if you need cash!">🏦 Quick Loan +$5,000</button>
       </div>
 
       <div class="rail-block">
@@ -1112,7 +1112,7 @@ export class SimHud {
           ${
             snap.debtBalance > 0
               ? `<div class="row" style="margin-top:4px;">
-                  <button type="button" data-pay-debt="500" ${snap.funds < Math.min(500, snap.debtBalance) ? 'disabled' : ''}>Pay Down $500</button>
+                  <button type="button" data-pay-debt="1000" ${snap.funds < Math.min(1000, snap.debtBalance) ? 'disabled' : ''}>Pay Down $1,000</button>
                   <button type="button" data-pay-debt="${snap.debtBalance}" ${snap.funds < snap.debtBalance ? 'disabled' : ''}>Pay Off All ($${snap.debtBalance.toLocaleString()})</button>
                 </div>`
               : `<div class="card-sub">Currently 100% debt-free.</div>`

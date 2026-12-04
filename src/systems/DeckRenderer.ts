@@ -95,7 +95,7 @@ export class DeckRenderer {
   }
 
   /**
-   * Solid extruded wall panel (PLT fence extrude adapted — posts + filled face).
+   * 3D directional-lit cruise ship bulkhead wall panel (sunlit vs shaded faces + steel kickplate + handrail).
    */
   static drawWallSegment(
     graphics: Phaser.GameObjects.Graphics,
@@ -105,7 +105,7 @@ export class DeckRenderer {
     endY: number,
     options?: { ghost?: boolean }
   ): void {
-    const a = options?.ghost ? 0.4 : 1;
+    const a = options?.ghost ? 0.45 : 1;
     const dx = endX - startX;
     const dy = endY - startY;
     if (Math.hypot(dx, dy) < 1e-3) return;
@@ -120,19 +120,36 @@ export class DeckRenderer {
     const ux1 = bx1;
     const uy1 = by1 - h;
 
-    // Filled face (two triangles) — screen-vertical extrude like PLT fences.
-    graphics.fillStyle(0xc8d0d8, 0.88 * a);
+    // Directional lighting: top-left facing walls catch sunlit warm white, top-right facing walls take cool shade!
+    const isSunlit = (dx > 0 && dy < 0) || (dx < 0 && dy > 0);
+    const wallFill = isSunlit ? 0xedf3f8 : 0xc5d3e0;
+    const kickFill = isSunlit ? 0x7e94aa : 0x5c7288;
+
+    // Main painted bulkhead face
+    graphics.fillStyle(wallFill, 0.94 * a);
     graphics.fillTriangle(bx0, by0, bx1, by1, ux1, uy1);
     graphics.fillTriangle(bx0, by0, ux1, uy1, ux0, uy0);
 
-    // Top rail + base
-    graphics.lineStyle(1.5, 0xe8eef4, 0.95 * a);
+    // Lower marine steel kickplate band (bottom 5px)
+    const kickH = 5.5;
+    graphics.fillStyle(kickFill, 0.92 * a);
+    graphics.fillTriangle(bx0, by0, bx1, by1, bx1, by1 - kickH);
+    graphics.fillTriangle(bx0, by0, bx1, by1 - kickH, bx0, by0 - kickH);
+
+    // Subtle mid horizontal molding groove
+    const midY0 = by0 - h * 0.45;
+    const midY1 = by1 - h * 0.45;
+    graphics.lineStyle(1, isSunlit ? 0xb4c4d4 : 0x8fa3b8, 0.55 * a);
+    graphics.lineBetween(bx0, midY0, bx1, midY1);
+
+    // Crisp sunlit white top cap rail + base shadow
+    graphics.lineStyle(2.2, 0xffffff, 0.96 * a);
     graphics.lineBetween(ux0, uy0, ux1, uy1);
-    graphics.lineStyle(1, 0x8a939c, 0.7 * a);
+    graphics.lineStyle(1.2, 0x26384c, 0.72 * a);
     graphics.lineBetween(bx0, by0, bx1, by1);
 
-    // Corner posts
-    graphics.lineStyle(2.5, 0x5a6570, 0.95 * a);
+    // Structural bulkhead posts
+    graphics.lineStyle(2.2, 0x53687e, 0.92 * a);
     graphics.lineBetween(bx0, by0, ux0, uy0);
     graphics.lineBetween(bx1, by1, ux1, uy1);
   }
@@ -188,7 +205,6 @@ export class DeckRenderer {
 
     for (const room of roomsOnDeck) {
       const def = ROOM_CATALOG[room.typeId];
-      const fillColor = room.broken ? 0x992b2b : def.color;
       const isManual = manualRoomIds.has(room.id);
       const borderColor = room.broken ? 0xff5252 : isManual ? 0xffd54f : def.accentColor;
       const borderWidth = room.broken || isManual ? 2.4 : 1.7;
@@ -207,30 +223,21 @@ export class DeckRenderer {
         sumX += cx;
         sumY += cy;
 
-        // Colorized floor diamond
-        graphics.fillStyle(fillColor, 0.86);
-        graphics.fillTriangle(pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
-        graphics.fillTriangle(pts[0].x, pts[0].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y);
-
-        // Crisp procedural isometric furniture mini-art (gives every zone instant visual identity!)
-        this.drawCellFurniture(graphics, room.typeId, cx, cy);
-
-        // Subtle inner grid tint
-        graphics.lineStyle(1, darkenColor(fillColor, 0.7), 0.4);
-        for (let i = 0; i < 4; i++) {
-          const a = pts[i];
-          const b = pts[(i + 1) % 4];
-          graphics.lineBetween(a.x, a.y, b.x, b.y);
+        // Only tint broken rooms in red; healthy rooms show their rich procedural tileset underneath!
+        if (room.broken) {
+          graphics.fillStyle(0xb91c1c, 0.48);
+          graphics.fillTriangle(pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
+          graphics.fillTriangle(pts[0].x, pts[0].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y);
         }
 
-        // Crisp outer zone perimeter only on edges not shared with the same room zone
+        // Crisp outer zone perimeter highlight only on edges not shared with the same room zone
         const neighbors: [number, number][] = [
           [cell.x, cell.y - 1], // edge 0 (top-right)
           [cell.x + 1, cell.y], // edge 1 (bottom-right)
           [cell.x, cell.y + 1], // edge 2 (bottom-left)
           [cell.x - 1, cell.y], // edge 3 (top-left)
         ];
-        graphics.lineStyle(borderWidth, borderColor, 0.95);
+        graphics.lineStyle(borderWidth, borderColor, room.broken || isManual ? 0.96 : 0.72);
         for (let edge = 0; edge < 4; edge++) {
           const [nx, ny] = neighbors[edge];
           if (!cellSet.has(`${nx},${ny}`)) {
@@ -255,72 +262,6 @@ export class DeckRenderer {
         graphics.fillStyle(fillCol, 1);
         graphics.fillRect(barX, barY, barW * pct, 3.5);
       }
-    }
-  }
-
-  /**
-   * Subtle, crisp isometric furniture accents inside each room tile (zero external textures).
-   */
-  private static drawCellFurniture(
-    g: Phaser.GameObjects.Graphics,
-    typeId: RoomInstance['typeId'],
-    cx: number,
-    cy: number
-  ): void {
-    if (typeId === 'bunk' || typeId === 'cabin' || typeId === 'deluxe_cabin' || typeId === 'staff_cabin') {
-      // Cozy mattress + white pillow
-      const blanket = typeId === 'deluxe_cabin' ? 0xffe082 : typeId === 'cabin' ? 0x81d4fa : 0x90caf9;
-      g.fillStyle(blanket, 0.45);
-      g.fillRoundedRect(cx - 10, cy - 3, 14, 7, 2);
-      g.fillStyle(0xffffff, 0.65);
-      g.fillRoundedRect(cx - 9, cy - 2, 4, 5, 1);
-    } else if (typeId === 'snack' || typeId === 'buffet' || typeId === 'restaurant') {
-      // Dining table / galley counter
-      g.fillStyle(0xfff3e0, 0.4);
-      g.fillEllipse(cx, cy + 1, 16, 8);
-      g.fillStyle(0xffcc80, 0.55);
-      g.fillCircle(cx - 5, cy, 2);
-      g.fillCircle(cx + 5, cy, 2);
-    } else if (typeId === 'slots') {
-      // Twin neon slot cabinets
-      g.fillStyle(0xff80ab, 0.5);
-      g.fillRect(cx - 8, cy - 5, 5, 8);
-      g.fillRect(cx + 3, cy - 5, 5, 8);
-      g.fillStyle(0xffe082, 0.7);
-      g.fillRect(cx - 7, cy - 3, 3, 3);
-      g.fillRect(cx + 4, cy - 3, 3, 3);
-    } else if (typeId === 'blackjack') {
-      // Casino semicircular green felt table
-      g.fillStyle(0x69f0ae, 0.42);
-      g.fillEllipse(cx, cy + 1, 18, 9);
-      g.lineStyle(1, 0xffd54f, 0.6);
-      g.strokeEllipse(cx, cy + 1, 14, 6);
-    } else if (typeId === 'pool') {
-      // Shimmering aqua pool ripples
-      g.lineStyle(1.4, 0xb3f5ff, 0.6);
-      g.lineBetween(cx - 9, cy - 2, cx + 2, cy - 2);
-      g.lineBetween(cx - 3, cy + 3, cx + 9, cy + 3);
-    } else if (typeId === 'toilet') {
-      // Porcelain stall
-      g.fillStyle(0xffffff, 0.55);
-      g.fillEllipse(cx, cy + 1, 9, 6);
-      g.fillRect(cx - 4, cy - 5, 8, 4);
-    } else if (typeId === 'medbay') {
-      // Medical red cross
-      g.fillStyle(0xffffff, 0.6);
-      g.fillRect(cx - 2, cy - 6, 4, 12);
-      g.fillRect(cx - 6, cy - 2, 12, 4);
-    } else if (typeId === 'brig') {
-      // Jail bars
-      g.lineStyle(1.4, 0xcfd8dc, 0.55);
-      g.lineBetween(cx - 6, cy - 5, cx - 6, cy + 5);
-      g.lineBetween(cx, cy - 5, cx, cy + 5);
-      g.lineBetween(cx + 6, cy - 5, cx + 6, cy + 5);
-    } else if (typeId === 'theater') {
-      // Tiered theater seats
-      g.lineStyle(2, 0xffe082, 0.5);
-      g.lineBetween(cx - 9, cy - 3, cx + 9, cy - 3);
-      g.lineBetween(cx - 7, cy + 2, cx + 7, cy + 2);
     }
   }
 
@@ -406,11 +347,4 @@ export class DeckRenderer {
       }
     }
   }
-}
-
-function darkenColor(hex: number, factor: number): number {
-  const r = Math.max(0, Math.min(255, Math.floor(((hex >> 16) & 0xff) * factor)));
-  const g = Math.max(0, Math.min(255, Math.floor(((hex >> 8) & 0xff) * factor)));
-  const b = Math.max(0, Math.min(255, Math.floor((hex & 0xff) * factor)));
-  return (r << 16) | (g << 8) | b;
 }

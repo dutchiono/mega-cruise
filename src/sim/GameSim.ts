@@ -72,7 +72,7 @@ type Listener = (snapshot: SimSnapshot) => void;
 export class GameSim {
   private phase: VoyagePhase = 'drydock';
   private voyageNumber = 0;
-  private funds = 2200;
+  private funds = 10000;
   private debtBalance = 0;
   private debtPaymentPerLeg = 0;
   private reputation = 5;
@@ -240,9 +240,9 @@ export class GameSim {
   }
 
   private seedStarterShip(): void {
-    // Blank empty 6×4 Coastal Bucket — build every room, wall, and hire from scratch!
+    // Clean empty 10×6 Coastal Bucket with $10,000 startup capital — build every room, wall, and hire from scratch!
     this.pushLog(
-      'Welcome aboard your blank 6×4 Coastal Bucket! Start in the bottom dock: zone a Passenger Cabin, Food Area, and Ship Head, then hit Set Sail!',
+      'Welcome aboard your 10×6 Coastal Bucket ($10,000 capital)! Leave a Hallway from the ⚓ Gangway, zone Cabins along the hull windows for +25% Ocean View fares, add Food & Heads, and Set Sail!',
       'info'
     );
   }
@@ -675,49 +675,49 @@ export class GameSim {
         id: 'ms_first_build',
         title: 'Fit Out the Deck',
         detail: 'Zone your first Passenger Cabin & Food Area on the blank deck.',
-        rewardFunds: 200,
+        rewardFunds: 500,
         completed: this.completedMilestones.has('ms_first_build'),
       },
       {
         id: 'ms_first_voyage',
         title: 'Maiden Voyage',
         detail: 'Hit Set Sail! and complete your first cruise loop.',
-        rewardFunds: 250,
+        rewardFunds: 750,
         completed: this.completedMilestones.has('ms_first_voyage'),
       },
       {
         id: 'ms_expand_vessel',
         title: 'Push the Hull',
         detail: `Widen your ${v.name} hull or stamp an extra deck (up to hull cap!).`,
-        rewardFunds: 300,
+        rewardFunds: 1000,
         completed: this.completedMilestones.has('ms_expand_vessel'),
       },
       {
         id: 'ms_crew_up',
         title: 'Build Your Crew',
-        detail: 'Hire a 2nd crew member OR unlock the early Smart Manager.',
-        rewardFunds: 350,
+        detail: 'Hire 2 crew members OR reach Tier 2 to auto-unlock Smart Manager.',
+        rewardFunds: 1000,
         completed: this.completedMilestones.has('ms_crew_up'),
       },
       {
         id: 'ms_upgrade_vessel',
         title: 'Commission a Bigger Vessel',
-        detail: 'Outgrow the Coastal Bucket (use a Bank Loan if needed!) & buy a Party Ferry+.',
-        rewardFunds: 550,
+        detail: 'Outgrow the Coastal Bucket (use a Bank Loan if needed!) & buy a Regional Party Ferry+.',
+        rewardFunds: 2000,
         completed: this.completedMilestones.has('ms_upgrade_vessel'),
       },
       {
         id: 'ms_food_evolution',
-        title: 'Hotdog Shack → Restaurant',
-        detail: 'Unlock Fine Dining Restaurant and hire a Chef or Waiter.',
-        rewardFunds: 850,
+        title: 'Hotdog Shack → Michelin',
+        detail: 'Upgrade a Food zone to Michelin Restaurant and hire an Executive Chef.',
+        rewardFunds: 3000,
         completed: this.completedMilestones.has('ms_food_evolution'),
       },
       {
         id: 'ms_perpetual_casino',
         title: 'Endless Floating Casino',
-        detail: 'Unlock Perpetual Casino Cruise (∞) and trap guests at sea!',
-        rewardFunds: 1500,
+        detail: 'Reach Tier 4 for Perpetual Casino Cruise (∞) and sail endlessly!',
+        rewardFunds: 5000,
         completed: this.completedMilestones.has('ms_perpetual_casino'),
       },
     ];
@@ -727,24 +727,24 @@ export class GameSim {
     const hasCabin = this.rooms.some((r) => ROOM_CATALOG[r.typeId].category === 'cabin');
     const hasFood = this.rooms.some((r) => ROOM_CATALOG[r.typeId].category === 'food');
     const checks: { id: string; met: boolean; reward: number; title: string }[] = [
-      { id: 'ms_first_build', met: hasCabin && hasFood, reward: 200, title: 'Fit Out the Deck' },
-      { id: 'ms_first_voyage', met: this.voyageNumber >= 1 && this.phase !== 'sailing', reward: 250, title: 'Maiden Voyage' },
+      { id: 'ms_first_build', met: hasCabin && hasFood, reward: 500, title: 'Fit Out the Deck' },
+      { id: 'ms_first_voyage', met: this.voyageNumber >= 1 && this.phase !== 'sailing', reward: 750, title: 'Maiden Voyage' },
       {
         id: 'ms_expand_vessel',
-        met: this.hullWidth > 6 || this.deckCount > 1,
-        reward: 300,
+        met: this.hullWidth > VESSEL_CLASSES.coastal_bucket.baseWidth || this.deckCount > 1,
+        reward: 1000,
         title: 'Push the Hull',
       },
       {
         id: 'ms_crew_up',
         met: this.staff.length >= 2 || this.unlockedTech.has('smart_manager'),
-        reward: 350,
+        reward: 1000,
         title: 'Build Your Crew',
       },
       {
         id: 'ms_upgrade_vessel',
         met: this.vesselClassId !== 'coastal_bucket',
-        reward: 550,
+        reward: 2000,
         title: 'Commission a Bigger Vessel',
       },
       {
@@ -752,13 +752,13 @@ export class GameSim {
         met:
           this.unlockedTech.has('unlock_restaurant') &&
           this.staff.some((s) => s.role === 'chef' || s.role === 'waiter'),
-        reward: 850,
-        title: 'Hotdog Shack → Restaurant',
+        reward: 3000,
+        title: 'Hotdog Shack → Michelin',
       },
       {
         id: 'ms_perpetual_casino',
         met: this.unlockedCruiseLengths.has('perpetual'),
-        reward: 1500,
+        reward: 5000,
         title: 'Endless Floating Casino',
       },
     ];
@@ -777,9 +777,9 @@ export class GameSim {
     const totalTips = this.staff.reduce((s, m) => s + m.tipsEarned, 0);
     const rules: Record<string, boolean> = {
       maiden_voyage: this.voyageNumber >= 1 && this.phase !== 'sailing',
-      hull_refit: this.hullWidth > 6 || this.deckCount > 1,
+      hull_refit: this.hullWidth > VESSEL_CLASSES.coastal_bucket.baseWidth || this.deckCount > 1,
       debt_captain: this.totalLoansTaken >= 1,
-      hands_on_boss: totalTips >= 50,
+      hands_on_boss: totalTips >= 150,
       smart_purser: this.unlockedTech.has('smart_manager'),
       bigger_boat: this.vesselClassId !== 'coastal_bucket',
       hotdog_to_michelin:
@@ -1759,12 +1759,12 @@ export class GameSim {
     for (const r of this.rooms) {
       const cap = ROOM_CATALOG[r.typeId].capacity;
       if (cap <= 0) continue;
-      const baseFare = r.typeId === 'deluxe_cabin' ? 260 : r.typeId === 'cabin' ? 165 : 140;
+      const baseFare = r.typeId === 'deluxe_cabin' ? 850 : r.typeId === 'cabin' ? 400 : 300;
       const viewMult = 1 + (envMap[r.id]?.fareViewBonusPct ?? 0) / 100;
       weighted += cap * baseFare * viewMult;
       totalCap += cap;
     }
-    return totalCap > 0 ? weighted / totalCap : 140;
+    return totalCap > 0 ? weighted / totalCap : 300;
   }
 
   private scheduleLegEvents(chaosRating: number): void {
@@ -2206,10 +2206,10 @@ export class GameSim {
     );
 
     // Rescue bailout if player goes deep negative so jam playtesters never hard-lock
-    if (this.funds < 150) {
-      const bailout = 350;
+    if (this.funds < 500) {
+      const bailout = 1500;
       this.funds += bailout;
-      this.pushLog(`Emergency Maritime Grant (+$${bailout}) kept you afloat!`, 'warn');
+      this.pushLog(`Emergency Maritime Grant (+$${bailout.toLocaleString()}) kept you afloat!`, 'warn');
     }
 
     const vesselAssetValue = VESSEL_CLASSES[this.vesselClassId].tradeInValue;
@@ -2218,9 +2218,9 @@ export class GameSim {
     const debtAfter = Math.round(this.debtBalance);
     const netWorth = Math.round(cashAfter + vesselAssetValue + roomsAssetValue - debtAfter);
 
-    const score = (netProfit > 0 ? 30 : 0) + Math.min(30, Math.max(0, netProfit / 20)) + avgHappiness * 0.25 + avgHealth * 0.15;
+    const score = (netProfit > 0 ? 30 : 0) + Math.min(30, Math.max(0, netProfit / 50)) + avgHappiness * 0.25 + avgHealth * 0.15;
     const grade: 'S' | 'A' | 'B' | 'C' | 'D' =
-      score >= 82 && netProfit >= 400
+      score >= 82 && netProfit >= 1200
         ? 'S'
         : score >= 68 && netProfit > 0
           ? 'A'
