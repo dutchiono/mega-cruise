@@ -54,7 +54,7 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn cash-tint"
             id="top-btn-finance"
-            title="Open Balance Sheet & Unlimited Bank Loans"
+            title="Finance: Balance Sheet & Maritime Loans"
           >
             <span id="top-funds">$10,000</span>
             <span id="top-debt-tag" className="mini-tag" style={{ display: 'none' }} />
@@ -63,8 +63,26 @@ export function MegaCruiseApp() {
           <button
             type="button"
             className="top-menu-btn"
+            id="top-btn-crew"
+            title="Crew: Hire Staff, Station Crew & Smart Manager"
+          >
+            <span id="top-crew-pill">👷 0/0</span>
+            <span className="caret">▾</span>
+          </button>
+          <button
+            type="button"
+            className="top-menu-btn"
+            id="top-btn-voyage"
+            title="Route: Ports of Call & Cruise Length"
+          >
+            <span id="top-route-pill">🗺 Route</span>
+            <span className="caret">▾</span>
+          </button>
+          <button
+            type="button"
+            className="top-menu-btn"
             id="top-btn-flags"
-            title="Open Ship Registry, False Flags & Maritime Heat"
+            title="Registry: Flags of Convenience & Maritime Heat"
           >
             <span id="top-flag-pill">⚓ HOME</span>
             <span className="caret">▾</span>
@@ -111,16 +129,10 @@ export function MegaCruiseApp() {
               <div id="stat-health-fill" className="need-fill good" style={{ width: '88%' }} />
             </div>
           </div>
-          <button
-            type="button"
-            className="top-menu-btn subtle"
-            id="top-btn-milestones"
-            title="View Capacity Check & Milestones"
-          >
-            <span id="top-passengers">0/24 berths</span>
+          <span className="phase-pill pax-pill" title="Passenger Berths & Ship Reputation">
+            <span id="top-passengers">0/24 pax</span>
             <span id="top-rep" className="muted-sep">· Rep 5</span>
-            <span className="caret">▾</span>
-          </button>
+          </span>
         </div>
 
         <div className="top-cluster voyage-cluster">
@@ -202,18 +214,18 @@ export function MegaCruiseApp() {
       {/* BOTTOM POP-UP SUBMENU */}
       <div id="bottom-drawer" className="floating-drawer bottom-drawer" aria-hidden="true" />
 
-      {/* FLOATING BOTTOM TYCOON COMMAND DOCK */}
+      {/* FLOATING BOTTOM BUILD TOOLBAR (Purely Tools, Room Zones & Deck Floor!) */}
       <footer id="bottom-dock">
         <div className="dock-group dock-tools">
-          <button type="button" className="dock-btn active" id="dock-tool-select" title="Select / Inspect (Esc)">
+          <button type="button" className="dock-btn active" id="dock-tool-select" title="Select / Inspect Room (Esc)">
             <span className="dock-ico">↖</span>
             <span className="dock-lbl">Select</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-wall" title="Two-Click Orthogonal Walls">
+          <button type="button" className="dock-btn" id="dock-tool-wall" title="Two-Click Orthogonal Walls (Shift+Click to delete)">
             <span className="dock-ico">🧱</span>
             <span className="dock-lbl">Wall</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Shrink or Demolish Zone">
+          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls or Demolish Rooms">
             <span className="dock-ico">🗑</span>
             <span className="dock-lbl">Clear</span>
           </button>
@@ -221,18 +233,7 @@ export function MegaCruiseApp() {
 
         <div className="dock-divider" />
 
-        <div className="dock-group dock-deck">
-          <button type="button" className="deck-step-btn" id="dock-deck-down" title="Lower Deck (Q)">▼</button>
-          <div className="deck-readout">
-            <strong id="dock-deck-num">Deck 1/1</strong>
-            <span id="dock-deck-size">6×4</span>
-          </div>
-          <button type="button" className="deck-step-btn" id="dock-deck-up" title="Upper Deck (E)">▲</button>
-        </div>
-
-        <div className="dock-divider" />
-
-        <nav className="dock-group dock-categories" aria-label="Build and Management Menus">
+        <nav className="dock-group dock-categories" aria-label="Build Room Zones">
           <button type="button" className="dock-btn" data-bottom-menu="cabins">
             <span className="dock-ico">🛏</span>
             <span className="dock-lbl">Cabins</span>
@@ -249,39 +250,22 @@ export function MegaCruiseApp() {
             <span className="dock-ico">🏥</span>
             <span className="dock-lbl">Ops</span>
           </button>
-          <button type="button" className="dock-btn" data-bottom-menu="crew">
-            <span className="dock-ico">👷</span>
-            <span className="dock-lbl">Crew</span>
-            <span className="dock-badge" id="badge-crew" style={{ display: 'none' }} />
-          </button>
-          <button type="button" className="dock-btn" data-bottom-menu="voyage">
-            <span className="dock-ico">🗺</span>
-            <span className="dock-lbl">Voyage</span>
-          </button>
-          <button type="button" className="dock-btn" data-bottom-menu="unlocks">
-            <span className="dock-ico">⭐</span>
-            <span className="dock-lbl">Tiers</span>
-            <span className="dock-badge" id="badge-unlocks" style={{ display: 'none' }} />
-          </button>
-          <button type="button" className="dock-btn" data-bottom-menu="achievements">
-            <span className="dock-ico">🏆</span>
-            <span className="dock-lbl">Awards</span>
-            <span className="dock-badge" id="badge-awards" style={{ display: 'none' }} />
-          </button>
         </nav>
 
         <div className="dock-divider" />
 
-        <div className="dock-group dock-log-wrap">
-          <button type="button" className="dock-btn log-btn" data-bottom-menu="log" title="Captain's Log">
-            <span className="dock-ico">📜</span>
-            <span className="dock-lbl">Log</span>
-          </button>
+        <div className="dock-group dock-deck">
+          <button type="button" className="deck-step-btn" id="dock-deck-down" title="Lower Deck (Q)">▼</button>
+          <div className="deck-readout">
+            <strong id="dock-deck-num">Deck 1/1</strong>
+            <span id="dock-deck-size">10×6</span>
+          </div>
+          <button type="button" className="deck-step-btn" id="dock-deck-up" title="Upper Deck (E)">▲</button>
         </div>
       </footer>
 
-      {/* COMPACT LIVE LOG TICKER PILL */}
-      <div id="live-ticker" className="live-ticker" />
+      {/* CLICKABLE LIVE CAPTAIN'S LOG TICKER */}
+      <button type="button" id="live-ticker" className="live-ticker" title="Click to open Captain's Log" />
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}
       <div id="modal-overlay" className="modal-overlay" />

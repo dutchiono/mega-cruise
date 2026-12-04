@@ -25,7 +25,7 @@ import {
 import { soundFx } from '@/systems/SoundFx';
 
 export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
-type TopMenuId = 'shipyard' | 'finance' | 'flags' | 'milestones';
+type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
 type BottomMenuId =
   | 'cabins'
   | 'food'
@@ -159,11 +159,13 @@ export class SimHud {
   private wireStaticControls(): void {
     const { signal } = this.abort;
 
-    // Top bar popover menu buttons
-    document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
+    // Top bar management menu buttons
     document.getElementById('top-btn-finance')?.addEventListener('click', () => this.toggleTopMenu('finance'), { signal });
+    document.getElementById('top-btn-crew')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
+    document.getElementById('top-btn-voyage')?.addEventListener('click', () => this.toggleTopMenu('voyage'), { signal });
     document.getElementById('top-btn-flags')?.addEventListener('click', () => this.toggleTopMenu('flags'), { signal });
-    document.getElementById('top-btn-milestones')?.addEventListener('click', () => this.toggleTopMenu('milestones'), { signal });
+    // Bottom-right clickable Captain's Log ticker
+    document.getElementById('live-ticker')?.addEventListener('click', () => this.toggleBottomMenu('log'), { signal });
 
     // Bottom dock tools & deck switcher
     document.getElementById('dock-tool-select')?.addEventListener('click', () => {
@@ -341,9 +343,15 @@ export class SimHud {
       'top-passengers',
       snap.phase === 'sailing'
         ? `${snap.passengers}/${snap.capacity} aboard`
-        : `${snap.capacity}/${snap.maxCapacity} berths`
+        : `${snap.capacity}/${snap.maxCapacity} pax`
     );
     this.setTextCached('top-rep', `· Rep ${snap.reputation}`);
+    this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
+    const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
+    this.setTextCached(
+      'top-route-pill',
+      snap.selectedRoute.length > 1 ? `🗺 ${snap.selectedRoute.length} Stops` : `🗺 ${firstPortName}`
+    );
 
     const debtTag = document.getElementById('top-debt-tag');
     if (debtTag) {
@@ -365,6 +373,8 @@ export class SimHud {
     const topMap: Record<TopMenuId, string> = {
       shipyard: 'top-btn-shipyard',
       finance: 'top-btn-finance',
+      crew: 'top-btn-crew',
+      voyage: 'top-btn-voyage',
       flags: 'top-btn-flags',
       milestones: 'top-btn-milestones',
     };
@@ -976,7 +986,7 @@ export class SimHud {
       this.toggleBottomMenu('unlocks');
     });
     el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
-      this.toggleBottomMenu('crew');
+      this.toggleTopMenu('crew');
     });
     el.querySelector<HTMLSelectElement>('#insp-assign-staff')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
@@ -1021,6 +1031,9 @@ export class SimHud {
   // ── TOP POPOVER SUBMENUS ───────────────────────────────────────────────────────────────
 
   private renderTopMenuHtml(snap: SimSnapshot, menu: TopMenuId): string {
+    if (menu === 'crew' || menu === 'voyage') {
+      return this.renderBottomMenuHtml(snap, menu);
+    }
     const inDrydock = snap.phase === 'drydock';
 
     if (menu === 'shipyard') {

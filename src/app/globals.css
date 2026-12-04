@@ -1335,6 +1335,24 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
   color: #d6e4f2;
 }
 
+.pax-pill {
+  background: rgba(20, 34, 50, 0.85);
+  border: 1px solid #2b435c;
+  color: #cfe0f0;
+  font-weight: 700;
+  font-size: 0.72rem;
+}
+.live-ticker {
+  cursor: pointer;
+  pointer-events: auto !important;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.live-ticker:hover {
+  border-color: var(--accent);
+  background: rgba(22, 38, 56, 0.96);
+}
+
 /* ── COMPACT DESKTOP FIT FOR 1024x640 (OpenGame Small playtest size) ── */
 @media (max-width: 1220px) {
   .bs-columns { grid-template-columns: 1fr; }
