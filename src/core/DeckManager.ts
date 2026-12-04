@@ -3,11 +3,29 @@
  * resizing or adding decks never allows mismatched sizes.
  */
 
+import { RoomType, roomFloorColor } from '@/config/rooms';
+
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 
 export interface DeckCell {
   /** Optional floor tint override; undefined = checkerboard. */
   color?: number;
+  /** Designated room; each cell is at most one room. */
+  roomType?: RoomType;
+}
+
+export interface GridRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export type RoomValidationReason = 'wall' | 'overlap';
+
+export interface RoomValidation {
+  ok: boolean;
+  reason?: RoomValidationReason;
 }
 
 export interface DeckFootprint {
@@ -219,6 +237,83 @@ export class DeckManager {
       result.push({ x, y, edge });
     }
     return result;
+  }
+
+  static normalizeRect(
+    a: { x: number; y: number },
+    b: { x: number; y: number }
+  ): GridRect {
+    return {
+      x0: Math.min(a.x, b.x),
+      y0: Math.min(a.y, b.y),
+      x1: Math.max(a.x, b.x),
+      y1: Math.max(a.y, b.y),
+    };
+  }
+
+  getRoomType(x: number, y: number, z = this.activeDeck): RoomType | undefined {
+    return this.getCell(x, y, z)?.roomType;
+  }
+
+  /**
+   * Interior walls (shared by two cells inside the rect) block placement.
+   * Perimeter / bordering walls are allowed.
+   */
+  hasInteriorWallInRect(rect: GridRect, z = this.activeDeck): boolean {
+    const { x0, y0, x1, y1 } = rect;
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        if (y > y0 && this.hasWall(x, y, 0, z)) return true;
+        if (x < x1 && this.hasWall(x, y, 1, z)) return true;
+        if (y < y1 && this.hasWall(x, y, 2, z)) return true;
+        if (x > x0 && this.hasWall(x, y, 3, z)) return true;
+      }
+    }
+    return false;
+  }
+
+  hasRoomOverlapInRect(rect: GridRect, z = this.activeDeck): boolean {
+    const { x0, y0, x1, y1 } = rect;
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        if (this.getRoomType(x, y, z)) return true;
+      }
+    }
+    return false;
+  }
+
+  validateRoomRect(rect: GridRect, z = this.activeDeck): RoomValidation {
+    if (this.hasInteriorWallInRect(rect, z)) return { ok: false, reason: 'wall' };
+    if (this.hasRoomOverlapInRect(rect, z)) return { ok: false, reason: 'overlap' };
+    return { ok: true };
+  }
+
+  /**
+   * Designate every cell in the rect as `type` when validation passes.
+   * Returns false when blocked (no cells changed).
+   */
+  designateRoom(rect: GridRect, type: RoomType, z = this.activeDeck): boolean {
+    const { x0, y0, x1, y1 } = rect;
+    this.assertInBounds(x0, y0);
+    this.assertInBounds(x1, y1);
+    if (!this.validateRoomRect(rect, z).ok) return false;
+
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        const prev = this.getCell(x, y, z) ?? {};
+        this.setCell(
+          x,
+          y,
+          {
+            ...prev,
+            roomType: type,
+            color: roomFloorColor(type, x, y),
+          },
+          z
+        );
+      }
+    }
+    return true;
   }
 
   private assertInBounds(x: number, y: number): void {
