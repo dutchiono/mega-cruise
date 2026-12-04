@@ -2,7 +2,7 @@ import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
-import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import { ROOM_CATALOG, STARTING_FOOTPRINT, staffBunksForRoom } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import { OverlayMode, RoomTypeId } from '@/sim/types';
@@ -677,9 +677,10 @@ export class ShipDeckScene extends Phaser.Scene {
       const assignedFirst = manualByRoomId.get(room.id);
       const isDisconnected = disconnectedSet.has(room.id);
       const stInfo = snap.roomStaffing[room.id];
+      const bunks = staffBunksForRoom(room.typeId, room.cells.length);
       const capTag =
-        def.staffCapacity > 0
-          ? `${def.staffCapacity}crew`
+        bunks > 0
+          ? `${bunks}crew`
           : def.countMode === 'per_room'
             ? `${def.capacity}p`
             : `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`;

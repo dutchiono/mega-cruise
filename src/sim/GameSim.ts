@@ -9,6 +9,7 @@ import {
   SHIP_CLASSES,
   STAFF_NAME_POOL,
   STAFF_ROLE_INFO,
+  staffBunksForRoom,
   TECH_CATALOG,
 } from '@/sim/data/catalog';
 import { FLAG_CATALOG } from '@/sim/data/flags';
@@ -698,7 +699,7 @@ export class GameSim {
   }
 
   getStaffCapacity(): number {
-    return this.rooms.reduce((sum, r) => sum + ROOM_CATALOG[r.typeId].staffCapacity, 0);
+    return this.rooms.reduce((sum, r) => sum + staffBunksForRoom(r.typeId, r.cells.length), 0);
   }
 
   isHullAtMaxStats(): boolean {
@@ -1170,9 +1171,10 @@ export class GameSim {
     room.cells = cells;
     const w = maxX - minX + 1;
     const h = maxY - minY + 1;
+    const bunks = staffBunksForRoom(typeId, cells.length);
     this.pushLog(
       def.countMode === 'per_room'
-        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${def.staffCapacity > 0 ? `+${def.staffCapacity} crew bunks` : `+${def.capacity} pax/room`} (-$${totalCost}).`
+        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${bunks > 0 ? `+${bunks} crew bunk${bunks === 1 ? '' : 's'}` : `+${def.capacity} pax/room`} (-$${totalCost}).`
         : `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells, serves ${cells.length * def.servePerCell} pax (-$${totalCost}).`,
       'good'
     );
@@ -1604,7 +1606,7 @@ export class GameSim {
     if (this.staff.length >= staffCap) {
       return {
         ok: false,
-        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone another Staff Cabin (+2 crew bunks) first.`,
+        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Staff Cabin (1 bunk per 2 cells) first.`,
       };
     }
     const info = STAFF_ROLE_INFO[role];

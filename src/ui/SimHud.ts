@@ -6,7 +6,9 @@ import {
   HOUSEKEEPING_BUDGET,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
+  STAFF_BUNK_RULE_LABEL,
   STAFF_ROLE_INFO,
+  staffBunksForRoom,
 } from '@/sim/data/catalog';
 import {
   eligibleAssignmentHint,
@@ -509,7 +511,7 @@ export class SimHud {
         const def = ROOM_CATALOG[this.selectedBuildRoom];
         const rule =
           def.staffCapacity > 0
-            ? `+${def.staffCapacity} crew/room`
+            ? STAFF_BUNK_RULE_LABEL
             : def.countMode === 'per_room'
               ? `+${def.capacity} pax/room`
               : `${def.servePerCell} pax/cell`;
@@ -908,9 +910,10 @@ export class SimHud {
 
     const def = ROOM_CATALOG[room.typeId];
     const isDisconnected = snap.hallwayReport.disconnectedRoomIds.includes(room.id);
+    const bunks = staffBunksForRoom(room.typeId, room.cells.length);
     const capDesc =
-      def.staffCapacity > 0
-        ? `${room.cells.length} cell(s) · +${def.staffCapacity} crew bunks`
+      bunks > 0
+        ? `${room.cells.length} cell(s) · +${bunks} crew bunk${bunks === 1 ? '' : 's'} (${STAFF_BUNK_RULE_LABEL})`
         : def.countMode === 'per_room'
           ? `${room.cells.length} cell(s) · Fixed +${def.capacity} pax/room`
           : stInfo
@@ -1329,7 +1332,7 @@ export class SimHud {
 
           const statLine = [
             def.staffCapacity > 0
-              ? `+${def.staffCapacity} crew/room`
+              ? STAFF_BUNK_RULE_LABEL
               : def.countMode === 'per_room'
                 ? `+${def.capacity} pax/room`
                 : `Serves ${def.servePerCell}/cell (+$${def.costPerCell}/tile)`,
@@ -1478,7 +1481,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Staff Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone another Staff Cabin in 🛏 Cabins to hire more.' : 'Tap eligible room chips to station crew (+30%). Housekeeping multi-selects cabins until weight is spent.'}</p>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Staff Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Tap eligible room chips to station crew (+30%). Housekeeping multi-selects cabins until weight is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>

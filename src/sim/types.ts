@@ -217,7 +217,10 @@ export interface RoomDef {
   countMode: RoomCountMode;
   /** Fixed passenger berth capacity per room (for 'per_room' passenger cabins). */
   capacity: number;
-  /** Fixed crew housing bunks per room (for Staff Cabins). */
+  /**
+   * If > 0, this room type provides crew housing.
+   * Actual bunks = ceil(cells / 2) — see `staffBunksForRoom`.
+   */
   staffCapacity: number;
   /** Guests served per cell of zone area (for 'per_cell' service zones). */
   servePerCell: number;

@@ -179,7 +179,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     accentColor: 0xaab9c9,
     countMode: 'per_room',
     capacity: 0,
-    staffCapacity: 2,
+    staffCapacity: 1,
     servePerCell: 0,
     minCells: 1,
     hungerRelief: 0,
@@ -190,7 +190,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 1.0,
     requiredTier: 1,
     preferredRole: 'janitor',
-    description: 'Houses +2 crew members per room (regardless of size). Build Staff Cabins to expand your crew!',
+    description: 'Crew housing: 1 bunk per 2 cells (round up — 1×1 → 1, 3 cells → 2). Bigger Staff Cabins = more hires!',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
@@ -752,6 +752,18 @@ export const HULL_REFITS: HullRefitDef[] = [
     minStars: 4,
   },
 ];
+
+/** Crew bunks scale with Staff Cabin footprint: 1 bunk per this many cells (ceil). */
+export const STAFF_CELLS_PER_BUNK = 2;
+
+/** Actual crew bunks for a room instance (0 if the type does not house crew). */
+export function staffBunksForRoom(typeId: RoomTypeId, cellCount: number): number {
+  if (ROOM_CATALOG[typeId].staffCapacity <= 0) return 0;
+  return Math.ceil(Math.max(0, cellCount) / STAFF_CELLS_PER_BUNK);
+}
+
+/** Build-menu / catalog blurb for staff-housing rooms. */
+export const STAFF_BUNK_RULE_LABEL = '1 bunk / 2 cells (round up)';
 
 /** Housekeeping weight budget per hire (~10). Tunable cabin costs below. */
 export const HOUSEKEEPING_BUDGET = 10;
