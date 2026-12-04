@@ -1288,7 +1288,7 @@ export class GameSim {
 
   /**
    * Upgrade an existing dragged zone in-place to the next tier
-   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Snack Bar → Buffet → Michelin Restaurant;
+   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Snack Bar → Cocktail Bar → Buffet → Michelin;
    *  Slot Floor → Blackjack Tables → Grand Theater).
    */
   upgradeRoomZone(roomId: string): { ok: boolean; message?: string } {
@@ -1330,6 +1330,20 @@ export class GameSim {
     room.typeId = nextDef.id;
     room.cleanliness = 100;
     room.broken = false;
+    // Drop stations that no longer match the new room type (e.g. Bartender on Buffet).
+    for (const s of this.staff) {
+      if (!isStaffAssignedToRoom(s, room.id)) continue;
+      const stillOk = getEligibleRoomsForRole(s.role, this.rooms).some((r) => r.id === room.id);
+      if (stillOk) continue;
+      if (s.role === 'housekeeping') {
+        s.assignedRoomIds = getAssignedRoomIds(s).filter((id) => id !== room.id);
+        s.assignedRoomId = s.assignedRoomIds[0] ?? null;
+      } else {
+        s.assignedRoomId = null;
+        s.assignedRoomIds = [];
+      }
+      if (s.activeRoomId === room.id) s.activeRoomId = null;
+    }
     this.pushLog(
       `Upgraded Room ${room.code}: ${curDef.shortLabel} → ${nextDef.name} (-$${cost.toLocaleString()})!`,
       'good'
@@ -2086,12 +2100,21 @@ export class GameSim {
         }
       } else if (member.role === 'bartender') {
         const barBoost =
-          target.typeId === 'theater' ? 12 : target.typeId === 'pool' ? 8 : 5;
+          target.typeId === 'cocktail_bar'
+            ? 10
+            : target.typeId === 'theater'
+              ? 12
+              : target.typeId === 'pool'
+                ? 8
+                : 5;
         const barRev = barBoost * efficiency * portSpendMult * dt;
         this.funds += barRev;
         this.voyageOnboardRev += barRev;
         this.stats.boredom = clamp(this.stats.boredom + 1.2 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 0.8 * efficiency * dt, 0, 100);
+        if (target.typeId === 'cocktail_bar') {
+          this.stats.hunger = clamp(this.stats.hunger + 0.5 * efficiency * dt, 0, 100);
+        }
         target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
         const culinaryBoost = target.typeId === 'restaurant' ? 15 : 4;
@@ -2161,6 +2184,7 @@ export class GameSim {
     }
     if (role === 'bartender') {
       return (
+        eligible.find((r) => r.typeId === 'cocktail_bar') ??
         eligible.find((r) => r.typeId === 'theater') ??
         eligible.find((r) => r.typeId === 'pool') ??
         eligible[0]

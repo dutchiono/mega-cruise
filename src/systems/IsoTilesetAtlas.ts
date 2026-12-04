@@ -301,6 +301,18 @@ export class IsoTilesetAtlas {
             }
           }
         }
+      } else if (id === 'cocktail_bar') {
+        // Deep lounge plum floor with brass accent inlays
+        ctx.fillStyle = '#5a3d82';
+        ctx.fillRect(0, 0, TILE_WIDTH, TILE_HEIGHT);
+        ctx.strokeStyle = 'rgba(255, 213, 79, 0.35)';
+        ctx.lineWidth = 1.2;
+        for (let y = 6; y < TILE_HEIGHT; y += 10) {
+          ctx.beginPath();
+          ctx.moveTo(8, y);
+          ctx.lineTo(TILE_WIDTH - 8, y);
+          ctx.stroke();
+        }
       } else if (id === 'buffet') {
         // Coastal terracotta mosaic dining tile
         ctx.fillStyle = '#c86842';
@@ -513,7 +525,7 @@ export class IsoTilesetAtlas {
         ctx.moveTo(cx + 10, cy + 1); ctx.lineTo(cx + 10, cy - 11);
         ctx.stroke();
       } else if (id === 'snack') {
-        // Iconic Hotdog Shack striped awning stand + roller counter!
+        // Snack Bar striped awning stand + roller counter
         this.isoBox(ctx, cx, cy + 1, 13, 6.5, 8, '#d97736', '#a85320', '#f5cba7');
         // Red & white striped roof canopy
         this.isoBox(ctx, cx, cy - 11, 15, 7.5, 3.5, '#c62828', '#8e1c1c', '#ef5350');
@@ -522,6 +534,21 @@ export class IsoTilesetAtlas {
         ctx.beginPath();
         ctx.moveTo(cx - 6, cy - 14); ctx.lineTo(cx + 4, cy - 9);
         ctx.moveTo(cx + 2, cy - 16); ctx.lineTo(cx + 12, cy - 11);
+        ctx.stroke();
+      } else if (id === 'cocktail_bar') {
+        // Plum bar counter with glowing bottles & brass rail
+        this.isoBox(ctx, cx, cy + 1, 14, 6.5, 7, '#6a4c9c', '#452978', '#d1c4e9');
+        ctx.fillStyle = '#ff8a80';
+        ctx.fillRect(cx - 8, cy - 10, 3, 5);
+        ctx.fillStyle = '#80cbc4';
+        ctx.fillRect(cx - 3, cy - 11, 3, 6);
+        ctx.fillStyle = '#ffe082';
+        ctx.fillRect(cx + 2, cy - 10, 3, 5);
+        ctx.strokeStyle = '#ffd54f';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 11, cy - 4);
+        ctx.lineTo(cx + 11, cy - 4);
         ctx.stroke();
       } else if (id === 'buffet') {
         // Brass-hooded seafood buffet counter with chilled shrimp & ice trays!

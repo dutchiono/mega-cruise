@@ -28,7 +28,7 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet'],
-  bartender: ['pool', 'theater'],
+  bartender: ['cocktail_bar', 'pool', 'theater'],
   chef: ['restaurant'],
   waiter: ['restaurant'],
   dealer: ['slots', 'blackjack'],
@@ -134,7 +134,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'short_order_cook':
         return `${label}: zone Snack Bar / Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone Pool / Theater to assign.`;
+        return `${label}: zone Cocktail Bar / Pool / Theater to assign.`;
       case 'chef':
       case 'waiter':
         return `${label}: zone a Michelin Restaurant to assign.`;
@@ -156,7 +156,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} snack/buffet room${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} entertainment/bar room${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} cocktail/bar/entertainment room${eligibleCount === 1 ? '' : 's'}.`;
   }
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }

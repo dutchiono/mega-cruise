@@ -13,6 +13,7 @@ export type RoomTypeId =
   | 'bunk'
   | 'staff_cabin'
   | 'snack'
+  | 'cocktail_bar'
   | 'toilet'
   | 'slots'
   | 'cabin'

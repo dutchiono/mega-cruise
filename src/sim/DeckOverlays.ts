@@ -23,6 +23,7 @@ const NOISE_SOURCE_DB: Partial<Record<string, number>> = {
   slots: 72,
   blackjack: 68,
   buffet: 54,
+  cocktail_bar: 58,
   snack: 46,
   restaurant: 34,
   brig: 36,
@@ -126,7 +127,7 @@ export function computeDeckOverlayData(
     let emit = 0;
     if (r.typeId === 'toilet') {
       emit = r.broken ? 95 : r.cleanliness < 55 ? 62 : 26;
-    } else if (r.typeId === 'buffet' || r.typeId === 'snack') {
+    } else if (r.typeId === 'buffet' || r.typeId === 'snack' || r.typeId === 'cocktail_bar') {
       emit = r.broken ? 85 : r.cleanliness < 60 ? 52 : 16;
     } else if (r.cleanliness < 50) {
       emit = Math.round((60 - r.cleanliness) * 1.1);
