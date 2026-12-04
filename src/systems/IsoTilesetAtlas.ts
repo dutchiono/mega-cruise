@@ -386,7 +386,7 @@ export class IsoTilesetAtlas {
           ctx.stroke();
         }
       } else {
-        // Industrial riveted deck plating (Staff Cabin / Brig)
+        // Industrial riveted deck plating (Crew Cabin / Brig)
         ctx.fillStyle = baseHex;
         ctx.fillRect(0, 0, TILE_WIDTH, TILE_HEIGHT);
         ctx.fillStyle = 'rgba(255,255,255,0.16)';
