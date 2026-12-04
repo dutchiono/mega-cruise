@@ -685,8 +685,9 @@ export class SimHud {
           )
         : null;
 
+    const stInfo = room ? snap.roomStaffing[room.id] : undefined;
     const sig = room
-      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -704,7 +705,18 @@ export class SimHud {
         ? `${room.cells.length} cell(s) · +${def.staffCapacity} crew bunks`
         : def.countMode === 'per_room'
           ? `${room.cells.length} cell(s) · Fixed +${def.capacity} pax/room`
-          : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+          : stInfo
+            ? `${room.cells.length} cell(s) · Handles ${stInfo.effectiveCapacity}/${stInfo.rawCapacity} pax (${Math.round(stInfo.multiplier * 100)}%)`
+            : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+
+    const staffingBadgeHtml =
+      stInfo && stInfo.requiredStaffCount > 0
+        ? stInfo.status === 'closed'
+          ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until staffed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
+          : stInfo.status === 'understaffed'
+            ? `<div class="guide-warn">⚠ ${stInfo.label} <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
+            : `<div class="pill ok-pill" style="align-self:flex-start;">${stInfo.label}</div>`
+        : '';
 
     // In-place Zone Upgrade section (tied cleanly to SimTower Progression Tier!)
     let upgradeHtml = '';
@@ -761,6 +773,7 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
+      ${staffingBadgeHtml}
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
@@ -775,6 +788,9 @@ export class SimHud {
     });
     el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
       this.toggleBottomMenu('unlocks');
+    });
+    el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
+      this.toggleBottomMenu('crew');
     });
     el.querySelector<HTMLSelectElement>('#insp-assign-staff')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;

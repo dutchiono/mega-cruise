@@ -305,10 +305,10 @@ export class ShipDeckScene extends Phaser.Scene {
 
     const sig = `${z}|${Math.round(this.gridOffsetX)},${Math.round(this.gridOffsetY)}|${gangway.x},${gangway.y}|` +
       roomsOnDeck
-        .map(
-          (r) =>
-            `${r.id}:${r.typeId}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${disconnectedSet.has(r.id) ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
-        )
+        .map((r) => {
+          const st = snap.roomStaffing[r.id];
+          return `${r.id}:${r.typeId}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${disconnectedSet.has(r.id) ? 1 : 0}:${st?.status ?? ''}:${Math.round((st?.multiplier ?? 1) * 100)}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`;
+        })
         .join(';');
 
     if (!force && sig === this.lastRoomRenderSig) return;
@@ -399,23 +399,32 @@ export class ShipDeckScene extends Phaser.Scene {
       const ty = Math.round(sumY / n + this.gridOffsetY - 2);
       const assignedFirst = manualByRoomId.get(room.id);
       const isDisconnected = disconnectedSet.has(room.id);
+      const stInfo = snap.roomStaffing[room.id];
       const capTag =
         def.staffCapacity > 0
           ? `${def.staffCapacity}crew`
           : def.countMode === 'per_room'
             ? `${def.capacity}p`
-            : `${room.cells.length * def.servePerCell}cap`;
+            : `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`;
+      const closedTag =
+        stInfo?.status === 'closed'
+          ? `⛔ NO ${(stInfo.primaryRole ?? 'STAFF').toUpperCase()}`
+          : null;
       const line2 = isDisconnected
         ? '⚠ NO HALL'
         : room.broken
           ? '! CLOG'
-          : assignedFirst
-            ? `★ ${assignedFirst}`
-            : room.cells.length === 1
-              ? def.shortLabel
-              : `${def.shortLabel} (${capTag})`;
+          : closedTag
+            ? closedTag
+            : assignedFirst
+              ? `★ ${assignedFirst}`
+              : stInfo?.status === 'understaffed'
+                ? `${def.shortLabel} ${Math.round(stInfo.multiplier * 100)}%`
+                : room.cells.length === 1
+                  ? def.shortLabel
+                  : `${def.shortLabel} (${capTag})`;
       const content = `${room.code}\n${line2}`;
-      const color = isDisconnected ? '#ff8a80' : room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
+      const color = isDisconnected || closedTag ? '#ff8a80' : room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {

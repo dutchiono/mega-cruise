@@ -26,6 +26,7 @@ import {
   ProgressionTier,
   ProjectedVoyagePL,
   RoomInstance,
+  RoomStaffingInfo,
   RoomTypeId,
   SimSnapshot,
   StaffMember,
@@ -179,7 +180,137 @@ export class GameSim {
     );
   }
 
+  /**
+   * Smart Staffing <-> Throughput <-> Revenue engine:
+   * Computes real staffing coverage per room based on required specialist roles,
+   * room footprint (cellsPerStaff), manual stationing (+30% Hands-On), and combo roles (Chef+Waiter).
+   */
+  computeRoomStaffingMap(): Record<string, RoomStaffingInfo> {
+    const result: Record<string, RoomStaffingInfo> = {};
+
+    // Count unassigned (roaming / Smart Manager) staff by role
+    const unassignedByRole = new Map<StaffRole, number>();
+    const totalByRole = new Map<StaffRole, number>();
+    for (const st of this.staff) {
+      totalByRole.set(st.role, (totalByRole.get(st.role) ?? 0) + 1);
+      if (!st.assignedRoomId) {
+        unassignedByRole.set(st.role, (unassignedByRole.get(st.role) ?? 0) + 1);
+      }
+    }
+
+    // Track total demanded cells per role across rooms without manual coverage so floating staff split cleanly
+    const floatingDemandCells = new Map<StaffRole, number>();
+    for (const r of this.rooms) {
+      const def = ROOM_CATALOG[r.typeId];
+      if (!def.operatingRoles || def.operatingRoles.length === 0) continue;
+      for (const role of def.operatingRoles) {
+        floatingDemandCells.set(role, (floatingDemandCells.get(role) ?? 0) + r.cells.length);
+      }
+    }
+
+    const autoEfficiency = this.smartManagerEnabled ? 1.0 : 0.75;
+
+    for (const r of this.rooms) {
+      const def = ROOM_CATALOG[r.typeId];
+      const rawCap =
+        def.countMode === 'per_cell' ? r.cells.length * def.servePerCell : def.capacity;
+      const roles = def.operatingRoles;
+      const unstaffedMult = def.unstaffedMultiplier ?? 1;
+
+      if (!roles || roles.length === 0) {
+        // Self-serve rooms (Cabins, Staff Cabins, Heads)
+        const manualHere = this.staff.some((s) => s.assignedRoomId === r.id);
+        const mult = r.broken ? 0 : manualHere ? 1.15 : 1;
+        result[r.id] = {
+          roomId: r.id,
+          status: manualHere ? 'boosted' : 'staffed',
+          multiplier: mult,
+          rawCapacity: rawCap,
+          effectiveCapacity: Math.round(rawCap * mult),
+          requiredStaffCount: 0,
+          coveringStaffCount: manualHere ? 1 : 0,
+          primaryRole: def.preferredRole,
+          label: manualHere ? '★ Boosted' : 'Self-Serve',
+        };
+        continue;
+      }
+
+      const cellsPer = def.cellsPerStaff ?? 4;
+      const requiredStaffCount = Math.max(1, Math.ceil(r.cells.length / cellsPer));
+
+      // 1. Manually stationed staff directly in this room (1.0 coverage each + Hands-On boost!)
+      const manualMatching = this.staff.filter(
+        (s) => s.assignedRoomId === r.id && roles.includes(s.role)
+      ).length;
+
+      // 2. Share of unassigned (auto-dispatched / roaming) staff matching this room's roles
+      let floatingCoverage = 0;
+      for (const role of roles) {
+        const freeCount = unassignedByRole.get(role) ?? 0;
+        const demand = floatingDemandCells.get(role) ?? 0;
+        if (freeCount > 0 && demand > 0) {
+          floatingCoverage += freeCount * (r.cells.length / demand) * autoEfficiency;
+        }
+      }
+
+      const coveringStaffCount = manualMatching + floatingCoverage;
+      const primaryRole = roles[0];
+      const roleLabel = STAFF_ROLE_INFO[primaryRole].label;
+
+      let multiplier = 0;
+      if (r.broken) {
+        multiplier = 0;
+      } else if (coveringStaffCount <= 0.01) {
+        multiplier = unstaffedMult;
+      } else {
+        const ratio = Math.min(1, coveringStaffCount / requiredStaffCount);
+        multiplier = unstaffedMult + (1 - unstaffedMult) * ratio;
+        if (manualMatching > 0) multiplier += 0.3;
+        if (def.comboRole && (totalByRole.get(def.comboRole) ?? 0) > 0) {
+          multiplier += 0.15;
+        }
+      }
+
+      multiplier = Math.round(multiplier * 100) / 100;
+      const status: RoomStaffingInfo['status'] =
+        multiplier <= 0
+          ? 'closed'
+          : multiplier < 0.96
+            ? 'understaffed'
+            : multiplier > 1.05
+              ? 'boosted'
+              : 'staffed';
+
+      const pct = Math.round(multiplier * 100);
+      const label =
+        status === 'closed'
+          ? `CLOSED · Needs ${roleLabel}`
+          : status === 'understaffed'
+            ? coveringStaffCount <= 0.01
+              ? `Unstaffed (${pct}%) · Hire ${roleLabel}`
+              : `Understaffed (${pct}%) · Need ${requiredStaffCount} ${roleLabel}`
+            : status === 'boosted'
+              ? `★ Boosted (${pct}%)`
+              : `Staffed (${pct}%)`;
+
+      result[r.id] = {
+        roomId: r.id,
+        status,
+        multiplier,
+        rawCapacity: rawCap,
+        effectiveCapacity: Math.round(rawCap * multiplier),
+        requiredStaffCount,
+        coveringStaffCount: Math.round(coveringStaffCount * 10) / 10,
+        primaryRole,
+        label,
+      };
+    }
+
+    return result;
+  }
+
   getServiceCapacity(): { food: number; fun: number; utility: number; medical: number } {
+    const staffing = this.computeRoomStaffingMap();
     let food = 0;
     let fun = 0;
     let utility = 0;
@@ -187,7 +318,7 @@ export class GameSim {
     for (const r of this.rooms) {
       if (r.broken) continue;
       const def = ROOM_CATALOG[r.typeId];
-      const cap = r.cells.length * def.servePerCell;
+      const cap = staffing[r.id]?.effectiveCapacity ?? r.cells.length * def.servePerCell;
       if (def.category === 'food') food += cap;
       else if (def.category === 'fun') fun += cap;
       else if (def.category === 'utility') utility += cap;
@@ -330,18 +461,31 @@ export class GameSim {
       avgSpendMult = spendSum / routePorts.length;
     }
 
+    const staffing = this.computeRoomStaffingMap();
     const legSec = this.getCurrentLegDurationSec();
     const totalSec = legSec * legs;
     let estOnboardSpend = 0;
+    const closedNotes: string[] = [];
+    const understaffedNotes: string[] = [];
+
     if (estPassengers > 0) {
       for (const room of this.rooms) {
         const def = ROOM_CATALOG[room.typeId];
+        const stInfo = staffing[room.id];
+        const staffMult = stInfo?.multiplier ?? 1;
+        if (stInfo?.status === 'closed') {
+          closedNotes.push(`Room ${room.code} (${def.shortLabel}) CLOSED — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'janitor'].label}!`);
+          continue;
+        }
+        if (stInfo?.status === 'understaffed' && def.spendPerGuest > 0) {
+          understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'busboy'].label} for full $!`);
+        }
         if (def.spendPerGuest <= 0) continue;
         const served =
           def.countMode === 'per_cell'
-            ? Math.min(estPassengers, room.cells.length * def.servePerCell)
+            ? Math.min(estPassengers, Math.round(room.cells.length * def.servePerCell * staffMult))
             : Math.min(estPassengers, def.capacity);
-        estOnboardSpend += (def.spendPerGuest * served * avgSpendMult * 0.9 * totalSec) / 26;
+        estOnboardSpend += (def.spendPerGuest * served * avgSpendMult * 0.9 * Math.min(1.45, Math.max(0.35, staffMult)) * totalSec) / 26;
       }
     }
     estOnboardSpend = Math.round(estOnboardSpend);
@@ -368,11 +512,12 @@ export class GameSim {
         `Room ${hallway.disconnectedRoomCodes.join(', ')} blocked from Gangway — leave an open Hallway or doorway gap!`
       );
     }
+    if (closedNotes.length > 0) warnings.push(closedNotes[0]);
     if (cap > 0 && sc.food < estPassengers) {
       warnings.push(
         sc.food === 0
-          ? 'No Food Area built — guests will starve & leave terrible reviews!'
-          : `Food serves ${sc.food} of ${estPassengers} guests — expand your Food zone.`
+          ? 'No open Food Area — zone or staff Food so guests don’t starve!'
+          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Busboy/Chef.`
       );
     }
     if (cap > 0 && sc.utility < estPassengers) {
@@ -382,6 +527,7 @@ export class GameSim {
           : `Heads serve ${sc.utility} of ${estPassengers} guests — add toilet tiles.`
       );
     }
+    if (understaffedNotes.length > 0 && warnings.length < 3) warnings.push(understaffedNotes[0]);
     if (cap > 0 && sc.fun === 0) {
       warnings.push('No Entertainment yet — add a Slot Floor for extra onboard spend!');
     }
@@ -729,6 +875,7 @@ export class GameSim {
       progressionTier: this.getProgressionTier(),
       nextStarRep: this.getNextStarRep(),
       hallwayReport: this.getHallwayReport(),
+      roomStaffing: this.computeRoomStaffingMap(),
       projectedPL: this.getProjectedVoyagePL(),
       vesselClassId: this.vesselClassId,
       shipClassName: vessel.name,
@@ -1341,6 +1488,7 @@ export class GameSim {
     this.staff.push(member);
     this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerLeg}/leg).`, 'good');
     this.checkMilestones();
+    this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
   }
@@ -1350,6 +1498,7 @@ export class GameSim {
     if (idx === -1) return;
     const [removed] = this.staff.splice(idx, 1);
     this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
+    this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
 
@@ -1383,6 +1532,7 @@ export class GameSim {
       `Smart Manager ${this.smartManagerEnabled ? 'ENABLED — auto-dispatching unassigned crew' : 'PAUSED — full manual control'}.`,
       'info'
     );
+    this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
 
@@ -1716,16 +1866,19 @@ export class GameSim {
       }
     }
 
-    // Onboard room revenue: service zones earn based on how many passengers their cell area can actually serve!
+    // Onboard room revenue: scales by BOTH cell footprint AND real staffing coverage (CLOSED rooms earn $0!)
+    const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
       if (def.spendPerGuest <= 0 || room.broken) continue;
+      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
       const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
       const servedGuests =
         def.countMode === 'per_cell'
-          ? Math.min(this.passengers, room.cells.length * def.servePerCell)
+          ? Math.min(this.passengers, Math.round(room.cells.length * def.servePerCell * staffMult))
           : Math.min(this.passengers, def.capacity);
-      const rev = (def.spendPerGuest * servedGuests * portSpendMult * cleanFactor * dt) / 26;
+      const rev = (def.spendPerGuest * servedGuests * portSpendMult * cleanFactor * Math.min(1.45, Math.max(0.35, staffMult)) * dt) / 26;
       this.funds += rev;
       this.voyageOnboardRev += rev;
     }
@@ -1779,6 +1932,7 @@ export class GameSim {
     let utilServe = 0;
     let medServe = 0;
 
+    const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
       cleanSum += room.cleanliness;
@@ -1786,7 +1940,8 @@ export class GameSim {
         brokenCount += 1;
         continue;
       }
-      const eff = 0.45 + (room.cleanliness / 100) * 0.55;
+      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
       const areaCap = room.cells.length * def.servePerCell * eff;
       if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
       if (def.category === 'fun') funServe += areaCap;
@@ -1794,7 +1949,7 @@ export class GameSim {
       if (room.typeId === 'medbay') medServe += areaCap;
       // Extra cells in a Cabin grant a comfort bonus (even though headcount stays fixed per room!)
       const comfortExtra = def.countMode === 'per_room' && room.cells.length >= def.minCells ? 0.35 : 0;
-      happyBonus += (def.happinessBonus + comfortExtra) * eff;
+      happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
     }
 
     const avgClean = this.rooms.length > 0 ? cleanSum / this.rooms.length : 100;
@@ -1970,20 +2125,35 @@ export class GameSim {
               ? 'C'
               : 'D';
 
-    // Captain's Diagnostics — explain WHY the ship floated or sank!
+    // Captain's Diagnostics — explain WHY the ship floated or sank (including Staffing bottlenecks!)
     const diagnosis: string[] = [];
     const sc = this.getServiceCapacity();
+    const staffing = this.computeRoomStaffingMap();
+    const closedRooms = this.rooms.filter((r) => staffing[r.id]?.status === 'closed');
+    const understaffedRooms = this.rooms.filter((r) => staffing[r.id]?.status === 'understaffed');
+
     if (netProfit >= 0) {
       diagnosis.push(`✅ Ship FLOATED with +$${netProfit.toLocaleString()} net profit from ${this.passengers} paying guest(s).`);
     } else {
       diagnosis.push(`❌ Ship SANK by -$${Math.abs(netProfit).toLocaleString()} — build more Passenger Cabins so ticket fares beat $${portFees} port fees + upkeep!`);
     }
+    if (closedRooms.length > 0) {
+      const r0 = closedRooms[0];
+      const st = staffing[r0.id];
+      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'janitor'].label;
+      diagnosis.push(`❌ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].name}) was CLOSED & earned $0 — hire a ${roleName} in 👷 Crew!`);
+    } else if (understaffedRooms.length > 0) {
+      const r0 = understaffedRooms[0];
+      const st = staffing[r0.id];
+      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'busboy'].label;
+      diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% unstaffed — hire a ${roleName} for full capacity & spend!`);
+    }
     if (sc.food === 0) {
-      diagnosis.push('⚠ No Food Area onboard — zone a Hotdog Shack to feed guests & boost onboard spend.');
+      diagnosis.push('⚠ No open Food Area onboard — zone & staff Food to feed guests & boost onboard spend.');
     } else if (sc.food < this.passengers) {
-      diagnosis.push(`⚠ Food capacity (${sc.food}) fell short of ${this.passengers} guests — drag-expand your Food zone.`);
+      diagnosis.push(`⚠ Staffed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Busboy/Chef.`);
     } else {
-      diagnosis.push(`✅ Food capacity (${sc.food}) easily served all ${this.passengers} guests.`);
+      diagnosis.push(`✅ Staffed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
     }
     if (sc.utility === 0) {
       diagnosis.push('⚠ No Ship Head (Toilet) — health dropped! Zone a Restroom before your next voyage.');

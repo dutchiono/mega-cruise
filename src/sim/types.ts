@@ -49,6 +49,19 @@ export interface HallwayReport {
   hallwayTileCount: number;
 }
 
+export interface RoomStaffingInfo {
+  roomId: string;
+  status: 'closed' | 'understaffed' | 'staffed' | 'boosted';
+  /** Effective guest throughput & revenue multiplier (0 = closed, 1 = full staffed, up to 1.45 boosted). */
+  multiplier: number;
+  rawCapacity: number;
+  effectiveCapacity: number;
+  requiredStaffCount: number;
+  coveringStaffCount: number;
+  primaryRole?: StaffRole;
+  label: string;
+}
+
 export interface ProjectedVoyagePL {
   estPassengers: number;
   estTickets: number;
@@ -204,6 +217,14 @@ export interface RoomDef {
   upgradeOnly?: boolean;
   /** Preferred staff role that boosts or services this room. */
   preferredRole?: StaffRole;
+  /** Roles able to staff/operate this zone. */
+  operatingRoles?: StaffRole[];
+  /** Throughput & revenue multiplier when unstaffed (0 = CLOSED until staffed!). */
+  unstaffedMultiplier?: number;
+  /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
+  cellsPerStaff?: number;
+  /** Optional bonus combo role (e.g. Waiter alongside Chef in Michelin Restaurant). */
+  comboRole?: StaffRole;
   description: string;
   /** Preview of chaos unlocked when you build this place. */
   chaosHint: string;
@@ -416,6 +437,7 @@ export interface SimSnapshot {
   progressionTier: ProgressionTier;
   nextStarRep: number | null;
   hallwayReport: HallwayReport;
+  roomStaffing: Record<string, RoomStaffingInfo>;
   projectedPL: ProjectedVoyagePL;
   vesselClassId: VesselClassId;
   shipClassName: string;

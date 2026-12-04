@@ -42,15 +42,14 @@ export function MegaCruiseApp() {
       <header id="topbar">
         <div className="top-cluster">
           <span className="brand-title">MEGA CRUISE</span>
-          <button
-            type="button"
-            className="top-menu-btn gold-tint"
-            id="top-btn-shipyard"
-            title="Open Shipyard: Hull Limits & Vessel Upgrades"
+          <span
+            id="top-ship-class"
+            className="phase-pill"
+            style={{ background: '#17283b', border: '1px solid #35506d', color: '#ffd54f' }}
+            title="Your current Vessel Class & Star Rating"
           >
-            <span id="top-ship-class">★ Coastal Bucket</span>
-            <span className="caret">▾</span>
-          </button>
+            ★ Coastal Bucket
+          </span>
           <button
             type="button"
             className="top-menu-btn cash-tint"
