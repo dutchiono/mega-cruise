@@ -6,17 +6,18 @@ import {
   GAME_CONFIG,
   TILE_HEIGHT,
 } from '@/config/game.config';
+import { ROOM_COLORS, ROOM_LABELS, ROOM_TYPES, RoomType } from '@/config/rooms';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
 import { isoToScreen } from '@/utils/isometric';
 
-type ToolMode = 'select' | 'wall';
+type ToolMode = 'select' | 'wall' | 'room';
 
 /**
  * Playable multi-deck scaffold: diamond floor, extruded walls, hover/select,
- * pan/zoom, and Z-level deck switching with shared footprint.
+ * pan/zoom, Z-level decks, and two-click room designation.
  */
 export class ShipDeckScene extends Phaser.Scene {
   private deckManager!: DeckManager;
@@ -34,10 +35,16 @@ export class ShipDeckScene extends Phaser.Scene {
   private selectedCell: { x: number; y: number } | null = null;
 
   private toolMode: ToolMode = 'select';
+  private activeRoomType: RoomType | null = null;
+
   /** First click of two-click wall placement; null when idle. */
   private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
   /** Last valid cell used as the orthogonal wall-line end while placing. */
   private wallPreviewEnd: { x: number; y: number } | null = null;
+
+  /** First click of two-click room placement. */
+  private roomStart: { x: number; y: number } | null = null;
+  private roomPreviewEnd: { x: number; y: number } | null = null;
 
   private domAbort: AbortController | null = null;
 
@@ -186,6 +193,11 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
+    if (this.toolMode === 'room' && this.activeRoomType) {
+      this.drawRoomGhost();
+      return;
+    }
+
     if (this.hoveredCell) {
       GridInteraction.fillCellHighlight(
         this.hoveredCell.x,
@@ -209,6 +221,71 @@ export class ShipDeckScene extends Phaser.Scene {
     }
   }
 
+  private drawRoomGhost(): void {
+    if (!this.activeRoomType) return;
+
+    const start = this.roomStart;
+    const end = this.roomPreviewEnd ?? this.hoveredCell;
+    if (!start || !end) {
+      if (this.hoveredCell) {
+        GridInteraction.fillCellHighlight(
+          this.hoveredCell.x,
+          this.hoveredCell.y,
+          this.hoverGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          ROOM_COLORS[this.activeRoomType],
+          0.28
+        );
+        GridInteraction.drawCellHighlight(
+          this.hoveredCell.x,
+          this.hoveredCell.y,
+          this.hoverGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          ROOM_COLORS[this.activeRoomType],
+          0.9,
+          2
+        );
+      }
+      return;
+    }
+
+    const rect = DeckManager.normalizeRect(start, end);
+    const valid = this.deckManager.validateRoomRect(rect).ok;
+    const fill = valid ? ROOM_COLORS[this.activeRoomType] : 0xe57373;
+    const fillAlpha = valid ? 0.32 : 0.4;
+    const stroke = valid ? ROOM_COLORS[this.activeRoomType] : 0xff5252;
+
+    for (let x = rect.x0; x <= rect.x1; x++) {
+      for (let y = rect.y0; y <= rect.y1; y++) {
+        GridInteraction.fillCellHighlight(
+          x,
+          y,
+          this.hoverGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          fill,
+          fillAlpha
+        );
+      }
+    }
+    for (let x = rect.x0; x <= rect.x1; x++) {
+      for (let y = rect.y0; y <= rect.y1; y++) {
+        GridInteraction.drawCellHighlight(
+          x,
+          y,
+          this.hoverGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          stroke,
+          0.95,
+          valid ? 2 : 2.5
+        );
+      }
+    }
+  }
+
   private getWallPreviewSegments(): { x: number; y: number; edge: WallEdge }[] {
     if (!this.wallStart || !this.wallPreviewEnd) return [];
     return DeckManager.orthogonalWallLine(
@@ -222,7 +299,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
     if (pointer.rightButtonDown()) {
-      if (this.wallStart) this.cancelWallPlacement();
+      this.cancelInProgressPlacement();
       return;
     }
     if (!pointer.leftButtonDown()) return;
@@ -231,6 +308,11 @@ export class ShipDeckScene extends Phaser.Scene {
 
     if (this.toolMode === 'wall') {
       this.handleWallClick();
+      return;
+    }
+
+    if (this.toolMode === 'room') {
+      this.handleRoomClick();
       return;
     }
 
@@ -247,8 +329,21 @@ export class ShipDeckScene extends Phaser.Scene {
   };
 
   private readonly onEscape = (): void => {
-    if (this.wallStart) this.cancelWallPlacement();
+    this.cancelInProgressPlacement();
   };
+
+  private cancelInProgressPlacement(): void {
+    const hadWall = !!this.wallStart;
+    const hadRoom = !!this.roomStart;
+    this.wallStart = null;
+    this.wallPreviewEnd = null;
+    this.roomStart = null;
+    this.roomPreviewEnd = null;
+    if (hadWall || hadRoom) {
+      this.redrawHover();
+      this.syncHud();
+    }
+  }
 
   private handleWallClick(): void {
     if (!this.wallStart) {
@@ -280,11 +375,33 @@ export class ShipDeckScene extends Phaser.Scene {
     this.syncHud();
   }
 
-  private cancelWallPlacement(): void {
-    if (!this.wallStart) return;
-    this.wallStart = null;
-    this.wallPreviewEnd = null;
-    this.redrawHover();
+  private handleRoomClick(): void {
+    if (!this.activeRoomType) return;
+
+    if (!this.roomStart) {
+      if (!this.hoveredCell) return;
+      this.roomStart = { ...this.hoveredCell };
+      this.roomPreviewEnd = { ...this.hoveredCell };
+      this.redrawHover();
+      this.syncHud();
+      return;
+    }
+
+    const end = this.roomPreviewEnd ?? this.hoveredCell;
+    if (!end) return;
+
+    const rect = DeckManager.normalizeRect(this.roomStart, end);
+    if (!this.deckManager.validateRoomRect(rect).ok) {
+      // Invalid ghost: ignore confirm; keep placement in progress.
+      this.redrawHover();
+      this.syncHud();
+      return;
+    }
+
+    this.deckManager.designateRoom(rect, this.activeRoomType);
+    this.roomStart = null;
+    this.roomPreviewEnd = null;
+    this.redraw();
     this.syncHud();
   }
 
@@ -330,7 +447,6 @@ export class ShipDeckScene extends Phaser.Scene {
       }
 
       if (this.wallStart) {
-        // Preview end uses cell position only; orientation stays locked to wallStart.
         if (
           !this.wallPreviewEnd ||
           this.wallPreviewEnd.x !== cell.x ||
@@ -346,10 +462,22 @@ export class ShipDeckScene extends Phaser.Scene {
     }
 
     this.hoveredEdge = null;
-    if (!this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y) {
-      this.hoveredCell = cell;
-      this.redrawHover();
+    let dirty =
+      !this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y;
+    this.hoveredCell = cell;
+
+    if (this.toolMode === 'room' && this.roomStart) {
+      if (
+        !this.roomPreviewEnd ||
+        this.roomPreviewEnd.x !== cell.x ||
+        this.roomPreviewEnd.y !== cell.y
+      ) {
+        this.roomPreviewEnd = { x: cell.x, y: cell.y };
+        dirty = true;
+      }
     }
+
+    if (dirty) this.redrawHover();
   }
 
   private wireDomUi(): void {
@@ -363,29 +491,32 @@ export class ShipDeckScene extends Phaser.Scene {
 
     on('deck-up', 'click', () => {
       this.deckManager.deckUp();
-      this.cancelWallPlacement();
+      this.cancelInProgressPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
     });
     on('deck-down', 'click', () => {
       this.deckManager.deckDown();
-      this.cancelWallPlacement();
+      this.cancelInProgressPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
     });
     on('add-deck', 'click', () => {
-      // New decks always inherit the shared footprint.
       const z = this.deckManager.addDeck();
       this.deckManager.setActiveDeck(z);
-      this.cancelWallPlacement();
+      this.cancelInProgressPlacement();
       this.clearSelectionHover();
       this.redraw();
       this.syncHud();
     });
     on('tool-select', 'click', () => this.setTool('select'));
     on('tool-wall', 'click', () => this.setTool('wall'));
+
+    for (const type of ROOM_TYPES) {
+      on(`tool-room-${type}`, 'click', () => this.setRoomTool(type));
+    }
 
     on('resize-apply', 'click', () => {
       const wInput = document.getElementById('footprint-w') as HTMLInputElement | null;
@@ -396,7 +527,7 @@ export class ShipDeckScene extends Phaser.Scene {
       try {
         this.deckManager.resizeFootprint(w, h);
         this.centerGrid();
-        this.cancelWallPlacement();
+        this.cancelInProgressPlacement();
         this.clearSelectionHover();
         this.redraw();
         this.syncHud();
@@ -413,14 +544,34 @@ export class ShipDeckScene extends Phaser.Scene {
     });
   }
 
-  private setTool(mode: ToolMode): void {
+  private setTool(mode: 'select' | 'wall'): void {
     this.toolMode = mode;
-    this.cancelWallPlacement();
+    this.activeRoomType = null;
+    this.cancelInProgressPlacement();
     this.hoveredEdge = null;
-    document.getElementById('tool-select')?.classList.toggle('active', mode === 'select');
-    document.getElementById('tool-wall')?.classList.toggle('active', mode === 'wall');
+    this.syncToolButtons();
     this.redrawHover();
     this.syncHud();
+  }
+
+  private setRoomTool(type: RoomType): void {
+    this.toolMode = 'room';
+    this.activeRoomType = type;
+    this.cancelInProgressPlacement();
+    this.hoveredEdge = null;
+    this.syncToolButtons();
+    this.redrawHover();
+    this.syncHud();
+  }
+
+  private syncToolButtons(): void {
+    document.getElementById('tool-select')?.classList.toggle('active', this.toolMode === 'select');
+    document.getElementById('tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
+    for (const type of ROOM_TYPES) {
+      document
+        .getElementById(`tool-room-${type}`)
+        ?.classList.toggle('active', this.toolMode === 'room' && this.activeRoomType === type);
+    }
   }
 
   private clearSelectionHover(): void {
@@ -447,9 +598,13 @@ export class ShipDeckScene extends Phaser.Scene {
 
     const sel = document.getElementById('selection-label');
     if (sel) {
-      sel.textContent = this.selectedCell
-        ? `Selected (${this.selectedCell.x}, ${this.selectedCell.y}, z=${z})`
-        : 'No cell selected';
+      if (this.selectedCell) {
+        const room = this.deckManager.getRoomType(this.selectedCell.x, this.selectedCell.y);
+        const roomBit = room ? ` · ${ROOM_LABELS[room]}` : '';
+        sel.textContent = `Selected (${this.selectedCell.x}, ${this.selectedCell.y}, z=${z})${roomBit}`;
+      } else {
+        sel.textContent = 'No cell selected';
+      }
     }
 
     const tip = document.getElementById('tool-tip');
@@ -458,6 +613,11 @@ export class ShipDeckScene extends Phaser.Scene {
         tip.textContent = this.wallStart
           ? 'Wall tool: move for a straight preview, click to place. Esc / right-click cancels.'
           : 'Wall tool: click an edge to start, then click again to place a straight wall.';
+      } else if (this.toolMode === 'room' && this.activeRoomType) {
+        const label = ROOM_LABELS[this.activeRoomType];
+        tip.textContent = this.roomStart
+          ? `${label}: size the rectangle, click to confirm (red = blocked). Esc / right-click cancels.`
+          : `${label}: click a start cell, then click again to place the room.`;
       } else {
         tip.textContent = 'Select tool: click a cell. Right-drag pans · wheel zooms.';
       }

@@ -99,6 +99,29 @@
       color: #fff;
     }
 
+    .room-swatch {
+      display: inline-block;
+      width: 0.7rem;
+      height: 0.7rem;
+      border-radius: 2px;
+      margin-right: 0.35rem;
+      vertical-align: -0.05rem;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .legend {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .legend span {
+      display: flex;
+      align-items: center;
+    }
+
     .stat {
       font-size: 0.92rem;
     }
@@ -191,10 +214,28 @@
       </section>
 
       <section>
+        <h2>Rooms</h2>
+        <div class="row">
+          <button type="button" id="tool-room-passenger"><span class="room-swatch" style="background:#4a7fd4"></span>Passenger cabin</button>
+          <button type="button" id="tool-room-staff"><span class="room-swatch" style="background:#c49a3c"></span>Staff cabin</button>
+          <button type="button" id="tool-room-food"><span class="room-swatch" style="background:#4caf7a"></span>Food</button>
+          <button type="button" id="tool-room-entertainment"><span class="room-swatch" style="background:#c45a9a"></span>Entertainment</button>
+        </div>
+        <div class="legend">
+          <span><span class="room-swatch" style="background:#4a7fd4"></span>Passenger</span>
+          <span><span class="room-swatch" style="background:#c49a3c"></span>Staff</span>
+          <span><span class="room-swatch" style="background:#4caf7a"></span>Food</span>
+          <span><span class="room-swatch" style="background:#c45a9a"></span>Entertainment</span>
+          <span><span class="room-swatch" style="background:#e57373"></span>Invalid ghost</span>
+        </div>
+        <p class="hint">Two-click rectangle. Red ghost = interior wall or overlaps another room.</p>
+      </section>
+
+      <section>
         <h2>Controls</h2>
         <p class="hint">
-          Left click — select / two-click wall<br />
-          Esc or right-click — cancel wall<br />
+          Left click — select / wall / room<br />
+          Esc or right-click — cancel ghost<br />
           Right drag — pan<br />
           Wheel — zoom (0.5–2.0)
         </p>
