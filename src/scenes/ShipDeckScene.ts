@@ -86,6 +86,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redraw();
 
     this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
+    // Start zoomed in nicely on the small 6x4 starter Coastal Bucket
+    this.cameras.main.setZoom(1.35);
     this.input.mouse?.disableContextMenu();
 
     this.cameraController = new CameraController(
@@ -169,8 +171,12 @@ export class ShipDeckScene extends Phaser.Scene {
         } else if (key === 'escape') {
           if (this.wallStart) {
             this.cancelWallPlacement();
+          } else if (this.hud.closeMenus()) {
+            // Closed open top/bottom submenu drawer
           } else {
             this.toolMode = 'select';
+            this.zoneDragStart = null;
+            this.zoneDragEnd = null;
             this.hud.setToolState('select');
             this.redrawHover();
           }
@@ -275,7 +281,9 @@ export class ShipDeckScene extends Phaser.Scene {
         ? '! CLOG'
         : assignedFirst
           ? `★ ${assignedFirst}`
-          : `${def.shortLabel} (${capTag})`;
+          : room.cells.length === 1
+            ? def.shortLabel
+            : `${def.shortLabel} (${capTag})`;
       const content = `${room.code}\n${line2}`;
       const color = room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
 
