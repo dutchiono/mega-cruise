@@ -10,7 +10,7 @@ import {
 } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { OverlayMode, RoomTypeId } from '@/sim/types';
+import { OverlayMode, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
@@ -664,8 +664,37 @@ export class ShipDeckScene extends Phaser.Scene {
       }
     }
 
-    // Reuse pooled Phaser.Text objects — centered across each multi-cell zone
+    // Reuse pooled Phaser.Text objects — default code-only; details on Select hover/select
+    this.syncRoomOverlayLabels(roomsOnDeck, snap, manualByRoomId, disconnectedSet);
+  }
+
+  /** Room ids under the Select cursor / selection (for detail overlays). */
+  private getSelectFocusRoomIds(z: number): Set<string> {
+    const ids = new Set<string>();
+    const add = (cell: { x: number; y: number } | null) => {
+      if (!cell) return;
+      const room = this.sim.getRoomAt(cell.x, cell.y, z);
+      if (room) ids.add(room.id);
+    };
+    add(this.selectedCell);
+    if (this.toolMode === 'select') add(this.hoveredCell);
+    return ids;
+  }
+
+  /**
+   * Default: room code only. On Select hover/select: assigned crew, bunks, understaffed %, etc.
+   * Crew Cabins never show redundant "CREW (N crew)".
+   */
+  private syncRoomOverlayLabels(
+    roomsOnDeck: RoomInstance[],
+    snap: SimSnapshot,
+    manualByRoomId: Map<string, string>,
+    disconnectedSet: Set<string>
+  ): void {
+    const z = this.deckManager.getActiveDeck();
+    const focusIds = this.getSelectFocusRoomIds(z);
     const visibleIds = new Set<string>();
+
     for (const room of roomsOnDeck) {
       visibleIds.add(room.id);
       const def = ROOM_CATALOG[room.typeId];
@@ -679,35 +708,48 @@ export class ShipDeckScene extends Phaser.Scene {
       const n = Math.max(1, room.cells.length);
       const tx = Math.round(sumX / n + this.gridOffsetX);
       const ty = Math.round(sumY / n + this.gridOffsetY - 2);
+      const showDetail = focusIds.has(room.id);
       const assignedFirst = manualByRoomId.get(room.id);
       const isDisconnected = disconnectedSet.has(room.id);
       const stInfo = snap.roomStaffing[room.id];
       const bunks = staffBunksForRoom(room.typeId, room.cells.length);
-      const capTag =
-        bunks > 0
-          ? `${bunks}crew`
-          : def.countMode === 'per_room'
-            ? `${def.capacity}p`
-            : `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`;
-      const closedTag =
-        stInfo?.status === 'closed'
-          ? `⛔ NO ${(stInfo.primaryRole ?? 'CREW').toUpperCase()}`
-          : null;
-      const line2 = isDisconnected
-        ? '⚠ NO HALL'
-        : room.broken
-          ? '! CLOG'
-          : closedTag
-            ? closedTag
-            : assignedFirst
-              ? `★ ${assignedFirst}`
-              : stInfo?.status === 'understaffed'
-                ? `${def.shortLabel} ${Math.round(stInfo.multiplier * 100)}%`
-                : room.cells.length === 1
-                  ? def.shortLabel
-                  : `${def.shortLabel} (${capTag})`;
-      const content = `${room.code}\n${line2}`;
-      const color = isDisconnected || closedTag ? '#ff8a80' : room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
+      const isCrewHousing = bunks > 0;
+
+      let detail = '';
+      if (showDetail) {
+        if (isDisconnected) {
+          detail = '⚠ NO HALL';
+        } else if (room.broken) {
+          detail = '! CLOG';
+        } else if (stInfo?.status === 'closed') {
+          detail = `⛔ NO ${(stInfo.primaryRole ?? 'CREW').toUpperCase()}`;
+        } else {
+          const parts: string[] = [];
+          if (assignedFirst) parts.push(`★ ${assignedFirst}`);
+          if (isCrewHousing) {
+            parts.push(`+${bunks} bunk${bunks === 1 ? '' : 's'}`);
+          } else if (stInfo?.status === 'understaffed') {
+            parts.push(`${Math.round(stInfo.multiplier * 100)}%`);
+          } else if (def.countMode === 'per_room') {
+            parts.push(`+${def.capacity}p`);
+          } else {
+            parts.push(
+              `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`
+            );
+          }
+          detail = parts.join(' · ');
+        }
+      }
+
+      const content = detail ? `${room.code}\n${detail}` : `${room.code}`;
+      const color =
+        isDisconnected || stInfo?.status === 'closed'
+          ? '#ff8a80'
+          : room.broken
+            ? '#ffebee'
+            : assignedFirst && showDetail
+              ? '#fff8c4'
+              : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {
@@ -785,10 +827,33 @@ export class ShipDeckScene extends Phaser.Scene {
       0.95,
       2.5
     );
+    this.refreshRoomLabelFocus();
+  }
+
+  /** Re-apply code-only vs detail labels when Select hover/selection changes. */
+  private refreshRoomLabelFocus(): void {
+    const z = this.deckManager.getActiveDeck();
+    const snap = this.sim.getSnapshot();
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
+    const manualByRoomId = new Map<string, string>();
+    for (const s of snap.staff) {
+      const ids =
+        s.role === 'housekeeping' && s.assignedRoomIds?.length
+          ? s.assignedRoomIds
+          : s.assignedRoomId
+            ? [s.assignedRoomId]
+            : [];
+      for (const id of ids) {
+        if (!manualByRoomId.has(id)) manualByRoomId.set(id, s.name.split(' ')[0]);
+      }
+    }
+    const disconnectedSet = new Set(snap.hallwayReport.disconnectedRoomIds);
+    this.syncRoomOverlayLabels(roomsOnDeck, snap, manualByRoomId, disconnectedSet);
   }
 
   private redrawHover(): void {
     this.hoverGraphics.clear();
+    if (this.toolMode === 'select') this.refreshRoomLabelFocus();
     if (this.toolMode === 'wall') {
       const preview = this.getWallPreviewSegments();
       if (preview.length > 0) {
@@ -1373,5 +1438,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.zoneDragStart = null;
     this.zoneDragEnd = null;
     this.cancelDemolishDrag();
+    this.refreshRoomLabelFocus();
   }
 }
