@@ -388,7 +388,7 @@ export class SimHud {
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
     if (demBtn) {
       demBtn.classList.toggle('active', this.toolMode === 'demolish');
-      demBtn.disabled = snap.phase !== 'drydock';
+      demBtn.disabled = false;
     }
 
     document.querySelectorAll<HTMLElement>('[data-bottom-menu]').forEach((btn) => {
@@ -440,10 +440,10 @@ export class SimHud {
         );
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Wall Tool — click edge start & end for straight wall · Right-click or Esc cancels');
+        this.setTextCached('active-tool-pill', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Clear Tool — click any room tile to shrink or salvage (50% refund) · Esc to finish');
+        this.setTextCached('active-tool-pill', 'Clear Tool — click any red-highlighted wall edge to delete wall, or click a room tile to remove · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }

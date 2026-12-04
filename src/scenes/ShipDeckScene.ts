@@ -9,7 +9,7 @@ import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
-import { isoToScreen } from '@/utils/isometric';
+import { getIsometricTilePoints, isoToScreen } from '@/utils/isometric';
 
 /**
  * Playable isometric multi-deck cruise scene:
@@ -476,6 +476,30 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
+    if (this.toolMode === 'demolish' && this.hoveredEdge) {
+      DeckRenderer.drawWallOnEdge(
+        this.hoverGraphics,
+        this.hoveredEdge.x,
+        this.hoveredEdge.y,
+        this.hoveredEdge.edge,
+        this.gridOffsetX,
+        this.gridOffsetY,
+        { ghost: true }
+      );
+      GridInteraction.drawEdgeHighlight(
+        this.hoveredEdge.x,
+        this.hoveredEdge.y,
+        this.hoveredEdge.edge,
+        this.hoverGraphics,
+        this.gridOffsetX,
+        this.gridOffsetY,
+        0xff5252,
+        1,
+        5
+      );
+      return;
+    }
+
     if (this.hoveredCell) {
       const z = this.deckManager.getActiveDeck();
       const occupied = Boolean(this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z));
@@ -534,6 +558,14 @@ export class ShipDeckScene extends Phaser.Scene {
     const z = this.deckManager.getActiveDeck();
 
     if (this.toolMode === 'wall') {
+      const shiftHeld = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
+      if (shiftHeld && this.hoveredEdge && this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
+        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        this.cancelWallPlacement();
+        this.redrawWalls();
+        this.redrawHover();
+        return;
+      }
       this.handleWallClick();
       return;
     }
@@ -545,10 +577,22 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
-    if (this.toolMode === 'demolish' && this.hoveredCell) {
-      const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
-      if (!res.ok && res.message) this.hud.showToast(res.message, 'err');
-      else this.redrawRooms(true);
+    if (this.toolMode === 'demolish') {
+      if (
+        this.hoveredEdge &&
+        this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)
+      ) {
+        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        this.hoveredEdge = null;
+        this.redrawWalls();
+        this.redrawHover();
+        return;
+      }
+      if (this.hoveredCell) {
+        const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
+        if (!res.ok && res.message) this.hud.showToast(res.message, 'err');
+        else this.redrawRooms(true);
+      }
       return;
     }
 
@@ -690,6 +734,55 @@ export class ShipDeckScene extends Phaser.Scene {
         }
       }
       if (dirty) this.redrawHover();
+      return;
+    }
+
+    if (this.toolMode === 'demolish') {
+      const edge = GridInteraction.getNearestEdge(
+        cell.x,
+        cell.y,
+        pointer,
+        this.cameras.main,
+        this.gridOffsetX,
+        this.gridOffsetY
+      ) as WallEdge;
+      const hasWall = this.deckManager.hasWall(cell.x, cell.y, edge);
+      const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
+      let targetWall = false;
+      if (hasWall) {
+        if (!hasRoom) {
+          targetWall = true;
+        } else {
+          // Near edge prioritizes wall deletion; center of tile targets the room
+          const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+          const pts = getIsometricTilePoints(cell.x, cell.y);
+          const p1 = { x: pts[edge].x + this.gridOffsetX, y: pts[edge].y + this.gridOffsetY };
+          const p2 = { x: pts[(edge + 1) % 4].x + this.gridOffsetX, y: pts[(edge + 1) % 4].y + this.gridOffsetY };
+          const dx = p2.x - p1.x;
+          const dy = p2.y - p1.y;
+          const lenSq = dx * dx + dy * dy || 1;
+          const t = Math.max(0, Math.min(1, ((world.x - p1.x) * dx + (world.y - p1.y) * dy) / lenSq));
+          const dist = Math.hypot(world.x - (p1.x + t * dx), world.y - (p1.y + t * dy));
+          targetWall = dist < 11;
+        }
+      }
+
+      const nextEdge = targetWall ? { x: cell.x, y: cell.y, edge } : null;
+      const edgeChanged =
+        (this.hoveredEdge === null) !== (nextEdge === null) ||
+        (this.hoveredEdge !== null &&
+          nextEdge !== null &&
+          (this.hoveredEdge.x !== nextEdge.x ||
+            this.hoveredEdge.y !== nextEdge.y ||
+            this.hoveredEdge.edge !== nextEdge.edge));
+      const cellChanged =
+        !this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y;
+
+      if (edgeChanged || cellChanged) {
+        this.hoveredEdge = nextEdge;
+        this.hoveredCell = cell;
+        this.redrawHover();
+      }
       return;
     }
 
