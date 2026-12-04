@@ -1353,17 +1353,23 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
   background: rgba(22, 38, 56, 0.96);
 }
 
-/* ── COMPACT DESKTOP FIT FOR 1024x640 (OpenGame Small playtest size) ── */
-@media (max-width: 1220px) {
+/* ── COMPACT DESKTOP FIT FOR 1024x640..1240px (Prevent ANY right-edge clipping!) ── */
+@media (max-width: 1260px) {
   .bs-columns { grid-template-columns: 1fr; }
-  #topbar { padding: 0 8px; gap: 6px; height: 48px; }
-  .brand-title { font-size: 0.85rem; }
-  .top-menu-btn { padding: 3px 7px; font-size: 0.71rem; }
-  .need-chip { width: 52px; }
-  .phase-pill { font-size: 0.69rem; padding: 3px 6px; }
-  #btn-sail, #btn-return-now { font-size: 0.74rem; padding: 5px 9px; }
-  .left-rail { width: 214px; top: 54px; bottom: 68px; }
-  .voyage-tracker { top: 54px; min-width: 240px; }
+  #topbar { padding: 0 8px; gap: 5px; height: 48px; }
+  .brand-title { font-size: 0.82rem; }
+  .top-cluster { gap: 4px; }
+  .top-menu-btn { padding: 3px 6px; font-size: 0.7rem; }
+  .need-chip { width: 46px; }
+  .need-head { font-size: 0.56rem; }
+  .pax-pill { display: none; }
+  .phase-pill { font-size: 0.68rem; padding: 3px 6px; }
+  #btn-sail, #btn-return-now { font-size: 0.73rem; padding: 5px 8px; }
+  .icon-pill-btn { padding: 3px 5px; font-size: 0.76rem; }
+  .left-rail { width: 212px; top: 54px; bottom: 68px; }
+  .minimap-panel { width: 196px; top: 54px; right: 8px; }
+  .room-inspector { width: 196px; top: 274px; right: 8px; }
+  .voyage-tracker { top: 54px; min-width: 220px; }
   #bottom-dock { height: 52px; gap: 4px; padding: 4px 6px; }
   .dock-btn { min-width: 44px; height: 42px; padding: 2px 4px; }
   .dock-lbl { font-size: 0.6rem; }

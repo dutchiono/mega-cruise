@@ -3,9 +3,9 @@ import { LoanOfferDef, VesselClassDef, VesselClassId } from '@/sim/types';
 export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
   coastal_bucket: {
     id: 'coastal_bucket',
-    name: 'Coastal Bucket',
+    name: 'Starter Boat',
     tier: 1,
-    tagline: 'Roomy 10×6 coastal starter hull — easy to fit out, hits its structural ceiling at 2 decks & 24 berths.',
+    tagline: 'Your first 10×6 cruise boat — room for up to 2 decks & 24 guests before you outgrow it.',
     baseWidth: 10,
     baseHeight: 6,
     baseDecks: 1,
@@ -22,9 +22,9 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
   },
   party_ferry: {
     id: 'party_ferry',
-    name: 'Regional Party Ferry',
+    name: 'Party Cruise Ship',
     tier: 2,
-    tagline: 'Sturdier 12×8 mid-size liner engineered for buffets, blackjack pits, pools & 3 decks.',
+    tagline: 'Mid-size 12×8 ship built for buffets, blackjack tables, Lido pools & up to 3 decks (60 guests).',
     baseWidth: 12,
     baseHeight: 8,
     baseDecks: 2,

@@ -160,6 +160,7 @@ export class SimHud {
     const { signal } = this.abort;
 
     // Top bar management menu buttons
+    document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
     document.getElementById('top-btn-finance')?.addEventListener('click', () => this.toggleTopMenu('finance'), { signal });
     document.getElementById('top-btn-crew')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
     document.getElementById('top-btn-voyage')?.addEventListener('click', () => this.toggleTopMenu('voyage'), { signal });
@@ -337,7 +338,7 @@ export class SimHud {
   }
 
   private renderTopBar(snap: SimSnapshot): void {
-    this.setTextCached('top-ship-class', `${'★'.repeat(snap.stars)} ${snap.shipClassName}`);
+    this.setTextCached('top-ship-class', `🔧 Upgrades (${'★'.repeat(snap.stars)})`);
     this.setTextCached('top-funds', `$${snap.funds.toLocaleString()}`);
     this.setTextCached(
       'top-passengers',
@@ -345,7 +346,7 @@ export class SimHud {
         ? `${snap.passengers}/${snap.capacity} aboard`
         : `${snap.capacity}/${snap.maxCapacity} pax`
     );
-    this.setTextCached('top-rep', `· Rep ${snap.reputation}`);
+    this.setTextCached('top-rep', `· ${snap.stars}★`);
     this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
     const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
     this.setTextCached(
@@ -364,7 +365,10 @@ export class SimHud {
     }
 
     const flagDef = FLAG_CATALOG[snap.activeFlag];
-    const flagText = `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
+    const flagText =
+      snap.activeFlag === 'domestic' && snap.maritimeHeat === 0
+        ? '🚩 Flags'
+        : `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
     this.setTextCached('top-flag-pill', flagText);
 
     const intlPill = document.getElementById('top-intl-pill');
@@ -384,19 +388,20 @@ export class SimHud {
 
     const phaseEl = document.getElementById('top-phase-pill');
     if (phaseEl) {
-      let phaseText = '';
-      let phaseCls = 'phase-pill drydock';
       if (snap.phase === 'drydock') {
-        phaseText = `DRYDOCK`;
-      } else if (snap.phase === 'sailing') {
-        phaseCls = 'phase-pill sailing';
-        phaseText = snap.isPerpetualVoyage ? `∞ Day ${snap.cruiseDay}` : `Day ${snap.cruiseDay}`;
+        phaseEl.style.display = 'none';
       } else {
-        phaseCls = 'phase-pill docked';
-        phaseText = `DOCKED`;
+        phaseEl.style.display = 'inline-flex';
+        const phaseCls = snap.phase === 'sailing' ? 'phase-pill sailing' : 'phase-pill docked';
+        const phaseText =
+          snap.phase === 'sailing'
+            ? snap.isPerpetualVoyage
+              ? `∞ Day ${snap.cruiseDay}`
+              : `Day ${snap.cruiseDay}`
+            : 'DOCKED';
+        this.setTextCached('top-phase-pill', phaseText);
+        if (phaseEl.className !== phaseCls) phaseEl.className = phaseCls;
       }
-      this.setTextCached('top-phase-pill', phaseText);
-      if (phaseEl.className !== phaseCls) phaseEl.className = phaseCls;
     }
 
     const progressWrap = document.getElementById('voyage-progress-wrap');
@@ -605,18 +610,18 @@ export class SimHud {
         <button type="button" class="ready-chip ${hasFood ? 'ok' : ''}" data-open-bottom="food" title="Zone Food Area in Bottom Dock">
           ${hasFood ? '✓' : '○'} Food ${sc.food > 0 ? `(${sc.food})` : ''}
         </button>
-        <button type="button" class="ready-chip ${hasHeads ? 'ok' : ''}" data-open-bottom="ops" title="Zone Ship Heads in Bottom Dock">
-          ${hasHeads ? '✓' : '○'} Heads ${sc.utility > 0 ? `(${sc.utility})` : ''}
+        <button type="button" class="ready-chip ${hasHeads ? 'ok' : ''}" data-open-bottom="ops" title="Zone Restrooms (Toilets) in Utilities">
+          ${hasHeads ? '✓' : '○'} Toilets ${sc.utility > 0 ? `(${sc.utility})` : ''}
         </button>
       </div>`;
 
     const forecastNote = !hallOk
       ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
       : !hasCabins
-        ? `<div class="card-sub">Zone Cabins, Food &amp; Heads from the bottom dock, then click <strong>Set Sail!</strong></div>`
+        ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click <strong>Set Sail!</strong></div>`
         : pl.warnings.length > 0
           ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>`
-          : `<div class="card-sub" style="color:#6bcf8e;">Ready to sail — projected to float!</div>`;
+          : `<div class="card-sub" style="color:#6bcf8e;">Ready to sail — projected to profit!</div>`;
 
     const forecastHtml = inDrydock
       ? `
@@ -646,7 +651,7 @@ export class SimHud {
         ? Math.min(100, Math.round((snap.reputation / Math.max(1, snap.nextStarRep)) * 100))
         : 100;
 
-    const tierLabels = ['1.Bucket', '2.Ferry', '3.Liner', '4.Mega'];
+    const tierLabels = ['1.Starter', '2.Party', '3.Liner', '4.Mega'];
     const ladderHtml = VESSEL_ORDER.map((id, i) => {
       const cls =
         i < nextIdx - 1 ? 'done' : id === snap.vesselClassId ? 'current' : '';
@@ -661,9 +666,13 @@ export class SimHud {
           const net = Math.max(0, nextV.purchaseCost - v.tradeInValue);
           const reqOk = snap.stars >= nextV.minStars && snap.voyageNumber >= nextV.minVoyages;
           const canBuy = inDrydock && reqOk && snap.funds >= net;
+          const lockReason =
+            snap.voyageNumber < nextV.minVoyages
+              ? `Finish ${nextV.minVoyages} voyage`
+              : `Need ${nextV.minStars}★ rating`;
           return `
             <button type="button" class="primary-btn rail-btn-sm" data-upgrade-vessel="${nextV.id}" ${!canBuy ? 'disabled' : ''}>
-              ${!reqOk ? `Next: ${nextV.name} (${nextV.minStars}★/${nextV.minVoyages}v)` : `Buy ${nextV.name} ($${net.toLocaleString()})`}
+              ${!reqOk ? `Buy ${nextV.name} (${lockReason})` : `Buy ${nextV.name} ($${net.toLocaleString()})`}
             </button>`;
         })()
       : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
@@ -678,24 +687,24 @@ export class SimHud {
 
       <div class="rail-block gold-edge">
         <div class="rail-title">
-          <span>Tier ${snap.progressionTier}/4 · ${'★'.repeat(snap.stars)}</span>
-          <button type="button" class="mini-act" data-open-bottom="unlocks">Roadmap</button>
+          <span>🔧 Ship Upgrades</span>
+          <button type="button" class="mini-act" data-open-top="shipyard">All Upgrades</button>
         </div>
         <div class="mini-bar-row">
-          <span>${snap.nextStarRep !== null ? `Next Star (${snap.stars + 1}★)` : 'Max Star Rating!'}</span>
-          <strong>Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''}</strong>
+          <span><strong>${v.name}</strong> (${'★'.repeat(snap.stars)})</span>
+          <strong>${snap.nextStarRep !== null ? `${snap.stars + 1}★: ${snap.reputation}/${snap.nextStarRep}` : 'MAX ★'}</strong>
         </div>
         <div class="mini-progress"><div style="width:${starPct}%"></div></div>
-        ${nextTier ? `<div class="card-sub">Next Auto-Unlock: <strong>${nextTier.name}</strong> (${nextTier.requirementLabel})</div>` : ''}
         <div class="tier-ladder">${ladderHtml}</div>
-        <div class="mini-bar-row"><span>Hull · Berths</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}p</strong></div>
+        <div class="mini-bar-row"><span>Size · Max Guests</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}</strong></div>
         <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
         <div class="row">
-          <button type="button" class="rail-btn-sm" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>${hullMaxed ? 'Hull Max' : `Widen $${v.widenHullCost}`}</button>
-          <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost}`}</button>
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>${hullMaxed ? 'Hull Max' : `Widen $${v.widenHullCost.toLocaleString()}`}</button>
+          <button type="button" class="rail-btn-sm" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>${decksMaxed ? 'Deck Max' : `+Deck $${v.stampDeckCost.toLocaleString()}`}</button>
         </div>
         ${nextVesselBtn}
-        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Always available if you need cash!">🏦 Quick Loan +$5,000</button>
+        <button type="button" class="rail-btn-sm" data-take-loan="starter_loan" title="Borrow cash anytime to upgrade faster">🏦 Quick Loan +$5,000</button>
+        ${nextTier ? `<div class="card-sub">Next unlock: <strong>${nextTier.name}</strong> (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
       </div>
 
       <div class="rail-block">
@@ -983,7 +992,7 @@ export class SimHud {
       }
     });
     el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
-      this.toggleBottomMenu('unlocks');
+      this.toggleTopMenu('shipyard');
     });
     el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
       this.toggleTopMenu('crew');
@@ -1066,35 +1075,52 @@ export class SimHud {
           })()
         : `<div class="card owned"><div class="card-head"><strong>Flagship Leviathan Commissioned!</strong><span class="pill ok-pill">MAX CLASS</span></div></div>`;
 
+      const tierCards = PROGRESSION_TIERS.map((t) => {
+        const unlocked = snap.progressionTier >= t.tier;
+        const current = snap.progressionTier === t.tier;
+        const itemsHtml = t.unlocks.map((u) => `<li>${unlocked ? '✅' : '🔒'} ${u}</li>`).join('');
+        return `
+          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}">
+            <div class="card-head">
+              <strong>${t.name}</strong>
+              <span class="pill ${unlocked ? 'ok-pill' : 'locked-pill'}">${current ? 'ACTIVE' : unlocked ? 'UNLOCKED' : `TIER ${t.tier}`}</span>
+            </div>
+            <div class="card-meta">${t.requirementLabel}</div>
+            <ul class="tier-unlock-list">${itemsHtml}</ul>
+          </div>`;
+      }).join('');
+
       return `
         <div class="drawer-header">
           <div>
-            <h3>Shipyard · Vessel Hull Limits & Upgrades</h3>
-            <p class="drawer-sub">Expand your current vessel up to its structural cap, then trade it in for a bigger class.</p>
+            <h3>🔧 Ship Upgrades &amp; Star Unlocks · ${v.name} (${'★'.repeat(snap.stars)})</h3>
+            <p class="drawer-sub">1) Expand your hull or buy a bigger ship below · 2) Click any room on your deck to upgrade it Lv 1 → Lv 2 → Lv 3 as you reach higher Tiers!</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
         <div class="submenu-grid wide">
           <div class="card ${snap.hullAtMaxStats ? 'owned' : ''}">
             <div class="card-head">
-              <strong>Current: ${v.name}</strong>
-              ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Class ${v.tier}</span>`}
+              <strong>Current Ship: ${v.name}</strong>
+              ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/4</span>`}
             </div>
             <div class="card-meta">
-              Hull ${snap.hullWidth}×${snap.hullHeight} / ${v.maxWidth}×${v.maxHeight} · Decks ${snap.deckCount}/${v.maxDecks} · Berths ${snap.capacity}/${v.maxCapacity}
+              Deck Size ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
             <div class="card-sub">${v.tagline}</div>
             <div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
-                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${v.widenHullCost})`}
+                ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${v.widenHullCost.toLocaleString()})`}
               </button>
               <button type="button" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>
-                ${decksMaxed ? 'Decks Maxed' : `+Stamp Deck ($${v.stampDeckCost})`}
+                ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${v.stampDeckCost.toLocaleString()})`}
               </button>
             </div>
           </div>
           ${nextCard}
-        </div>`;
+        </div>
+        <div class="sub-section-title">What Unlocks Automatically as You Level Up (No Extra Tech Fees!)</div>
+        <div class="submenu-grid wide">${tierCards}</div>`;
     }
 
     if (menu === 'finance') {
@@ -1545,6 +1571,9 @@ export class SimHud {
     container.querySelector('[data-close-drawer]')?.addEventListener('click', () => this.closeMenus());
     container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
       btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
+    });
+    container.querySelectorAll<HTMLElement>('[data-open-top]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleTopMenu(btn.dataset.openTop as TopMenuId));
     });
 
     container.querySelectorAll<HTMLElement>('[data-build-room]').forEach((btn) => {

@@ -42,22 +42,23 @@ export function MegaCruiseApp() {
       <header id="topbar">
         <div className="top-cluster">
           <span className="brand-title">MEGA CRUISE</span>
-          <span
-            id="top-ship-class"
-            className="phase-pill"
-            style={{ background: '#17283b', border: '1px solid #35506d', color: '#ffd54f' }}
-            title="Your current Vessel Class & Star Rating"
-          >
-            ★ Coastal Bucket
-          </span>
           <button
             type="button"
             className="top-menu-btn cash-tint"
             id="top-btn-finance"
-            title="Finance: Balance Sheet & Maritime Loans"
+            title="Money, Loans & Profit History"
           >
             <span id="top-funds">$10,000</span>
             <span id="top-debt-tag" className="mini-tag" style={{ display: 'none' }} />
+            <span className="caret">▾</span>
+          </button>
+          <button
+            type="button"
+            className="top-menu-btn gold-tint"
+            id="top-btn-shipyard"
+            title="Ship Upgrades: Widen Hull, Add Decks, Buy Bigger Ships & Tier Unlocks"
+          >
+            <span id="top-ship-class">🔧 Ship Upgrades</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -66,7 +67,7 @@ export function MegaCruiseApp() {
             id="top-btn-crew"
             title="Crew: Hire Staff, Station Crew & Smart Manager"
           >
-            <span id="top-crew-pill">👷 0/0</span>
+            <span id="top-crew-pill">👷 Crew 0/0</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -82,13 +83,13 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn"
             id="top-btn-flags"
-            title="Registry: Flags of Convenience & Maritime Heat"
+            title="Ship Flags & International Waters Rules"
           >
-            <span id="top-flag-pill">⚓ HOME</span>
+            <span id="top-flag-pill">🚩 Flags</span>
             <span className="caret">▾</span>
           </button>
           <span className="intl-badge" id="top-intl-pill" style={{ display: 'none' }}>
-            🌊 INTL WATERS
+            🌊 INTL
           </span>
         </div>
 
@@ -247,8 +248,8 @@ export function MegaCruiseApp() {
             <span className="dock-lbl">Fun</span>
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="ops">
-            <span className="dock-ico">🏥</span>
-            <span className="dock-lbl">Ops</span>
+            <span className="dock-ico">🚽</span>
+            <span className="dock-lbl">Utilities</span>
           </button>
         </nav>
 
