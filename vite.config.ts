@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
-import { resolve } from 'path';
+import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig({
   resolve: {
     alias: {
-      '@': resolve(__dirname, './src'),
+      // ESM-safe (@ package.json "type":"module" — no __dirname).
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
   server: {
