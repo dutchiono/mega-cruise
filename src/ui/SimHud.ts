@@ -57,7 +57,7 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   },
   food: {
     title: 'Food Areas (Drag Zone → Upgrade In-Place!)',
-    sub: 'Start with a Hotdog Shack (2 pax/cell), then click the zone to upgrade → Seafood Buffet → Michelin Restaurant!',
+    sub: 'Start with a Snack Bar (2 pax/cell), then click the zone to upgrade → Seafood Buffet → Michelin Restaurant!',
     ids: ['snack'],
   },
   fun: {

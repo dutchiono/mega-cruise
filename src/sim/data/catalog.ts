@@ -23,9 +23,9 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     summary: 'Build your first deck: leave a hallway from the Gangway, add Cabins, Food, Toilets & Slots, and profit on Voyage #1.',
     unlocks: [
       'Passenger Cabin (Lv 1: Single) & Staff Cabin',
-      'Food Area (Lv 1: Hotdog Stand) & Restroom (Toilet)',
+      'Food Area (Lv 1: Snack Bar) & Restroom (Toilet)',
       'Entertainment (Lv 1: Slot Floor)',
-      'Starter Crew: Janitor & Busboy',
+      'Starter Crew: Janitor & Short Order Cook',
       '1-Day Harbor Trip (Bait Bay)',
     ],
   },
@@ -195,8 +195,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
   },
   snack: {
     id: 'snack',
-    name: 'Food Area (Lv 1: Hotdog Shack)',
-    shortLabel: 'DOGS',
+    name: 'Food Area (Lv 1: Snack Bar)',
+    shortLabel: 'SNACK',
     category: 'food',
     cost: 400,
     costPerCell: 200,
@@ -222,7 +222,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     unstaffedMultiplier: 0.65,
     cellsPerStaff: 4,
     description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% unstaffed — hire a Short Order Cook for 100%+ throughput!',
-    chaosHint: 'Starts as Hotdog Shack; upgrades in-place into Buffet & Michelin Restaurant.',
+    chaosHint: 'Starts as Snack Bar; upgrades in-place into Buffet & Michelin Restaurant.',
   },
   toilet: {
     id: 'toilet',
@@ -626,8 +626,8 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 850,
     minVoyages: 1,
     minStars: 1,
-    description: 'Upgrade food beyond the Hotdog Shack: bulk shrimp buffet + Busboy staff role.',
-    unlocksText: 'Room: Seafood Buffet + Busboy Crew + Poop Cruise / Norovirus Chains',
+    description: 'Upgrade food beyond the Snack Bar: bulk shrimp buffet + Short Order Cook staffing.',
+    unlocksText: 'Room: Seafood Buffet + Short Order Cook Crew + Poop Cruise / Norovirus Chains',
   },
   {
     id: 'unlock_restaurant',
@@ -635,7 +635,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 1550,
     minVoyages: 2,
     minStars: 2,
-    description: 'Evolve shipboard dining into a full restaurant staffed by Executive Chefs, Waiters & Busboys.',
+    description: 'Evolve shipboard dining into a full restaurant staffed by Executive Chefs & Waiters.',
     unlocksText: 'Room: Fine Dining Restaurant + Chef & Waiter Crew + Michelin Chaos',
   },
   {
@@ -805,7 +805,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 400,
     wagePerLeg: 200,
     requiredTier: 1,
-    perkSummary: 'Hotdog Shacks & Buffets — keeps casual food flying and mess under control.',
+    perkSummary: 'Snack Bars & Buffets — keeps casual food flying and mess under control.',
   },
   bartender: {
     label: 'Bartender',

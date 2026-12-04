@@ -132,7 +132,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'janitor':
         return `${label}: zone Toilets / utility to assign.`;
       case 'short_order_cook':
-        return `${label}: zone Hotdog Shack / Buffet to assign.`;
+        return `${label}: zone Snack Bar / Buffet to assign.`;
       case 'bartender':
         return `${label}: zone Pool / Theater to assign.`;
       case 'chef':

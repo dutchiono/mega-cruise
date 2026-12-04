@@ -753,7 +753,7 @@ export class GameSim {
       },
       {
         id: 'ms_food_evolution',
-        title: 'Hotdog Shack → Michelin',
+        title: 'Snack Bar → Michelin',
         detail: 'Upgrade a Food zone to Michelin Restaurant and hire an Executive Chef.',
         rewardFunds: 3000,
         completed: this.completedMilestones.has('ms_food_evolution'),
@@ -798,7 +798,7 @@ export class GameSim {
           this.unlockedTech.has('unlock_restaurant') &&
           this.staff.some((s) => s.role === 'chef' || s.role === 'waiter'),
         reward: 3000,
-        title: 'Hotdog Shack → Michelin',
+        title: 'Snack Bar → Michelin',
       },
       {
         id: 'ms_perpetual_casino',
@@ -1288,7 +1288,7 @@ export class GameSim {
 
   /**
    * Upgrade an existing dragged zone in-place to the next tier
-   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Hotdog Shack → Buffet → Michelin Restaurant;
+   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Snack Bar → Buffet → Michelin Restaurant;
    *  Slot Floor → Blackjack Tables → Grand Theater).
    */
   upgradeRoomZone(roomId: string): { ok: boolean; message?: string } {

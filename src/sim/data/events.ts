@@ -61,10 +61,10 @@ export const EVENT_CATALOG: EventDef[] = [
   {
     id: 'seagull_mafia',
     title: 'Organized Seagull Heist',
-    badge: 'HOTDOG SHACK',
+    badge: 'SNACK BAR',
     severity: 'funny',
-    triggerSource: 'Hotdog Shack',
-    body: 'Forty harbor gulls have formed a tactical V-formation and are dive-bombing the Hotdog Shack for roller-grill franks and nachos.',
+    triggerSource: 'Snack Bar',
+    body: 'Forty harbor gulls have formed a tactical V-formation and are dive-bombing the Snack Bar for roller-grill franks and nachos.',
     requirements: { requiredRooms: ['snack'] },
     weight: 12,
     choices: [
@@ -1343,7 +1343,7 @@ export const EVENT_CATALOG: EventDef[] = [
       },
       {
         id: 'serve_hotdogs',
-        label: 'Quietly Plate Hotdog Shack Franks With Parsley',
+        label: 'Quietly Plate Snack Bar Franks With Parsley',
         sublabel: 'Free! Critic is suspicious, guests giggle.',
         effect: {
           hunger: 6,
