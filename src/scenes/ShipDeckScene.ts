@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
+import { RoomType } from '@/config/rooms';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
@@ -445,6 +446,7 @@ export class ShipDeckScene extends Phaser.Scene {
     this.lastRoomRenderSig = sig;
 
     const manualRoomIds = new Set(manualByRoomId.keys());
+    this.syncDeckManagerRoomTypes(snap.rooms);
     DeckRenderer.drawRooms(
       roomsOnDeck,
       manualRoomIds,
@@ -667,29 +669,22 @@ export class ShipDeckScene extends Phaser.Scene {
     }
     if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
       const z = this.deckManager.getActiveDeck();
-      const minX = Math.min(this.zoneDragStart.x, this.zoneDragEnd.x);
-      const maxX = Math.max(this.zoneDragStart.x, this.zoneDragEnd.x);
-      const minY = Math.min(this.zoneDragStart.y, this.zoneDragEnd.y);
-      const maxY = Math.max(this.zoneDragStart.y, this.zoneDragEnd.y);
+      const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
+      const blockedByWall = this.deckManager.hasInteriorWallInRect(rect, z);
       const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
-      let blocked = this.deckManager.hasInteriorWallInRect(
-        { x0: minX, y0: minY, x1: maxX, y1: maxY },
-        z
-      );
       const gangway = this.deckManager.getGangwayCell();
-      if (!blocked) {
-        for (let x = minX; x <= maxX && !blocked; x++) {
-          for (let y = minY; y <= maxY; y++) {
-            if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
-              blocked = true;
-              break;
-            }
+      let hasOverlap = false;
+      for (let x = rect.x0; x <= rect.x1; x++) {
+        for (let y = rect.y0; y <= rect.y1; y++) {
+          if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
+            hasOverlap = true;
           }
         }
       }
-      const color = blocked ? 0xff5252 : accent;
-      for (let x = minX; x <= maxX; x++) {
-        for (let y = minY; y <= maxY; y++) {
+      const invalid = blockedByWall || hasOverlap;
+      const color = invalid ? 0xe57373 : accent;
+      for (let x = rect.x0; x <= rect.x1; x++) {
+        for (let y = rect.y0; y <= rect.y1; y++) {
           GridInteraction.fillCellHighlight(
             x,
             y,
@@ -697,7 +692,7 @@ export class ShipDeckScene extends Phaser.Scene {
             this.gridOffsetX,
             this.gridOffsetY,
             color,
-            blocked ? 0.4 : 0.34
+            invalid ? 0.38 : 0.34
           );
           GridInteraction.drawCellHighlight(
             x,
@@ -707,7 +702,7 @@ export class ShipDeckScene extends Phaser.Scene {
             this.gridOffsetY,
             color,
             0.95,
-            blocked ? 2.5 : 2
+            2
           );
         }
       }
@@ -858,13 +853,24 @@ export class ShipDeckScene extends Phaser.Scene {
   private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
     if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
       const z = this.deckManager.getActiveDeck();
+      const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
+      if (this.deckManager.hasInteriorWallInRect(rect, z)) {
+        this.hud.showToast(
+          'Blocked by interior wall! Perimeter walls are OK, or clear the wall first.',
+          'err'
+        );
+        this.zoneDragStart = null;
+        this.zoneDragEnd = null;
+        this.redrawHover();
+        return;
+      }
       const expandCabin = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
       const res = this.sim.placeZoneRect(
         this.buildRoomType,
-        this.zoneDragStart.x,
-        this.zoneDragStart.y,
-        this.zoneDragEnd.x,
-        this.zoneDragEnd.y,
+        rect.x0,
+        rect.y0,
+        rect.x1,
+        rect.y1,
         z,
         expandCabin
       );
@@ -1048,6 +1054,39 @@ export class ShipDeckScene extends Phaser.Scene {
     if (!this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y) {
       this.hoveredCell = cell;
       this.redrawHover();
+    }
+  }
+
+  private syncDeckManagerRoomTypes(rooms: readonly { typeId: RoomTypeId; z: number; cells: { x: number; y: number }[] }[]): void {
+    const w = this.deckManager.getWidth();
+    const h = this.deckManager.getHeight();
+    const decks = this.deckManager.getDeckCount();
+    const toDeckRoomType = (typeId: RoomTypeId): RoomType => {
+      if (typeId === 'staff_cabin') return 'staff';
+      const cat = ROOM_CATALOG[typeId].category;
+      if (cat === 'cabin') return 'passenger';
+      if (cat === 'food') return 'food';
+      if (cat === 'fun') return 'entertainment';
+      return 'staff';
+    };
+
+    for (let z = 0; z < decks; z++) {
+      for (let x = 0; x < w; x++) {
+        for (let y = 0; y < h; y++) {
+          const prev = this.deckManager.getCell(x, y, z);
+          if (prev?.roomType) this.deckManager.setCell(x, y, { ...prev, roomType: undefined }, z);
+        }
+      }
+    }
+    for (const room of rooms) {
+      if (room.z >= decks) continue;
+      const rt = toDeckRoomType(room.typeId);
+      for (const c of room.cells) {
+        if (c.x < w && c.y < h) {
+          const prev = this.deckManager.getCell(c.x, c.y, room.z) ?? {};
+          this.deckManager.setCell(c.x, c.y, { ...prev, roomType: rt }, room.z);
+        }
+      }
     }
   }
 
