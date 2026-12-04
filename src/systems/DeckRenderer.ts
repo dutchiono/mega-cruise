@@ -2,6 +2,8 @@ import * as Phaser from 'phaser';
 import { TILE_WIDTH, TILE_HEIGHT, WALL_HEIGHT_PX } from '@/config/game.config';
 import { getIsometricTilePoints } from '@/utils/isometric';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
+import { ROOM_CATALOG } from '@/sim/data/catalog';
+import { RoomInstance } from '@/sim/types';
 
 /** Deck floor tint pairs (checkerboard) per Z — cool maritime palette. */
 const DECK_PALETTES: [number, number][] = [
@@ -169,4 +171,93 @@ export class DeckRenderer {
     }
     return activeKeys;
   }
+
+  /**
+   * Colorized isometric floor zones for the active deck.
+   * Each multi-cell room paints its floor tiles with its zone color + clean outer perimeter border.
+   */
+  static drawRooms(
+    roomsOnDeck: RoomInstance[],
+    manualRoomIds: Set<string>,
+    graphics: Phaser.GameObjects.Graphics,
+    gridOffsetX: number,
+    gridOffsetY: number
+  ): void {
+    graphics.clear();
+
+    for (const room of roomsOnDeck) {
+      const def = ROOM_CATALOG[room.typeId];
+      const fillColor = room.broken ? 0x992b2b : def.color;
+      const isManual = manualRoomIds.has(room.id);
+      const borderColor = room.broken ? 0xff5252 : isManual ? 0xffd54f : def.accentColor;
+      const borderWidth = room.broken || isManual ? 2.4 : 1.7;
+
+      const cellSet = new Set(room.cells.map((c) => `${c.x},${c.y}`));
+      let sumX = 0;
+      let sumY = 0;
+
+      for (const cell of room.cells) {
+        const pts = getIsometricTilePoints(cell.x, cell.y).map((p) => ({
+          x: p.x + gridOffsetX,
+          y: p.y + gridOffsetY,
+        }));
+        const cx = (pts[0].x + pts[2].x) / 2;
+        const cy = (pts[0].y + pts[2].y) / 2;
+        sumX += cx;
+        sumY += cy;
+
+        // Colorized floor diamond
+        graphics.fillStyle(fillColor, 0.86);
+        graphics.fillTriangle(pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
+        graphics.fillTriangle(pts[0].x, pts[0].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y);
+
+        // Subtle inner grid tint
+        graphics.lineStyle(1, darkenColor(fillColor, 0.7), 0.4);
+        for (let i = 0; i < 4; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % 4];
+          graphics.lineBetween(a.x, a.y, b.x, b.y);
+        }
+
+        // Crisp outer zone perimeter only on edges not shared with the same room zone
+        const neighbors: [number, number][] = [
+          [cell.x, cell.y - 1], // edge 0 (top-right)
+          [cell.x + 1, cell.y], // edge 1 (bottom-right)
+          [cell.x, cell.y + 1], // edge 2 (bottom-left)
+          [cell.x - 1, cell.y], // edge 3 (top-left)
+        ];
+        graphics.lineStyle(borderWidth, borderColor, 0.95);
+        for (let edge = 0; edge < 4; edge++) {
+          const [nx, ny] = neighbors[edge];
+          if (!cellSet.has(`${nx},${ny}`)) {
+            const a = pts[edge];
+            const b = pts[(edge + 1) % 4];
+            graphics.lineBetween(a.x, a.y, b.x, b.y);
+          }
+        }
+      }
+
+      // Cleanliness indicator bar centered on the zone when below 85%
+      if (room.cleanliness < 85 && room.cells.length > 0) {
+        const zcx = sumX / room.cells.length;
+        const zcy = sumY / room.cells.length;
+        const barW = 28;
+        const barX = zcx - barW / 2;
+        const barY = zcy + 9;
+        graphics.fillStyle(0x0b1118, 0.85);
+        graphics.fillRect(barX, barY, barW, 3.5);
+        const pct = Math.max(0, Math.min(1, room.cleanliness / 100));
+        const fillCol = pct < 0.35 ? 0xff5252 : pct < 0.65 ? 0xffb74d : 0x6bcf8e;
+        graphics.fillStyle(fillCol, 1);
+        graphics.fillRect(barX, barY, barW * pct, 3.5);
+      }
+    }
+  }
+}
+
+function darkenColor(hex: number, factor: number): number {
+  const r = Math.max(0, Math.min(255, Math.floor(((hex >> 16) & 0xff) * factor)));
+  const g = Math.max(0, Math.min(255, Math.floor(((hex >> 8) & 0xff) * factor)));
+  const b = Math.max(0, Math.min(255, Math.floor((hex & 0xff) * factor)));
+  return (r << 16) | (g << 8) | b;
 }

@@ -1,29 +1,33 @@
 import * as Phaser from 'phaser';
-import {
-  DEFAULT_DECK_COUNT,
-  DEFAULT_DECK_HEIGHT,
-  DEFAULT_DECK_WIDTH,
-  GAME_CONFIG,
-  TILE_HEIGHT,
-} from '@/config/game.config';
+import { GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
+import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import { GameSim } from '@/sim/GameSim';
+import { RoomTypeId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
+import { HudToolMode, SimHud } from '@/ui/SimHud';
 import { isoToScreen } from '@/utils/isometric';
 
-type ToolMode = 'select' | 'wall';
-
 /**
- * Playable multi-deck scaffold: diamond floor, extruded walls, hover/select,
- * pan/zoom, and Z-level deck switching with shared footprint.
+ * Playable isometric multi-deck cruise scene:
+ * Combines Michael's iso floor/wall/camera scaffold with ionoi's voyage loop,
+ * progression unlocks, Smart Manager + manual room micro, and chaotic story events.
  */
 export class ShipDeckScene extends Phaser.Scene {
   private deckManager!: DeckManager;
+  private sim!: GameSim;
+  private hud!: SimHud;
+
   private floorGraphics!: Phaser.GameObjects.Graphics;
+  private roomGraphics!: Phaser.GameObjects.Graphics;
   private hoverGraphics!: Phaser.GameObjects.Graphics;
   private selectGraphics!: Phaser.GameObjects.Graphics;
   private wallGraphicsByKey = new Map<string, Phaser.GameObjects.Graphics>();
+  /** Pooled room text labels keyed by room.id (zero per-tick Text allocations!). */
+  private roomLabelsById = new Map<string, Phaser.GameObjects.Text>();
+  private lastRoomRenderSig = '';
   private cameraController!: CameraController;
 
   private gridOffsetX = 0;
@@ -33,13 +37,17 @@ export class ShipDeckScene extends Phaser.Scene {
   private hoveredEdge: { x: number; y: number; edge: WallEdge } | null = null;
   private selectedCell: { x: number; y: number } | null = null;
 
-  private toolMode: ToolMode = 'select';
-  /** First click of two-click wall placement; null when idle. */
+  private toolMode: HudToolMode = 'select';
+  private buildRoomType: RoomTypeId = 'bunk';
+  /** Drag-to-zone rectangle endpoints when toolMode === 'build'. */
+  private zoneDragStart: { x: number; y: number } | null = null;
+  private zoneDragEnd: { x: number; y: number } | null = null;
+  /** First click of Michael's two-click orthogonal wall placement; null when idle. */
   private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
-  /** Last valid cell used as the orthogonal wall-line end while placing. */
   private wallPreviewEnd: { x: number; y: number } | null = null;
 
-  private domAbort: AbortController | null = null;
+  private roomRedrawAccum = 0;
+  private keyAbort: AbortController | null = null;
 
   constructor() {
     super('ShipDeckScene');
@@ -47,17 +55,32 @@ export class ShipDeckScene extends Phaser.Scene {
 
   create(): void {
     this.deckManager = new DeckManager(
-      DEFAULT_DECK_WIDTH,
-      DEFAULT_DECK_HEIGHT,
-      DEFAULT_DECK_COUNT
+      STARTING_FOOTPRINT.width,
+      STARTING_FOOTPRINT.height,
+      STARTING_FOOTPRINT.decks
     );
 
-    this.floorGraphics = this.add.graphics();
-    this.floorGraphics.setDepth(0);
-    this.hoverGraphics = this.add.graphics();
-    this.hoverGraphics.setDepth(5);
-    this.selectGraphics = this.add.graphics();
-    this.selectGraphics.setDepth(4);
+    this.floorGraphics = this.add.graphics().setDepth(0);
+    this.roomGraphics = this.add.graphics().setDepth(2);
+    this.selectGraphics = this.add.graphics().setDepth(4);
+    this.hoverGraphics = this.add.graphics().setDepth(5);
+
+    this.sim = new GameSim({
+      onResizeFootprint: (w, h) => {
+        this.deckManager.resizeFootprint(w, h);
+        this.centerGrid();
+        this.redraw();
+      },
+      onAddDeck: () => {
+        const newZ = this.deckManager.addDeck();
+        this.deckManager.setActiveDeck(newZ);
+        this.clearSelectionHover();
+        this.redraw();
+      },
+      onRoomsChanged: () => {
+        this.redrawRooms();
+      },
+    });
 
     this.centerGrid();
     this.redraw();
@@ -72,31 +95,109 @@ export class ShipDeckScene extends Phaser.Scene {
     this.cameraController.init();
 
     this.input.on('pointerdown', this.onPointerDown);
+    this.input.on('pointerup', this.onPointerUp);
     this.input.on('pointermove', this.onPointerMove);
-    this.input.keyboard?.on('keydown-ESC', this.onEscape);
     this.scale.on('resize', this.onResize);
 
-    this.wireDomUi();
-    this.syncHud();
+    this.hud = new SimHud(this.sim, {
+      getDeckInfo: () => ({
+        activeDeck: this.deckManager.getActiveDeck(),
+        deckCount: this.deckManager.getDeckCount(),
+        width: this.deckManager.getWidth(),
+        height: this.deckManager.getHeight(),
+      }),
+      onDeckUp: () => this.stepDeck(1),
+      onDeckDown: () => this.stepDeck(-1),
+      onSelectTool: (mode, roomType) => {
+        this.toolMode = mode;
+        if (roomType) this.buildRoomType = roomType;
+        this.cancelWallPlacement();
+        this.hoveredEdge = null;
+        this.redrawHover();
+      },
+      getSelectedCell: () => this.selectedCell,
+    });
+
+    this.wireKeyboardShortcuts();
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+
+    // Signal OpenGame SDK (if hosted on opengame.io) that the first playable frame is ready.
     (window as unknown as { og?: { ready?: () => void } }).og?.ready?.();
   }
+
+  update(_time: number, delta: number): void {
+    this.sim.tick(delta / 1000);
+    // Refresh room cleanliness bars / broken alerts ~4x/sec while sailing
+    this.roomRedrawAccum += delta;
+    if (this.roomRedrawAccum >= 250) {
+      this.roomRedrawAccum = 0;
+      if (this.sim.getSnapshot().phase === 'sailing') {
+        this.redrawRooms();
+      }
+    }
+  }
+
+  private readonly cleanup = (): void => {
+    this.keyAbort?.abort();
+    this.keyAbort = null;
+    this.hud?.dispose();
+    this.cameraController?.dispose();
+    this.input?.off('pointerdown', this.onPointerDown);
+    this.input?.off('pointerup', this.onPointerUp);
+    this.input?.off('pointermove', this.onPointerMove);
+    this.scale?.off('resize', this.onResize);
+  };
 
   private readonly onResize = (): void => {
     this.centerGrid();
     this.redraw();
   };
 
-  private readonly cleanup = (): void => {
-    this.domAbort?.abort();
-    this.domAbort = null;
-    this.cameraController?.dispose();
-    this.input?.off('pointerdown', this.onPointerDown);
-    this.input?.off('pointermove', this.onPointerMove);
-    this.input?.keyboard?.off('keydown-ESC', this.onEscape);
-    this.scale?.off('resize', this.onResize);
-  };
+  private wireKeyboardShortcuts(): void {
+    this.keyAbort?.abort();
+    this.keyAbort = new AbortController();
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+        const key = e.key.toLowerCase();
+        if (key === 'q' || e.key === 'PageDown') {
+          this.stepDeck(-1);
+        } else if (key === 'e' || e.key === 'PageUp') {
+          this.stepDeck(1);
+        } else if (key === 'escape') {
+          if (this.wallStart) {
+            this.cancelWallPlacement();
+          } else {
+            this.toolMode = 'select';
+            this.hud.setToolState('select');
+            this.redrawHover();
+          }
+        } else if (key === ' ') {
+          const snap = this.sim.getSnapshot();
+          if (snap.phase === 'sailing' && !snap.activeEvent) {
+            e.preventDefault();
+            this.sim.setSpeed(snap.speed === 0 ? 1 : 0);
+          }
+        } else if (key === '1') {
+          if (this.sim.getSnapshot().phase === 'sailing') this.sim.setSpeed(1);
+        } else if (key === '2') {
+          if (this.sim.getSnapshot().phase === 'sailing') this.sim.setSpeed(2);
+        }
+      },
+      { signal: this.keyAbort.signal }
+    );
+  }
+
+  private stepDeck(delta: number): void {
+    if (delta > 0) this.deckManager.deckUp();
+    else this.deckManager.deckDown();
+    this.cancelWallPlacement();
+    this.clearSelectionHover();
+    this.redraw();
+    this.hud.forceRefresh();
+  }
 
   private centerGrid(): void {
     const w = this.deckManager.getWidth();
@@ -108,14 +209,105 @@ export class ShipDeckScene extends Phaser.Scene {
     const viewW = this.scale.width || GAME_CONFIG.width;
     const viewH = this.scale.height || GAME_CONFIG.height;
     this.gridOffsetX = viewW / 2 - midX;
-    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT;
+    this.gridOffsetY = viewH / 2 - midY - TILE_HEIGHT * 0.5;
   }
 
   private redraw(): void {
     DeckRenderer.drawFloor(this.deckManager, this.floorGraphics, this.gridOffsetX, this.gridOffsetY);
+    this.redrawRooms();
     this.redrawWalls();
     this.redrawSelection();
     this.redrawHover();
+  }
+
+  private redrawRooms(force = false): void {
+    const z = this.deckManager.getActiveDeck();
+    const snap = this.sim.getSnapshot();
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
+    const manualByRoomId = new Map<string, string>();
+    for (const s of snap.staff) {
+      if (s.assignedRoomId) manualByRoomId.set(s.assignedRoomId, s.name.split(' ')[0]);
+    }
+
+    const sig = `${z}|${Math.round(this.gridOffsetX)},${Math.round(this.gridOffsetY)}|` +
+      roomsOnDeck
+        .map(
+          (r) =>
+            `${r.id}:${r.cells.length}:${r.x},${r.y}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 5)}:${manualByRoomId.get(r.id) ?? ''}`
+        )
+        .join(';');
+
+    if (!force && sig === this.lastRoomRenderSig) return;
+    this.lastRoomRenderSig = sig;
+
+    const manualRoomIds = new Set(manualByRoomId.keys());
+    DeckRenderer.drawRooms(
+      roomsOnDeck,
+      manualRoomIds,
+      this.roomGraphics,
+      this.gridOffsetX,
+      this.gridOffsetY
+    );
+
+    // Reuse pooled Phaser.Text objects — centered across each multi-cell zone
+    const visibleIds = new Set<string>();
+    for (const room of roomsOnDeck) {
+      visibleIds.add(room.id);
+      const def = ROOM_CATALOG[room.typeId];
+      let sumX = 0;
+      let sumY = 0;
+      for (const cell of room.cells) {
+        const p = isoToScreen(cell.x, cell.y);
+        sumX += p.x;
+        sumY += p.y;
+      }
+      const n = Math.max(1, room.cells.length);
+      const tx = Math.round(sumX / n + this.gridOffsetX);
+      const ty = Math.round(sumY / n + this.gridOffsetY - 2);
+      const assignedFirst = manualByRoomId.get(room.id);
+      const capTag =
+        def.staffCapacity > 0
+          ? `${def.staffCapacity}crew`
+          : def.countMode === 'per_room'
+            ? `${def.capacity}p`
+            : `${room.cells.length * def.servePerCell}cap`;
+      const line2 = room.broken
+        ? '! CLOG'
+        : assignedFirst
+          ? `★ ${assignedFirst}`
+          : `${def.shortLabel} (${capTag})`;
+      const content = `${room.code}\n${line2}`;
+      const color = room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
+
+      let label = this.roomLabelsById.get(room.id);
+      if (!label) {
+        label = this.add
+          .text(tx, ty, content, {
+            fontFamily: '"Segoe UI", sans-serif',
+            fontSize: '10px',
+            fontStyle: 'bold',
+            color,
+            align: 'center',
+            stroke: '#0a121b',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5, 0.5)
+          .setDepth(6);
+        this.roomLabelsById.set(room.id, label);
+      } else {
+        if (label.x !== tx || label.y !== ty) label.setPosition(tx, ty);
+        if (label.text !== content) label.setText(content);
+        if (label.style.color !== color) label.setColor(color);
+        if (!label.visible) label.setVisible(true);
+      }
+    }
+
+    for (const [id, label] of this.roomLabelsById) {
+      if (!visibleIds.has(id)) {
+        label.destroy();
+        this.roomLabelsById.delete(id);
+      }
+    }
   }
 
   private redrawWalls(): void {
@@ -151,7 +343,7 @@ export class ShipDeckScene extends Phaser.Scene {
       this.gridOffsetX,
       this.gridOffsetY,
       0xffcc33,
-      0.3
+      0.26
     );
     GridInteraction.drawCellHighlight(
       this.selectedCell.x,
@@ -167,7 +359,6 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private redrawHover(): void {
     this.hoverGraphics.clear();
-
     if (this.toolMode === 'wall') {
       const preview = this.getWallPreviewSegments();
       if (preview.length > 0) {
@@ -197,16 +388,58 @@ export class ShipDeckScene extends Phaser.Scene {
       }
       return;
     }
+    if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
+      const z = this.deckManager.getActiveDeck();
+      const minX = Math.min(this.zoneDragStart.x, this.zoneDragEnd.x);
+      const maxX = Math.max(this.zoneDragStart.x, this.zoneDragEnd.x);
+      const minY = Math.min(this.zoneDragStart.y, this.zoneDragEnd.y);
+      const maxY = Math.max(this.zoneDragStart.y, this.zoneDragEnd.y);
+      const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          const occupied = Boolean(this.sim.getRoomAt(x, y, z));
+          const color = occupied ? 0xff5252 : accent;
+          GridInteraction.fillCellHighlight(
+            x,
+            y,
+            this.hoverGraphics,
+            this.gridOffsetX,
+            this.gridOffsetY,
+            color,
+            0.34
+          );
+          GridInteraction.drawCellHighlight(
+            x,
+            y,
+            this.hoverGraphics,
+            this.gridOffsetX,
+            this.gridOffsetY,
+            color,
+            0.95,
+            2
+          );
+        }
+      }
+      return;
+    }
 
     if (this.hoveredCell) {
+      const z = this.deckManager.getActiveDeck();
+      const occupied = Boolean(this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z));
+      let color = 0xffff66;
+      if (this.toolMode === 'build') {
+        color = occupied ? 0xff5252 : ROOM_CATALOG[this.buildRoomType].accentColor;
+      } else if (this.toolMode === 'demolish') {
+        color = occupied ? 0xff5252 : 0x8fa0b3;
+      }
       GridInteraction.fillCellHighlight(
         this.hoveredCell.x,
         this.hoveredCell.y,
         this.hoverGraphics,
         this.gridOffsetX,
         this.gridOffsetY,
-        0xffff66,
-        0.18
+        color,
+        0.24
       );
       GridInteraction.drawCellHighlight(
         this.hoveredCell.x,
@@ -214,8 +447,8 @@ export class ShipDeckScene extends Phaser.Scene {
         this.hoverGraphics,
         this.gridOffsetX,
         this.gridOffsetY,
-        0xffff00,
-        0.75,
+        color,
+        0.85,
         2
       );
     }
@@ -240,26 +473,73 @@ export class ShipDeckScene extends Phaser.Scene {
     if (!pointer.leftButtonDown()) return;
 
     this.updateHover(pointer);
+    const z = this.deckManager.getActiveDeck();
 
     if (this.toolMode === 'wall') {
       this.handleWallClick();
       return;
     }
 
-    if (this.hoveredCell) {
+    if (this.toolMode === 'build' && this.hoveredCell) {
+      this.zoneDragStart = { ...this.hoveredCell };
+      this.zoneDragEnd = { ...this.hoveredCell };
+      this.redrawHover();
+      return;
+    }
+
+    if (this.toolMode === 'demolish' && this.hoveredCell) {
+      const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
+      if (!res.ok && res.message) this.hud.showToast(res.message, 'err');
+      else this.redrawRooms(true);
+      return;
+    }
+
+    if (this.toolMode === 'select' && this.hoveredCell) {
       this.selectedCell = { ...this.hoveredCell };
       this.redrawSelection();
-      this.syncHud();
+      this.hud.forceRefresh();
+    }
+  };
+
+  private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
+      const z = this.deckManager.getActiveDeck();
+      const expandCabin = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
+      const res = this.sim.placeZoneRect(
+        this.buildRoomType,
+        this.zoneDragStart.x,
+        this.zoneDragStart.y,
+        this.zoneDragEnd.x,
+        this.zoneDragEnd.y,
+        z,
+        expandCabin
+      );
+      if (!res.ok && res.message) {
+        this.hud.showToast(res.message, 'err');
+      } else {
+        this.selectedCell = { ...this.zoneDragStart };
+        this.redrawRooms(true);
+        this.redrawSelection();
+      }
+      this.zoneDragStart = null;
+      this.zoneDragEnd = null;
+      this.redrawHover();
     }
   };
 
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
     if (this.cameraController.isPanning()) return;
     this.updateHover(pointer);
-  };
-
-  private readonly onEscape = (): void => {
-    if (this.wallStart) this.cancelWallPlacement();
+    if (this.toolMode === 'build' && this.zoneDragStart && this.hoveredCell) {
+      if (
+        !this.zoneDragEnd ||
+        this.zoneDragEnd.x !== this.hoveredCell.x ||
+        this.zoneDragEnd.y !== this.hoveredCell.y
+      ) {
+        this.zoneDragEnd = { ...this.hoveredCell };
+        this.redrawHover();
+      }
+    }
   };
 
   private handleWallClick(): void {
@@ -268,7 +548,6 @@ export class ShipDeckScene extends Phaser.Scene {
       this.wallStart = { ...this.hoveredEdge };
       this.wallPreviewEnd = { x: this.hoveredEdge.x, y: this.hoveredEdge.y };
       this.redrawHover();
-      this.syncHud();
       return;
     }
 
@@ -289,7 +568,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.wallPreviewEnd = null;
     this.redrawWalls();
     this.redrawHover();
-    this.syncHud();
   }
 
   private cancelWallPlacement(): void {
@@ -297,7 +575,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.wallStart = null;
     this.wallPreviewEnd = null;
     this.redrawHover();
-    this.syncHud();
   }
 
   private updateHover(pointer: Phaser.Input.Pointer): void {
@@ -328,7 +605,6 @@ export class ShipDeckScene extends Phaser.Scene {
         this.gridOffsetX,
         this.gridOffsetY
       ) as WallEdge;
-
       let dirty = false;
       if (
         !this.hoveredEdge ||
@@ -340,9 +616,7 @@ export class ShipDeckScene extends Phaser.Scene {
         this.hoveredCell = cell;
         dirty = true;
       }
-
       if (this.wallStart) {
-        // Preview end uses cell position only; orientation stays locked to wallStart.
         if (
           !this.wallPreviewEnd ||
           this.wallPreviewEnd.x !== cell.x ||
@@ -352,7 +626,6 @@ export class ShipDeckScene extends Phaser.Scene {
           dirty = true;
         }
       }
-
       if (dirty) this.redrawHover();
       return;
     }
@@ -364,115 +637,11 @@ export class ShipDeckScene extends Phaser.Scene {
     }
   }
 
-  private wireDomUi(): void {
-    this.domAbort?.abort();
-    this.domAbort = new AbortController();
-    const { signal } = this.domAbort;
-
-    const on = (id: string, event: string, fn: () => void) => {
-      document.getElementById(id)?.addEventListener(event, fn, { signal });
-    };
-
-    on('deck-up', 'click', () => {
-      this.deckManager.deckUp();
-      this.cancelWallPlacement();
-      this.clearSelectionHover();
-      this.redraw();
-      this.syncHud();
-    });
-    on('deck-down', 'click', () => {
-      this.deckManager.deckDown();
-      this.cancelWallPlacement();
-      this.clearSelectionHover();
-      this.redraw();
-      this.syncHud();
-    });
-    on('add-deck', 'click', () => {
-      // New decks always inherit the shared footprint.
-      const z = this.deckManager.addDeck();
-      this.deckManager.setActiveDeck(z);
-      this.cancelWallPlacement();
-      this.clearSelectionHover();
-      this.redraw();
-      this.syncHud();
-    });
-    on('tool-select', 'click', () => this.setTool('select'));
-    on('tool-wall', 'click', () => this.setTool('wall'));
-
-    on('resize-apply', 'click', () => {
-      const wInput = document.getElementById('footprint-w') as HTMLInputElement | null;
-      const hInput = document.getElementById('footprint-h') as HTMLInputElement | null;
-      const status = document.getElementById('footprint-status');
-      const w = Number(wInput?.value);
-      const h = Number(hInput?.value);
-      try {
-        this.deckManager.resizeFootprint(w, h);
-        this.centerGrid();
-        this.cancelWallPlacement();
-        this.clearSelectionHover();
-        this.redraw();
-        this.syncHud();
-        if (status) {
-          status.textContent = `All ${this.deckManager.getDeckCount()} decks are now ${w}×${h}.`;
-          status.className = 'ok';
-        }
-      } catch (err) {
-        if (status) {
-          status.textContent = err instanceof Error ? err.message : 'Resize failed';
-          status.className = 'err';
-        }
-      }
-    });
-  }
-
-  private setTool(mode: ToolMode): void {
-    this.toolMode = mode;
-    this.cancelWallPlacement();
-    this.hoveredEdge = null;
-    document.getElementById('tool-select')?.classList.toggle('active', mode === 'select');
-    document.getElementById('tool-wall')?.classList.toggle('active', mode === 'wall');
-    this.redrawHover();
-    this.syncHud();
-  }
-
   private clearSelectionHover(): void {
     this.selectedCell = null;
     this.hoveredCell = null;
     this.hoveredEdge = null;
-  }
-
-  private syncHud(): void {
-    const z = this.deckManager.getActiveDeck();
-    const count = this.deckManager.getDeckCount();
-    const fp = this.deckManager.getFootprint();
-
-    const deckLabel = document.getElementById('deck-label');
-    if (deckLabel) deckLabel.textContent = `Deck ${z + 1} / ${count}`;
-
-    const fpLabel = document.getElementById('footprint-label');
-    if (fpLabel) fpLabel.textContent = `${fp.width} × ${fp.height} (all decks)`;
-
-    const wInput = document.getElementById('footprint-w') as HTMLInputElement | null;
-    const hInput = document.getElementById('footprint-h') as HTMLInputElement | null;
-    if (wInput) wInput.value = String(fp.width);
-    if (hInput) hInput.value = String(fp.height);
-
-    const sel = document.getElementById('selection-label');
-    if (sel) {
-      sel.textContent = this.selectedCell
-        ? `Selected (${this.selectedCell.x}, ${this.selectedCell.y}, z=${z})`
-        : 'No cell selected';
-    }
-
-    const tip = document.getElementById('tool-tip');
-    if (tip) {
-      if (this.toolMode === 'wall') {
-        tip.textContent = this.wallStart
-          ? 'Wall tool: move for a straight preview, click to place. Esc / right-click cancels.'
-          : 'Wall tool: click an edge to start, then click again to place a straight wall.';
-      } else {
-        tip.textContent = 'Select tool: click a cell. Right-drag pans · wheel zooms.';
-      }
-    }
+    this.zoneDragStart = null;
+    this.zoneDragEnd = null;
   }
 }

@@ -7,7 +7,7 @@ export function MegaCruiseApp() {
     let cancelled = false;
     let instance: { getPhaserGame: () => { destroy: (removeCanvas: boolean) => void } } | null = null;
 
-    // Dynamically import Phaser on the client only so Next.js SSR / static export never touches window/canvas.
+    // Dynamically import Phaser on the client only so Next.js SSR never touches window/canvas.
     void import('@/core/Game').then(({ Game }) => {
       if (cancelled) return;
       instance = new Game();
@@ -23,57 +23,104 @@ export function MegaCruiseApp() {
   }, []);
 
   return (
-    <div id="app">
-      <aside id="hud">
-        <div>
-          <h1>Mega Cruise</h1>
-          <div className="tag">Iso deck scaffold (Next.js)</div>
-        </div>
-
-        <section>
-          <h2>Deck (Z)</h2>
-          <div className="stat" id="deck-label">Deck 1 / 3</div>
-          <div className="row">
-            <button type="button" id="deck-down" title="Lower deck">▼ Down</button>
-            <button type="button" id="deck-up" title="Upper deck">▲ Up</button>
-            <button type="button" id="add-deck">+ Deck</button>
+    <>
+      <div id="shell">
+        <header id="topbar">
+          <div className="brand-group">
+            <span className="brand-title">MEGA CRUISE</span>
+            <span className="ship-badge" id="top-ship-class">★ Coastal Bucket</span>
+            <span className="ship-badge" id="top-flag-pill" title="Active Ship Flag & Maritime Heat">
+              ⚓ HOME
+            </span>
+            <span
+              className="ship-badge"
+              id="top-intl-pill"
+              style={{ display: 'none', color: '#e68ae0', borderColor: '#e68ae0' }}
+            >
+              🌊 INTL WATERS
+            </span>
+            <span className="funds-box" id="top-funds">$1,450</span>
+            <span className="rep-box" id="top-rep">Rep 5</span>
+            <span className="pax-box" id="top-passengers">Cap 6 berths</span>
           </div>
-          <p className="hint">Each deck shares one X/Y footprint. New decks clone that size.</p>
-        </section>
 
-        <section>
-          <h2>Footprint</h2>
-          <div className="stat" id="footprint-label">12 × 8 (all decks)</div>
-          <div className="row">
-            <label>W <input id="footprint-w" type="number" min={1} max={40} defaultValue={12} /></label>
-            <label>H <input id="footprint-h" type="number" min={1} max={40} defaultValue={8} /></label>
-            <button type="button" id="resize-apply">Apply</button>
+          <div className="needs-group" title="Passenger Needs">
+            <div className="need-item">
+              <div className="need-head">
+                <span>Happy</span>
+                <span id="stat-happiness-val">78%</span>
+              </div>
+              <div className="need-bar">
+                <div id="stat-happiness-fill" className="need-fill good" style={{ width: '78%' }} />
+              </div>
+            </div>
+            <div className="need-item">
+              <div className="need-head">
+                <span>Fed</span>
+                <span id="stat-hunger-val">82%</span>
+              </div>
+              <div className="need-bar">
+                <div id="stat-hunger-fill" className="need-fill good" style={{ width: '82%' }} />
+              </div>
+            </div>
+            <div className="need-item">
+              <div className="need-head">
+                <span>Fun</span>
+                <span id="stat-boredom-val">76%</span>
+              </div>
+              <div className="need-bar">
+                <div id="stat-boredom-fill" className="need-fill good" style={{ width: '76%' }} />
+              </div>
+            </div>
+            <div className="need-item">
+              <div className="need-head">
+                <span>Health</span>
+                <span id="stat-health-val">88%</span>
+              </div>
+              <div className="need-bar">
+                <div id="stat-health-fill" className="need-fill good" style={{ width: '88%' }} />
+              </div>
+            </div>
           </div>
-          <div id="footprint-status" />
-        </section>
 
-        <section>
-          <h2>Tools</h2>
-          <div className="row">
-            <button type="button" id="tool-select" className="active">Select</button>
-            <button type="button" id="tool-wall">Wall</button>
+          <div className="voyage-controls">
+            <span id="top-phase-pill" className="phase-pill drydock">DRYDOCK</span>
+            <div id="voyage-progress-wrap">
+              <div id="voyage-progress-fill" />
+            </div>
+            <div id="speed-controls">
+              <button type="button" id="btn-speed-0" title="Pause (Space)">⏸</button>
+              <button type="button" id="btn-speed-1" className="active" title="1x Speed (1)">1x</button>
+              <button type="button" id="btn-speed-2" title="2x Speed (2)">2x</button>
+            </div>
+            <button type="button" id="btn-return-now" title="Return to Home Pier Drydock">
+              ⚓ Return to Dock
+            </button>
+            <button type="button" id="btn-sail">⛵ Set Sail!</button>
           </div>
-          <p className="hint" id="tool-tip">Select tool: click a cell. Right-drag pans · wheel zooms.</p>
-          <div className="stat" id="selection-label">No cell selected</div>
-        </section>
+        </header>
 
-        <section>
-          <h2>Controls</h2>
-          <p className="hint">
-            Left click — select / two-click wall<br />
-            Esc or right-click — cancel wall<br />
-            Right drag — pan<br />
-            Wheel — zoom (0.5–2.0)
-          </p>
-        </section>
-      </aside>
+        <aside id="sidebar">
+          <nav id="sidebar-tabs">
+            <button type="button" id="tab-build" className="active">Build</button>
+            <button type="button" id="tab-unlocks">Unlocks</button>
+            <button type="button" id="tab-crew">Crew</button>
+            <button type="button" id="tab-ports">Ports</button>
+          </nav>
+          <div id="sidebar-body" />
+        </aside>
 
-      <div id="game-container" />
-    </div>
+        <main id="viewport">
+          <div id="game-container" />
+          <div id="hud-toast" className="toast" />
+          <div id="captain-log">
+            <h4>Captain&apos;s Log</h4>
+            <div id="captain-log-list" />
+          </div>
+        </main>
+      </div>
+
+      <div id="modal-overlay" className="modal-overlay" />
+    </>
   );
 }
