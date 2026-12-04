@@ -57,7 +57,8 @@ const SHIRT_PALETTE = [0xff7043, 0xffca28, 0x26c6da, 0xab47bc, 0x66bb6a, 0xec407
 const ROLE_COLORS: Record<StaffRole, { body: number; hat?: number }> = {
   janitor: { body: 0x29b6f6, hat: 0x0277bd },
   housekeeping: { body: 0x8d6e63, hat: 0xffecb3 },
-  busboy: { body: 0x26a69a, hat: 0xffffff },
+  short_order_cook: { body: 0x26a69a, hat: 0xffffff },
+  bartender: { body: 0x8e24aa, hat: 0xffcc80 },
   chef: { body: 0xf5f5f5, hat: 0xffffff },
   waiter: { body: 0x263238, hat: 0xffd54f },
   dealer: { body: 0x2e7d32, hat: 0x69f0ae },

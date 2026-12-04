@@ -28,11 +28,15 @@ export type RoomTypeId =
 export type StaffRole =
   | 'janitor'
   | 'housekeeping'
-  | 'busboy'
+  | 'short_order_cook'
+  | 'bartender'
   | 'chef'
   | 'waiter'
   | 'dealer'
   | 'medic';
+
+/** Legacy save-game role ids still accepted by `normalizeStaffMember`. */
+export type LegacyStaffRole = StaffRole | 'busboy';
 
 export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
 

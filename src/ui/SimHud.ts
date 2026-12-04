@@ -1444,7 +1444,8 @@ export class SimHud {
       const roles: StaffRole[] = [
         'janitor',
         'housekeeping',
-        'busboy',
+        'short_order_cook',
+        'bartender',
         'dealer',
         'chef',
         'waiter',

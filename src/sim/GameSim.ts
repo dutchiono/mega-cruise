@@ -612,7 +612,7 @@ export class GameSim {
           continue;
         }
         if (stInfo?.status === 'understaffed' && def.spendPerGuest > 0) {
-          understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'busboy'].label} for full $!`);
+          understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
         if (def.spendPerGuest <= 0) continue;
         const served =
@@ -2071,22 +2071,35 @@ export class GameSim {
         }
       } else if (member.role === 'housekeeping') {
         target.cleanliness = clamp(target.cleanliness + 10.5 * efficiency * dt, 0, 100);
-      } else if (member.role === 'busboy') {
-        const foodBoost = target.typeId === 'buffet' || target.typeId === 'restaurant' ? 1.55 : 1.0;
+      } else if (member.role === 'short_order_cook') {
+        const foodBoost = target.typeId === 'buffet' ? 1.55 : target.typeId === 'snack' ? 1.25 : 1.0;
         target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
+        const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
+        this.funds += cookRev;
+        this.voyageOnboardRev += cookRev;
+        this.stats.hunger = clamp(this.stats.hunger + 1.2 * efficiency * dt, 0, 100);
         if (target.broken && target.cleanliness >= 35) {
           target.broken = false;
-          this.pushLog(`Busboy ${member.name} cleared the mess in Room ${target.code}!`, 'good');
+          this.pushLog(`Short Order Cook ${member.name} cleared the mess in Room ${target.code}!`, 'good');
         }
+      } else if (member.role === 'bartender') {
+        const barBoost =
+          target.typeId === 'theater' ? 12 : target.typeId === 'pool' ? 8 : 5;
+        const barRev = barBoost * efficiency * portSpendMult * dt;
+        this.funds += barRev;
+        this.voyageOnboardRev += barRev;
+        this.stats.boredom = clamp(this.stats.boredom + 1.2 * efficiency * dt, 0, 100);
+        this.stats.happiness = clamp(this.stats.happiness + 0.8 * efficiency * dt, 0, 100);
+        target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
-        const culinaryBoost = target.typeId === 'restaurant' ? 15 : target.typeId === 'buffet' ? 9 : 4;
+        const culinaryBoost = target.typeId === 'restaurant' ? 15 : 4;
         const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
         this.funds += chefRev;
         this.voyageOnboardRev += chefRev;
         this.stats.hunger = clamp(this.stats.hunger + 1.9 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 0.9 * efficiency * dt, 0, 100);
       } else if (member.role === 'waiter') {
-        const serviceRev = (target.typeId === 'restaurant' || target.typeId === 'deluxe_cabin' ? 10 : 5) * efficiency * portSpendMult * dt;
+        const serviceRev = (target.typeId === 'restaurant' ? 10 : 5) * efficiency * portSpendMult * dt;
         this.funds += serviceRev;
         this.voyageOnboardRev += serviceRev;
         this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
@@ -2134,11 +2147,22 @@ export class GameSim {
     const eligible = getEligibleRoomsForRole(role, this.rooms);
     if (eligible.length === 0) return undefined;
 
-    if (role === 'housekeeping' || role === 'janitor' || role === 'busboy') {
+    if (
+      role === 'housekeeping' ||
+      role === 'janitor' ||
+      role === 'short_order_cook'
+    ) {
       return [...eligible].sort((a, b) => {
         if (a.broken !== b.broken) return a.broken ? -1 : 1;
         return a.cleanliness - b.cleanliness;
       })[0];
+    }
+    if (role === 'bartender') {
+      return (
+        eligible.find((r) => r.typeId === 'theater') ??
+        eligible.find((r) => r.typeId === 'pool') ??
+        eligible[0]
+      );
     }
     if (role === 'dealer') {
       return (
@@ -2147,19 +2171,8 @@ export class GameSim {
         eligible[0]
       );
     }
-    if (role === 'chef') {
-      return (
-        eligible.find((r) => r.typeId === 'restaurant') ??
-        eligible.find((r) => r.typeId === 'buffet') ??
-        eligible[0]
-      );
-    }
-    if (role === 'waiter') {
-      return (
-        eligible.find((r) => r.typeId === 'restaurant') ??
-        eligible.find((r) => r.typeId === 'deluxe_cabin') ??
-        eligible[0]
-      );
+    if (role === 'chef' || role === 'waiter') {
+      return eligible.find((r) => r.typeId === 'restaurant') ?? eligible[0];
     }
     if (role === 'medic') {
       return eligible.find((r) => r.typeId === 'medbay') ?? eligible[0];
@@ -2399,7 +2412,7 @@ export class GameSim {
     } else if (understaffedRooms.length > 0) {
       const r0 = understaffedRooms[0];
       const st = staffing[r0.id];
-      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'busboy'].label;
+      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'short_order_cook'].label;
       diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% unstaffed — hire a ${roleName} for full capacity & spend!`);
     }
     if (sc.food === 0) {

@@ -11,6 +11,7 @@ import {
 } from '@/sim/data/catalog';
 import {
   CabinSizeFit,
+  LegacyStaffRole,
   RoomInstance,
   RoomTypeId,
   StaffMember,
@@ -18,6 +19,21 @@ import {
 } from '@/sim/types';
 
 const PASSENGER_CABIN_IDS: RoomTypeId[] = ['bunk', 'cabin', 'deluxe_cabin'];
+
+/**
+ * Canonical role → room-type assignment matrix (chips + smart dispatch).
+ * Keep in sync with ROOM_CATALOG preferredRole / operatingRoles.
+ */
+export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> = {
+  housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
+  janitor: ['toilet'],
+  short_order_cook: ['snack', 'buffet'],
+  bartender: ['pool', 'theater'],
+  chef: ['restaurant'],
+  waiter: ['restaurant'],
+  dealer: ['slots', 'blackjack'],
+  medic: ['medbay'],
+};
 
 export function isPassengerCabin(typeId: RoomTypeId): boolean {
   return PASSENGER_CABIN_IDS.includes(typeId);
@@ -84,52 +100,63 @@ export function housekeepingBudgetRemaining(
   return Math.max(0, HOUSEKEEPING_BUDGET - housekeepingWeightUsed(member, rooms));
 }
 
+/** Map legacy save role ids onto current StaffRole values. */
+export function normalizeStaffRole(raw: string | undefined | null): StaffRole {
+  if (raw === 'busboy') return 'short_order_cook';
+  if (raw && raw in STAFF_ROLE_INFO) return raw as StaffRole;
+  return 'janitor';
+}
+
 /** Rooms a role may be stationed to (chip list — no all-rooms dump). */
 export function getEligibleRoomsForRole(
   role: StaffRole,
   rooms: readonly RoomInstance[]
 ): RoomInstance[] {
-  switch (role) {
-    case 'housekeeping':
-      return rooms.filter((r) => isPassengerCabin(r.typeId));
-    case 'janitor':
-      return rooms.filter((r) => {
-        const cat = ROOM_CATALOG[r.typeId].category;
-        return r.typeId === 'toilet' || cat === 'utility';
-      });
-    case 'busboy':
-      return rooms.filter((r) => ROOM_CATALOG[r.typeId].operatingRoles?.includes('busboy'));
-    case 'chef':
-      return rooms.filter((r) => ROOM_CATALOG[r.typeId].operatingRoles?.includes('chef'));
-    case 'waiter':
-      return rooms.filter(
-        (r) =>
-          ROOM_CATALOG[r.typeId].operatingRoles?.includes('waiter') ||
-          ROOM_CATALOG[r.typeId].comboRole === 'waiter' ||
-          r.typeId === 'deluxe_cabin' ||
-          r.typeId === 'theater'
-      );
-    case 'dealer':
-      return rooms.filter((r) => ROOM_CATALOG[r.typeId].operatingRoles?.includes('dealer'));
-    case 'medic':
-      return rooms.filter((r) => ROOM_CATALOG[r.typeId].operatingRoles?.includes('medic'));
-    default:
-      return [];
+  if (role === 'janitor') {
+    // Toilets + any future utility rooms
+    return rooms.filter((r) => {
+      const cat = ROOM_CATALOG[r.typeId].category;
+      return r.typeId === 'toilet' || cat === 'utility';
+    });
   }
+  const allowed = new Set(ROLE_ELIGIBLE_ROOM_TYPES[role] ?? []);
+  return rooms.filter((r) => allowed.has(r.typeId));
 }
 
 export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): string {
   const label = STAFF_ROLE_INFO[role].label;
   if (eligibleCount <= 0) {
-    if (role === 'housekeeping') return `${label}: zone Passenger Cabins to assign coverage.`;
-    if (role === 'janitor') return `${label}: zone Toilets / utility to assign.`;
-    return `${label}: no eligible rooms yet.`;
+    switch (role) {
+      case 'housekeeping':
+        return `${label}: zone Passenger Cabins to assign coverage.`;
+      case 'janitor':
+        return `${label}: zone Toilets / utility to assign.`;
+      case 'short_order_cook':
+        return `${label}: zone Hotdog Shack / Buffet to assign.`;
+      case 'bartender':
+        return `${label}: zone Pool / Theater to assign.`;
+      case 'chef':
+      case 'waiter':
+        return `${label}: zone a Michelin Restaurant to assign.`;
+      case 'dealer':
+        return `${label}: zone Slots / Blackjack to assign.`;
+      case 'medic':
+        return `${label}: zone a Medical Bay to assign.`;
+      default:
+        return `${label}: no eligible rooms yet.`;
+    }
   }
   if (role === 'housekeeping') {
     return `Can cover passenger cabins (budget ${HOUSEKEEPING_BUDGET}: Single ${HOUSEKEEPING_CABIN_WEIGHT.bunk} · Double ${HOUSEKEEPING_CABIN_WEIGHT.cabin} · Deluxe ${HOUSEKEEPING_CABIN_WEIGHT.deluxe_cabin}). ${eligibleCount} cabin${eligibleCount === 1 ? '' : 's'} available.`;
   }
   if (role === 'janitor') {
     return `Can be assigned to ${eligibleCount} toilet/utility room${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'short_order_cook') {
+    return `Can be assigned to ${eligibleCount} snack/buffet room${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'bartender') {
+    return `Can be assigned to ${eligibleCount} entertainment/bar room${eligibleCount === 1 ? '' : 's'}.`;
   }
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }
@@ -144,8 +171,6 @@ export function getUncoveredCabinIds(
     if (m.role !== 'housekeeping') continue;
     for (const id of getAssignedRoomIds(m)) covered.add(id);
   }
-  // Also count Smart Manager auto housekeepers as covering dirtiest uncovered — handled at sim time.
-  // Manual coverage only for "under-covered" hints when not on auto:
   const uncovered = new Set<string>();
   for (const r of rooms) {
     if (!isPassengerCabin(r.typeId)) continue;
@@ -154,16 +179,20 @@ export function getUncoveredCabinIds(
   return uncovered;
 }
 
-export function normalizeStaffMember(raw: StaffMember): StaffMember {
+export function normalizeStaffMember(
+  raw: StaffMember & { role?: LegacyStaffRole | string }
+): StaffMember {
+  const role = normalizeStaffRole(raw.role);
   const ids = Array.isArray(raw.assignedRoomIds) ? [...raw.assignedRoomIds] : [];
   if (raw.assignedRoomId && !ids.includes(raw.assignedRoomId)) {
     ids.unshift(raw.assignedRoomId);
   }
   const assignedRoomId =
-    raw.role === 'housekeeping' ? ids[0] ?? null : raw.assignedRoomId ?? ids[0] ?? null;
+    role === 'housekeeping' ? ids[0] ?? null : raw.assignedRoomId ?? ids[0] ?? null;
   return {
     ...raw,
+    role,
     assignedRoomId,
-    assignedRoomIds: raw.role === 'housekeeping' ? ids : assignedRoomId ? [assignedRoomId] : [],
+    assignedRoomIds: role === 'housekeeping' ? ids : assignedRoomId ? [assignedRoomId] : [],
   };
 }
