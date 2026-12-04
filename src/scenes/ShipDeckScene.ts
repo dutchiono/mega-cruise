@@ -565,7 +565,15 @@ export class ShipDeckScene extends Phaser.Scene {
     const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
     const manualByRoomId = new Map<string, string>();
     for (const s of snap.staff) {
-      if (s.assignedRoomId) manualByRoomId.set(s.assignedRoomId, s.name.split(' ')[0]);
+      const ids =
+        s.role === 'housekeeping' && s.assignedRoomIds?.length
+          ? s.assignedRoomIds
+          : s.assignedRoomId
+            ? [s.assignedRoomId]
+            : [];
+      for (const id of ids) {
+        if (!manualByRoomId.has(id)) manualByRoomId.set(id, s.name.split(' ')[0]);
+      }
     }
     const disconnectedSet = new Set(snap.hallwayReport.disconnectedRoomIds);
     const gangway = this.deckManager.getGangwayCell();

@@ -163,7 +163,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 1,
     upgradesTo: 'cabin',
     upgradeCost: 1000,
-    preferredRole: 'janitor',
+    preferredRole: 'housekeeping',
     description: 'Fixed +1 pax/room ($300 ticket · $375 Ocean View!). Click later to upgrade in-place → Double → Deluxe Suite.',
     chaosHint: 'Upgrades in-place into Double Cabin & Deluxe Suite.',
   },
@@ -307,7 +307,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradesTo: 'deluxe_cabin',
     upgradeCost: 2500,
     upgradeOnly: true,
-    preferredRole: 'janitor',
+    preferredRole: 'housekeeping',
     description: 'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($400/pax · $500 Ocean View!).',
     chaosHint: 'Unlocks Upside-Down Pineapple Door drama.',
   },
@@ -753,6 +753,23 @@ export const HULL_REFITS: HullRefitDef[] = [
   },
 ];
 
+/** Housekeeping weight budget per hire (~10). Tunable cabin costs below. */
+export const HOUSEKEEPING_BUDGET = 10;
+
+/** Weight a housekeeper spends to cover one passenger cabin. */
+export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
+  bunk: 1,
+  cabin: 2,
+  deluxe_cabin: 4,
+};
+
+/** Ideal footprint (cells) for soft cabin size-fit hints. */
+export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
+  bunk: 1,
+  cabin: 2,
+  deluxe_cabin: 3,
+};
+
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
   { label: string; hireCost: number; wagePerLeg: number; requiredTier: ProgressionTier; requiredTech?: TechId; perkSummary: string }
@@ -762,7 +779,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerLeg: 150,
     requiredTier: 1,
-    perkSummary: 'Cleans decks & unclogs heads. Manual room assignment: +30% speed & prevents clogs!',
+    perkSummary: 'Toilets & utility only — unclogs heads and keeps plumbing fresh. Station for +30%!',
+  },
+  housekeeping: {
+    label: 'Housekeeping',
+    hireCost: 350,
+    wagePerLeg: 180,
+    requiredTier: 1,
+    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} weight (Single ${HOUSEKEEPING_CABIN_WEIGHT.bunk}, Double ${HOUSEKEEPING_CABIN_WEIGHT.cabin}, Deluxe ${HOUSEKEEPING_CABIN_WEIGHT.deluxe_cabin}). Under-covered cabins get dirty!`,
   },
   busboy: {
     label: 'Busboy',
@@ -807,6 +831,7 @@ export const STAFF_ROLE_INFO: Record<
 
 export const STAFF_NAME_POOL: Record<StaffRole, string[]> = {
   janitor: ['Carl', 'Brenda', 'Mop-Top Eddie', 'Svetlana', 'Gus', 'Doris', 'Tito', 'Marge'],
+  housekeeping: ['Rosa', 'Mei', 'Harper', 'Imani', 'Lucia', 'Owen', 'Priya', 'Sam'],
   busboy: ['Timmy', 'Scooter', 'Lina', 'Paco', 'Devon', 'Kiki'],
   chef: ['Chef Pierre', 'Chef Gordon', 'Chef Nona', 'Chef Kenji', 'Chef Marcel'],
   waiter: ['Jules', 'Sophia', 'Mateo', 'Clara', 'Andre', 'Nina'],

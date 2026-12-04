@@ -956,6 +956,43 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 0.76rem;
 }
 
+.assign-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.assign-chip {
+  border: 1px solid var(--border);
+  background: #152433;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.assign-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #1a3148;
+}
+.assign-chip.selected {
+  border-color: var(--gold);
+  background: #4a3c12;
+  color: var(--gold);
+}
+.assign-chip.dimmed,
+.assign-chip:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.assign-hint {
+  font-size: 0.7rem;
+  color: var(--muted);
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
 .danger-link {
   align-self: flex-end;
   background: transparent;

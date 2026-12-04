@@ -56,6 +56,7 @@ const SHIRT_PALETTE = [0xff7043, 0xffca28, 0x26c6da, 0xab47bc, 0x66bb6a, 0xec407
 
 const ROLE_COLORS: Record<StaffRole, { body: number; hat?: number }> = {
   janitor: { body: 0x29b6f6, hat: 0x0277bd },
+  housekeeping: { body: 0x8d6e63, hat: 0xffecb3 },
   busboy: { body: 0x26a69a, hat: 0xffffff },
   chef: { body: 0xf5f5f5, hat: 0xffffff },
   waiter: { body: 0x263238, hat: 0xffd54f },
@@ -865,7 +866,11 @@ export class ShipLifeRenderer {
     const activeIds = new Set<string>();
 
     for (const member of snap.staff) {
-      const roomId = member.assignedRoomId ?? member.activeRoomId;
+      const roomId =
+        member.activeRoomId ??
+        (member.role === 'housekeeping' && member.assignedRoomIds?.length
+          ? member.assignedRoomIds[0]
+          : member.assignedRoomId);
       // Stay on the staff member's assigned deck — never fall back onto rooms on the viewed Z.
       const targetRoom = roomId ? snap.rooms.find((r) => r.id === roomId) : undefined;
       if (!targetRoom || targetRoom.cells.length === 0 || targetRoom.z !== activeDeck) continue;

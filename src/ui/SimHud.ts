@@ -3,10 +3,20 @@ import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
+  HOUSEKEEPING_BUDGET,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   STAFF_ROLE_INFO,
 } from '@/sim/data/catalog';
+import {
+  eligibleAssignmentHint,
+  getAssignedRoomIds,
+  getCabinSizeFit,
+  getEligibleRoomsForRole,
+  housekeepingBudgetRemaining,
+  housekeepingWeightForRoom,
+  isStaffAssignedToRoom,
+} from '@/sim/staffing';
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
@@ -907,6 +917,12 @@ export class SimHud {
             ? `${room.cells.length} cell(s) · Handles ${stInfo.effectiveCapacity}/${stInfo.rawCapacity} pax (${Math.round(stInfo.multiplier * 100)}%)`
             : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
 
+    const sizeFit = getCabinSizeFit(room);
+    const sizeFitHtml =
+      sizeFit?.fit === 'off' && sizeFit.hint
+        ? `<div class="guide-warn">⚠ ${sizeFit.hint}</div>`
+        : '';
+
     const staffingBadgeHtml =
       stInfo && stInfo.requiredStaffCount > 0
         ? stInfo.status === 'closed'
@@ -945,23 +961,40 @@ export class SimHud {
       upgradeHtml = `<div class="pill ok-pill" style="align-self:flex-start;">★ Max Tier Zone</div>`;
     }
 
-    const assigned = snap.staff.filter((s) => s.assignedRoomId === room.id);
+    const assigned = snap.staff.filter((s) => isStaffAssignedToRoom(s, room.id));
+    const eligibleStaff = snap.staff.filter((s) =>
+      getEligibleRoomsForRole(s.role, snap.rooms).some((r) => r.id === room.id)
+    );
     const staffPicker =
-      snap.staff.length > 0
+      eligibleStaff.length > 0
         ? `
-          <label class="assign-label">
-            Quick-Assign Crew (+30% Hands-On):
-            <select id="insp-assign-staff">
-              <option value="">— Pick staffer to station here —</option>
-              ${snap.staff
-                .map(
-                  (s) =>
-                    `<option value="${s.id}">${s.name} (${STAFF_ROLE_INFO[s.role].label})${s.assignedRoomId === room.id ? ' ★ here' : ''}</option>`
-                )
+          <div class="assign-label">
+            Station eligible crew here (+30% Hands-On):
+            <div class="assign-hint">Only roles that can work this room are shown.</div>
+            <div class="assign-chip-row">
+              ${eligibleStaff
+                .map((s) => {
+                  const on = isStaffAssignedToRoom(s, room.id);
+                  const weight =
+                    s.role === 'housekeeping' ? housekeepingWeightForRoom(room.typeId) : 0;
+                  const remaining =
+                    s.role === 'housekeeping'
+                      ? housekeepingBudgetRemaining(s, snap.rooms)
+                      : 0;
+                  const dim =
+                    s.role === 'housekeeping' && !on && weight > remaining;
+                  return `<button type="button" class="assign-chip ${on ? 'selected' : ''} ${dim ? 'dimmed' : ''}" data-insp-toggle-staff="${s.id}" data-room="${room.id}" ${dim ? 'disabled' : ''}>
+                    ${on ? '★ ' : ''}${s.name} · ${STAFF_ROLE_INFO[s.role].label}${
+                      s.role === 'housekeeping' ? ` · ${remaining}/${HOUSEKEEPING_BUDGET}` : ''
+                    }
+                  </button>`;
+                })
                 .join('')}
-            </select>
-          </label>`
-        : '';
+            </div>
+          </div>`
+        : snap.staff.length > 0
+          ? `<div class="assign-hint">No hired crew can station in this room type — hire the right role in Crew.</div>`
+          : '';
 
     const envChipsHtml = envInfo
       ? `<div class="env-chip-row">
@@ -981,6 +1014,7 @@ export class SimHud {
       <div class="card-meta">${capDesc}</div>
       ${envChipsHtml}
       ${staffingBadgeHtml}
+      ${sizeFitHtml}
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
@@ -1002,9 +1036,22 @@ export class SimHud {
     el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
       this.toggleTopMenu('crew');
     });
-    el.querySelector<HTMLSelectElement>('#insp-assign-staff')?.addEventListener('change', (e) => {
-      const val = (e.target as HTMLSelectElement).value;
-      if (val) this.sim.assignStaffToRoom(val, room.id);
+    el.querySelectorAll<HTMLElement>('[data-insp-toggle-staff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const staffId = btn.dataset.inspToggleStaff!;
+        const member = snap.staff.find((s) => s.id === staffId);
+        if (!member) return;
+        if (isStaffAssignedToRoom(member, room.id)) {
+          if (member.role === 'housekeeping') {
+            const res = this.sim.toggleHousekeepingRoom(staffId, room.id);
+            if (!res.ok && res.message) this.showToast(res.message, 'err');
+          } else {
+            this.sim.assignStaffToRoom(staffId, null);
+          }
+        } else {
+          this.sim.assignStaffToRoom(staffId, room.id);
+        }
+      });
     });
   }
 
@@ -1332,25 +1379,51 @@ export class SimHud {
             <div class="card-sub">Reach 2★ (18 Rep) or buy the Party Ferry to auto-unlock AI auto-dispatch. Meanwhile, assign crew to specific rooms for +30% speed &amp; VIP tips!</div>
           </div>`;
 
-      const roomOptions = snap.rooms
-        .map((r) => `<option value="${r.id}">Room ${r.code} — ${ROOM_CATALOG[r.typeId].name} (D${r.z + 1})</option>`)
-        .join('');
-
       const roster =
         snap.staff.length === 0
           ? `<div class="hint">No crew hired yet.</div>`
           : snap.staff
               .map((m) => {
-                const assigned = snap.rooms.find((r) => r.id === m.assignedRoomId);
+                const assignedIds = getAssignedRoomIds(m);
+                const assignedRooms = assignedIds
+                  .map((id) => snap.rooms.find((r) => r.id === id))
+                  .filter(Boolean);
                 const active = snap.rooms.find((r) => r.id === m.activeRoomId);
-                const badge = assigned
-                  ? `<span class="pill micro-pill">★ +30% (${assigned.code})</span>`
-                  : snap.smartManagerEnabled
-                    ? `<span class="pill ok-pill">Auto${active ? ` → ${active.code}` : ''}</span>`
-                    : `<span class="pill warn-pill">Roam (35%)</span>`;
-                const opts =
-                  `<option value="" ${m.assignedRoomId === null ? 'selected' : ''}>${snap.smartManagerEnabled ? 'Auto (Smart Manager)' : 'Unassigned'}</option>` +
-                  roomOptions.replace(`value="${m.assignedRoomId}"`, `value="${m.assignedRoomId}" selected`);
+                const badge =
+                  assignedRooms.length > 0
+                    ? `<span class="pill micro-pill">★ +30% (${assignedRooms.map((r) => r!.code).join(', ')})</span>`
+                    : snap.smartManagerEnabled
+                      ? `<span class="pill ok-pill">Auto${active ? ` → ${active.code}` : ''}</span>`
+                      : `<span class="pill warn-pill">Roam (35%)</span>`;
+                const eligible = getEligibleRoomsForRole(m.role, snap.rooms);
+                const remaining =
+                  m.role === 'housekeeping' ? housekeepingBudgetRemaining(m, snap.rooms) : 0;
+                const chips =
+                  eligible.length === 0
+                    ? `<div class="assign-hint">${eligibleAssignmentHint(m.role, 0)}</div>`
+                    : `<div class="assign-hint">${eligibleAssignmentHint(m.role, eligible.length)}${
+                        m.role === 'housekeeping'
+                          ? ` · Budget left: ${remaining}/${HOUSEKEEPING_BUDGET}`
+                          : ''
+                      }</div>
+                      <div class="assign-chip-row">
+                        <button type="button" class="assign-chip ${assignedIds.length === 0 ? 'selected' : ''}" data-assign-clear="${m.id}">
+                          ${snap.smartManagerEnabled ? 'Auto' : 'Unassigned'}
+                        </button>
+                        ${eligible
+                          .map((r) => {
+                            const on = isStaffAssignedToRoom(m, r.id);
+                            const w = housekeepingWeightForRoom(r.typeId);
+                            const dim =
+                              m.role === 'housekeeping' && !on && w > remaining;
+                            const weightTag =
+                              m.role === 'housekeeping' ? ` · ${w}` : '';
+                            return `<button type="button" class="assign-chip ${on ? 'selected' : ''} ${dim ? 'dimmed' : ''}" data-assign-room="${m.id}" data-room="${r.id}" ${dim ? 'disabled' : ''}>
+                              ${on ? '★ ' : ''}${r.code} ${ROOM_CATALOG[r.typeId].shortLabel}${weightTag}
+                            </button>`;
+                          })
+                          .join('')}
+                      </div>`;
                 return `
                   <div class="card">
                     <div class="card-head">
@@ -1361,22 +1434,29 @@ export class SimHud {
                       ${badge}
                       ${m.tipsEarned > 0 ? `<span class="tip-badge">Tips: $${m.tipsEarned}</span>` : ''}
                     </div>
-                    <label class="assign-label">
-                      Station:
-                      <select data-assign-staff="${m.id}">${opts}</select>
-                    </label>
+                    <div class="assign-label">Station (eligible rooms only):</div>
+                    ${chips}
                     <button type="button" class="danger-link" data-fire-staff="${m.id}">Release</button>
                   </div>`;
               })
               .join('');
 
-      const roles: StaffRole[] = ['janitor', 'busboy', 'dealer', 'chef', 'waiter', 'medic'];
+      const roles: StaffRole[] = [
+        'janitor',
+        'housekeeping',
+        'busboy',
+        'dealer',
+        'chef',
+        'waiter',
+        'medic',
+      ];
       const recruitCards = roles
         .map((role) => {
           const info = STAFF_ROLE_INFO[role];
           const unlocked = snap.progressionTier >= info.requiredTier;
           const hasBunk = snap.staff.length < snap.staffCapacity;
           const canHire = unlocked && hasBunk && snap.funds >= info.hireCost;
+          const eligibleN = getEligibleRoomsForRole(role, snap.rooms).length;
           return `
             <div class="card ${!unlocked ? 'locked' : ''}">
               <div class="card-head">
@@ -1385,6 +1465,7 @@ export class SimHud {
               </div>
               <div class="card-meta">$${info.wagePerLeg}/leg</div>
               <div class="card-sub">${info.perkSummary}</div>
+              <div class="assign-hint">${eligibleAssignmentHint(role, eligibleN)}</div>
               <button type="button" class="primary-btn" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
                 ${!unlocked ? `Unlocks at Tier ${info.requiredTier}` : !hasBunk ? 'Need Staff Cabin' : `Hire ($${info.hireCost})`}
               </button>
@@ -1396,7 +1477,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Staff Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone another Staff Cabin in 🛏 Cabins to hire more.' : 'Station crew onto specific rooms for +30% speed & VIP tips, or let Smart Manager auto-dispatch.'}</p>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone another Staff Cabin in 🛏 Cabins to hire more.' : 'Tap eligible room chips to station crew (+30%). Housekeeping multi-selects cabins until weight is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1652,14 +1733,39 @@ export class SimHud {
 
     container.querySelectorAll<HTMLElement>('[data-hire-role]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const res = this.sim.hireStaff(btn.dataset.hireRole as StaffRole);
+        const role = btn.dataset.hireRole as StaffRole;
+        const res = this.sim.hireStaff(role);
         if (!res.ok && res.message) this.showToast(res.message, 'err');
+        else {
+          const eligible = getEligibleRoomsForRole(role, snap.rooms).length;
+          this.showToast(
+            `Hired ${STAFF_ROLE_INFO[role].label}! ${eligibleAssignmentHint(role, eligible)}`,
+            'ok'
+          );
+        }
       });
     });
 
-    container.querySelectorAll<HTMLSelectElement>('[data-assign-staff]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        this.sim.assignStaffToRoom(sel.dataset.assignStaff!, sel.value ? sel.value : null);
+    container.querySelectorAll<HTMLElement>('[data-assign-clear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.sim.assignStaffToRoom(btn.dataset.assignClear!, null);
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-assign-room]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const staffId = btn.dataset.assignRoom!;
+        const roomId = btn.dataset.room!;
+        const member = snap.staff.find((s) => s.id === staffId);
+        if (!member) return;
+        if (member.role === 'housekeeping') {
+          const res = this.sim.toggleHousekeepingRoom(staffId, roomId);
+          if (!res.ok && res.message) this.showToast(res.message, 'err');
+        } else if (isStaffAssignedToRoom(member, roomId)) {
+          this.sim.assignStaffToRoom(staffId, null);
+        } else {
+          this.sim.assignStaffToRoom(staffId, roomId);
+        }
       });
     });
 

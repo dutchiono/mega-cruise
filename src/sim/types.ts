@@ -25,7 +25,14 @@ export type RoomTypeId =
   | 'theater'
   | 'brig';
 
-export type StaffRole = 'janitor' | 'busboy' | 'chef' | 'waiter' | 'dealer' | 'medic';
+export type StaffRole =
+  | 'janitor'
+  | 'housekeeping'
+  | 'busboy'
+  | 'chef'
+  | 'waiter'
+  | 'dealer'
+  | 'medic';
 
 export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
 
@@ -269,16 +276,22 @@ export interface StaffMember {
   role: StaffRole;
   wagePerLeg: number;
   /**
-   * When set, player manually assigned this staffer to a specific room (e.g. Room 2B)
-   * granting the +30% "Hands-On" Micro Perk + VIP tip chance!
-   * When null, Smart Manager auto-dispatches them (if unlocked & enabled).
+   * Primary manual station (single-room roles). Null = Auto / Unassigned.
+   * Housekeeping also mirrors the first of `assignedRoomIds`.
    */
   assignedRoomId: string | null;
+  /**
+   * Housekeeping multi-room stations (weight budget). Other roles keep at most one id here.
+   */
+  assignedRoomIds: string[];
   /** Current room being serviced (manual or auto-dispatched). */
   activeRoomId: string | null;
   /** Total VIP tips earned via manual assignment. */
   tipsEarned: number;
 }
+
+/** Soft cabin footprint fit vs ideal cell count (hints only — not a hard block). */
+export type CabinSizeFit = 'ideal' | 'off';
 
 export interface HullRefitDef {
   id: string;
