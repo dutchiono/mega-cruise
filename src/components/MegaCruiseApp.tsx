@@ -1,17 +1,26 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 export function MegaCruiseApp() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
     let cancelled = false;
     let instance: { getPhaserGame: () => { destroy: (removeCanvas: boolean) => void } } | null = null;
 
     // Dynamically import Phaser on the client only so Next.js SSR / static export never touches window/canvas.
-    void import('@/core/Game').then(({ Game }) => {
-      if (cancelled) return;
-      instance = new Game();
-    });
+    void import('@/core/Game')
+      .then(({ Game }) => {
+        if (cancelled || !containerRef.current) return;
+        instance = new Game(containerRef.current);
+      })
+      .catch((err) => {
+        console.error('Mega Cruise Phaser boot failed:', err);
+      });
 
     return () => {
       cancelled = true;
@@ -19,6 +28,7 @@ export function MegaCruiseApp() {
         instance.getPhaserGame().destroy(true);
         instance = null;
       }
+      container.innerHTML = '';
     };
   }, []);
 
@@ -26,7 +36,7 @@ export function MegaCruiseApp() {
     <>
       {/* FULL-BLEED ISOMETRIC OCEAN & SHIP VIEWPORT */}
       <main id="viewport">
-        <div id="game-container" />
+        <div id="game-container" ref={containerRef} />
       </main>
 
       {/* FLOATING TOP TELEMETRY BAR (click badges to open top submenus!) */}

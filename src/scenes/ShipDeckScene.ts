@@ -59,6 +59,7 @@ export class ShipDeckScene extends Phaser.Scene {
       STARTING_FOOTPRINT.height,
       STARTING_FOOTPRINT.decks
     );
+    this.seedStarterWalls();
 
     this.floorGraphics = this.add.graphics().setDepth(0);
     this.roomGraphics = this.add.graphics().setDepth(2);
@@ -203,6 +204,18 @@ export class ShipDeckScene extends Phaser.Scene {
     this.clearSelectionHover();
     this.redraw();
     this.hud.forceRefresh();
+  }
+
+  private seedStarterWalls(): void {
+    // Frame the starter Coastal Bucket's back bulkhead & cabin partitions with Mike's extruded 3D walls!
+    const w = this.deckManager.getWidth();
+    const h = this.deckManager.getHeight();
+    // Back bulkhead along top-left & top-right hull edges (leaves front open for clear iso view)
+    for (let x = 0; x < w; x++) this.deckManager.addWall(x, 0, 0, 0);
+    for (let y = 0; y < h; y++) this.deckManager.addWall(0, y, 3, 0);
+    // Partition wall separating 1A & 1B Single Cabins + wall dividing cabins from walkway
+    this.deckManager.addWall(0, 0, 1, 0);
+    this.deckManager.addWall(1, 0, 1, 0);
   }
 
   private centerGrid(): void {
@@ -569,8 +582,13 @@ export class ShipDeckScene extends Phaser.Scene {
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
     );
-    for (const seg of segs) {
-      this.deckManager.addWall(seg.x, seg.y, seg.edge);
+    if (segs.length === 1) {
+      // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
+      this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);
+    } else {
+      for (const seg of segs) {
+        this.deckManager.addWall(seg.x, seg.y, seg.edge);
+      }
     }
     this.wallStart = null;
     this.wallPreviewEnd = null;
