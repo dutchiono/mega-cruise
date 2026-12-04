@@ -226,7 +226,11 @@ export function MegaCruiseApp() {
             <span className="dock-ico">🧱</span>
             <span className="dock-lbl">Wall</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls or Demolish Rooms">
+          <button type="button" className="dock-btn" id="dock-tool-door" title="Doors — click an edge to place a cabin door (walkable; still separates rooms)">
+            <span className="dock-ico">🚪</span>
+            <span className="dock-lbl">Doors</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
             <span className="dock-ico">🗑</span>
             <span className="dock-lbl">Clear</span>
           </button>

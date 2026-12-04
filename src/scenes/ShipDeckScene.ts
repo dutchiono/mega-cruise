@@ -404,6 +404,7 @@ export class ShipDeckScene extends Phaser.Scene {
         const payload = {
           sim: this.sim.exportSaveData(),
           walls: this.deckManager.exportAllWalls(),
+          doors: this.deckManager.exportAllDoors(),
         };
         window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
       } catch {
@@ -420,13 +421,14 @@ export class ShipDeckScene extends Phaser.Scene {
       const parsed = JSON.parse(raw) as {
         sim?: Record<string, unknown>;
         walls?: { x: number; y: number; edge: WallEdge; z: number }[];
+        doors?: { x: number; y: number; edge: WallEdge; z: number }[];
       };
       if (!parsed?.sim || !Array.isArray(parsed.walls)) return;
       this.isHydratingSave = true;
       const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? []);
       this.sim.importSaveData(parsed.sim);
     } catch {
       // Ignore corrupt save and start fresh
@@ -802,6 +804,32 @@ export class ShipDeckScene extends Phaser.Scene {
       }
       return;
     }
+
+    if (this.toolMode === 'door') {
+      if (this.hoveredEdge) {
+        DeckRenderer.drawDoorOnEdge(
+          this.hoverGraphics,
+          this.hoveredEdge.x,
+          this.hoveredEdge.y,
+          this.hoveredEdge.edge,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          { ghost: true }
+        );
+        GridInteraction.drawEdgeHighlight(
+          this.hoveredEdge.x,
+          this.hoveredEdge.y,
+          this.hoveredEdge.edge,
+          this.hoverGraphics,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          0xffcc66,
+          0.9,
+          3
+        );
+      }
+      return;
+    }
     if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
       const z = this.deckManager.getActiveDeck();
       const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
@@ -845,15 +873,32 @@ export class ShipDeckScene extends Phaser.Scene {
     }
 
     if (this.toolMode === 'demolish' && this.hoveredEdge) {
-      DeckRenderer.drawWallOnEdge(
-        this.hoverGraphics,
+      const isDoor = this.deckManager.hasDoor(
         this.hoveredEdge.x,
         this.hoveredEdge.y,
-        this.hoveredEdge.edge,
-        this.gridOffsetX,
-        this.gridOffsetY,
-        { ghost: true }
+        this.hoveredEdge.edge
       );
+      if (isDoor) {
+        DeckRenderer.drawDoorOnEdge(
+          this.hoverGraphics,
+          this.hoveredEdge.x,
+          this.hoveredEdge.y,
+          this.hoveredEdge.edge,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          { ghost: true }
+        );
+      } else {
+        DeckRenderer.drawWallOnEdge(
+          this.hoverGraphics,
+          this.hoveredEdge.x,
+          this.hoveredEdge.y,
+          this.hoveredEdge.edge,
+          this.gridOffsetX,
+          this.gridOffsetY,
+          { ghost: true }
+        );
+      }
       GridInteraction.drawEdgeHighlight(
         this.hoveredEdge.x,
         this.hoveredEdge.y,
@@ -947,6 +992,21 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
+    if (this.toolMode === 'door') {
+      if (this.hoveredEdge) {
+        this.deckManager.toggleDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        this.selectedCell = null;
+        this.redrawWalls();
+        this.sim.notifyLayoutChanged();
+        this.redrawRooms(true);
+        this.redrawOverlay();
+        this.redrawSelection();
+        this.redrawHover();
+        soundFx.playWall();
+      }
+      return;
+    }
+
     if (this.toolMode === 'build' && this.hoveredCell) {
       this.zoneDragStart = { ...this.hoveredCell };
       this.zoneDragEnd = { ...this.hoveredCell };
@@ -1034,20 +1094,23 @@ export class ShipDeckScene extends Phaser.Scene {
     }
   };
 
-  /** Clear tool: remove whole rooms (once each) and walls under the pointer while dragging. */
+  /** Clear tool: remove whole rooms (once each) and walls/doors under the pointer while dragging. */
   private applyDemolishAtPointer(): void {
     const z = this.deckManager.getActiveDeck();
     let changed = false;
 
-    if (
-      this.hoveredEdge &&
-      this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)
-    ) {
+    if (this.hoveredEdge) {
       const wk = `${this.hoveredEdge.x},${this.hoveredEdge.y},${this.hoveredEdge.edge},${z}`;
       if (!this.demolishedWallKeys.has(wk)) {
-        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
-        this.demolishedWallKeys.add(wk);
-        changed = true;
+        if (this.deckManager.hasDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
+          this.deckManager.removeDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+          this.demolishedWallKeys.add(wk);
+          changed = true;
+        } else if (this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
+          this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+          this.demolishedWallKeys.add(wk);
+          changed = true;
+        }
       }
     }
 
@@ -1145,7 +1208,7 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
-    if (this.toolMode === 'wall') {
+    if (this.toolMode === 'wall' || this.toolMode === 'door') {
       const edge = GridInteraction.getNearestEdge(
         cell.x,
         cell.y,
@@ -1165,7 +1228,7 @@ export class ShipDeckScene extends Phaser.Scene {
         this.hoveredCell = cell;
         dirty = true;
       }
-      if (this.wallStart) {
+      if (this.toolMode === 'wall' && this.wallStart) {
         if (
           !this.wallPreviewEnd ||
           this.wallPreviewEnd.x !== cell.x ||
@@ -1188,7 +1251,9 @@ export class ShipDeckScene extends Phaser.Scene {
         this.gridOffsetX,
         this.gridOffsetY
       ) as WallEdge;
-      const hasWall = this.deckManager.hasWall(cell.x, cell.y, edge);
+      const hasWall =
+        this.deckManager.hasWall(cell.x, cell.y, edge) ||
+        this.deckManager.hasDoor(cell.x, cell.y, edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
       let targetWall = false;
       if (hasWall) {

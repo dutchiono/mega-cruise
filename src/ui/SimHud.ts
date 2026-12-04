@@ -24,7 +24,7 @@ import {
 } from '@/sim/types';
 import { soundFx } from '@/systems/SoundFx';
 
-export type HudToolMode = 'select' | 'wall' | 'build' | 'demolish';
+export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
 type BottomMenuId =
   | 'cabins'
@@ -180,6 +180,14 @@ export class SimHud {
       this.openTopMenu = null;
       this.openBottomMenu = null;
       this.bridge.onSelectTool('wall');
+      this.forceRefresh();
+    }, { signal });
+
+    document.getElementById('dock-tool-door')?.addEventListener('click', () => {
+      this.toolMode = 'door';
+      this.openTopMenu = null;
+      this.openBottomMenu = null;
+      this.bridge.onSelectTool('door');
       this.forceRefresh();
     }, { signal });
 
@@ -453,6 +461,7 @@ export class SimHud {
 
     document.getElementById('dock-tool-select')?.classList.toggle('active', this.toolMode === 'select');
     document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
+    document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
     if (demBtn) {
       demBtn.classList.toggle('active', this.toolMode === 'demolish');
@@ -502,9 +511,15 @@ export class SimHud {
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached('active-tool-pill', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
+      } else if (this.toolMode === 'door') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached(
+          'active-tool-pill',
+          'Doors — click an edge to place a cabin door · rooms stay separate · crew can walk through · Clear removes doors'
+        );
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Clear Tool — click any red-highlighted wall edge to delete wall, or click a room tile to remove · Esc to finish');
+        this.setTextCached('active-tool-pill', 'Clear Tool — drag to clear walls, doors, and whole rooms · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }
