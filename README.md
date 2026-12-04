@@ -1,14 +1,17 @@
 # Mega Cruise
 
-Greenfield **Next.js 15 (App Router) + Phaser 3 + TypeScript** scaffold for an isometric cruise-ship SimTower prototype, configured for static export (`out/`) on OpenGame.
+Greenfield **Next.js (App Router) + Phaser 3 + TypeScript** isometric cruise-ship SimTower game.
 
-## What's in this slice
+## What's in this build
 
-- Iso math + diamond tile floor draw (ported from [parking-lot-tycoon](https://github.com/straubmike/parking-lot-tycoon))
-- Two-click orthogonal extruded wall drawing + two-click room designation with interior wall & overlap validation
-- Cell hover highlight + click-to-select
-- Right-drag pan / wheel zoom camera + responsive desktop resize (`Phaser.Scale.RESIZE`)
-- Deck Z up/down (+ add deck) with shared X×Y footprint
+- Isometric diamond deck grid, two-click orthogonal extruded walls, hover/select, right-drag pan & wheel zoom (`src/core/`, `src/systems/`, `src/scenes/`)
+- Responsive desktop canvas (`Phaser.Scale.RESIZE`) + keyboard shortcuts (`Q`/`E` decks, `Space` pause, `1`/`2` speed, `Esc` cancel/select)
+- Decoupled pure-TypeScript game simulation (`src/sim/`):
+  - **Build-the-boat-up progression:** start on a `6×4`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
+  - **Discrete voyage loops + Cruise Length upgrades + Endgame Perpetual Casino Cruise (`∞`)** with live **Return to Dock** button
+  - **Two-gear staff management:** early **Smart Manager** auto-dispatch OR manual room assignment (e.g. *Carl → Room 2B*) for `+30%` Hands-On perk + VIP tips
+  - **Flags of Convenience, False Flags, Maritime Heat & International Waters** (Velcro Multi-Flag hot-swapping!)
+  - **32 tag-gated & chain-linked chaotic cruise events** (Poop Cruise / Norovirus chain, Jet-Ski Pirates, Pier Runners, PUA Bootcamp, Reddit Dock Crash, Perpetual Casino events, etc.)
 
 ## Run locally
 
@@ -19,11 +22,16 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-## Build (Static Export for OpenGame)
+## Build
 
 ```bash
 npm install
 npm run build
+npm run start
 ```
 
-Writes the static bundle to `out/` (`out/index.html`).
+## Stack
+
+- Next.js 15 (App Router) + React 19
+- Phaser `^3.70` (client-only dynamic mount)
+- TypeScript (strict) with `@/*` → `src/*`
