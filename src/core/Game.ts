@@ -5,17 +5,21 @@ import { ShipDeckScene } from '@/scenes/ShipDeckScene';
 export class Game {
   private readonly phaserGame: Phaser.Game;
 
-  constructor() {
-    const container = document.getElementById('game-container');
-    const width = container?.clientWidth || GAME_CONFIG.width;
-    const height = container?.clientHeight || GAME_CONFIG.height;
+  constructor(parent?: HTMLElement | null) {
+    const container = parent ?? document.getElementById('game-container');
+    if (container) {
+      // Prevent duplicate/detached canvases across React StrictMode or Next.js Fast Refresh
+      container.innerHTML = '';
+    }
+    const width = container?.clientWidth || window.innerWidth || GAME_CONFIG.width;
+    const height = container?.clientHeight || window.innerHeight || GAME_CONFIG.height;
 
     const config: Phaser.Types.Core.GameConfig = {
       type: Phaser.AUTO,
       width,
       height,
       backgroundColor: GAME_CONFIG.backgroundColor,
-      parent: 'game-container',
+      parent: container ?? 'game-container',
       scene: [ShipDeckScene],
       scale: {
         mode: Phaser.Scale.RESIZE,

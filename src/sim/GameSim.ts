@@ -1,0 +1,1705 @@
+import {
+  CRUISE_LENGTHS,
+  HULL_REFITS,
+  ROOM_CATALOG,
+  SHIP_CLASSES,
+  STAFF_NAME_POOL,
+  STAFF_ROLE_INFO,
+  TECH_CATALOG,
+} from '@/sim/data/catalog';
+import { FLAG_CATALOG } from '@/sim/data/flags';
+import { EVENT_CATALOG } from '@/sim/data/events';
+import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
+import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import {
+  ActiveEvent,
+  CruiseLengthId,
+  EventChoiceDef,
+  EventDef,
+  FlagId,
+  LogEntry,
+  MilestoneProgress,
+  PassengerStats,
+  RoomInstance,
+  RoomTypeId,
+  SimSnapshot,
+  StaffMember,
+  StaffRole,
+  TechId,
+  VesselClassId,
+  VoyagePhase,
+  VoyageSummary,
+} from '@/sim/types';
+
+export interface DeckSyncCallbacks {
+  onResizeFootprint: (width: number, height: number) => void;
+  onAddDeck: () => void;
+  onRoomsChanged?: () => void;
+  /** True when any wall sits between two cells inside the rect (perimeter/border walls OK). */
+  hasInteriorWallInRect?: (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    z: number
+  ) => boolean;
+}
+
+type Listener = (snapshot: SimSnapshot) => void;
+
+export class GameSim {
+  private phase: VoyagePhase = 'drydock';
+  private voyageNumber = 0;
+  private funds = 1450;
+  private debtBalance = 0;
+  private debtPaymentPerLeg = 0;
+  private reputation = 5;
+  private vesselClassId: VesselClassId = 'coastal_bucket';
+  private hullWidth = VESSEL_CLASSES.coastal_bucket.baseWidth;
+  private hullHeight = VESSEL_CLASSES.coastal_bucket.baseHeight;
+  private deckCount = VESSEL_CLASSES.coastal_bucket.baseDecks;
+  private completedMilestones = new Set<string>();
+  private passengers = 0;
+  private stats: PassengerStats = {
+    happiness: 78,
+    hunger: 82,
+    boredom: 76,
+    health: 88,
+  };
+
+  private rooms: RoomInstance[] = [];
+  private staff: StaffMember[] = [];
+  private unlockedTech = new Set<TechId>();
+  private completedRefits = new Set<string>();
+  private smartManagerEnabled = false;
+
+  private selectedRoute: string[] = ['bait_bay'];
+  private currentLegIndex = 0;
+  private legElapsedSec = 0;
+  private cruiseDay = 1;
+  private selectedCruiseLength: CruiseLengthId = 'day_trip';
+  private unlockedCruiseLengths = new Set<CruiseLengthId>(['day_trip']);
+  private isPerpetualVoyage = false;
+  private speed: 0 | 1 | 2 = 1;
+
+  private activeFlag: FlagId = 'domestic';
+  private ownedFlags = new Set<FlagId>(['domestic']);
+  private maritimeHeat = 0;
+  private wasInIntlWaters = false;
+
+  private activeEvent: ActiveEvent | null = null;
+  private lastSummary: VoyageSummary | null = null;
+  private logs: LogEntry[] = [];
+  private nextLogId = 1;
+  private nextRoomSeq = 1;
+  private nextStaffSeq = 1;
+
+  private flags = new Set<string>();
+  private queuedEventIds: string[] = [];
+  private firedEventIdsThisVoyage = new Set<string>();
+  private firedOneTimeEvents = new Set<string>();
+  private legEventCheckpoints: number[] = [];
+
+  // Running tallies for the current voyage debrief
+  private voyageTicketRev = 0;
+  private voyageOnboardRev = 0;
+  private voyageMicroTips = 0;
+  private voyageEventFunds = 0;
+  private voyagePortFees = 0;
+  private voyageRoomUpkeep = 0;
+  private voyageStaffWages = 0;
+  private voyageLoanPayments = 0;
+  private voyageEventsFaced: string[] = [];
+  private voyageStatSamples = 0;
+  private voyageHappySum = 0;
+  private voyageHealthSum = 0;
+  private tipAccumSec = 0;
+
+  private listeners = new Set<Listener>();
+
+  constructor(private readonly deckCallbacks: DeckSyncCallbacks) {
+    this.seedStarterShip();
+  }
+
+  private seedStarterShip(): void {
+    // Cramped 1-deck starter ship ("Coastal Bucket"):
+    // 2 Single Cabins (+1 pax each = 2 pax), 1 Staff Cabin (houses 2 crew), 2-cell Hotdog Shack (serves 4), 1-cell Head (serves 4).
+    this.createRoomInternal('bunk', 0, 0, 0);
+    this.createRoomInternal('bunk', 1, 0, 0);
+    this.createRoomInternal('staff_cabin', 0, 3, 0);
+    const dogs = this.createRoomInternal('snack', 3, 1, 0);
+    dogs.cells.push({ x: 4, y: 1 });
+    const toilet = this.createRoomInternal('toilet', 4, 2, 0);
+
+    const carl: StaffMember = {
+      id: `staff-${this.nextStaffSeq++}`,
+      name: 'Carl',
+      role: 'janitor',
+      wagePerLeg: STAFF_ROLE_INFO.janitor.wagePerLeg,
+      assignedRoomId: toilet.id,
+      activeRoomId: toilet.id,
+      tipsEarned: 0,
+    };
+    this.staff.push(carl);
+
+    this.pushLog(
+      'Welcome aboard! Drag rectangles to zone Cabins (fixed pax/room), Staff Cabins (+2 crew bunks), or Dining/Fun zones (scales per cell)!',
+      'info'
+    );
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot();
+    for (const fn of this.listeners) fn(snap);
+  }
+
+  getRooms(): readonly RoomInstance[] {
+    return this.rooms;
+  }
+
+  getRoomAt(x: number, y: number, z: number): RoomInstance | undefined {
+    return this.rooms.find(
+      (r) => r.z === z && r.cells.some((c) => c.x === x && c.y === y)
+    );
+  }
+
+  getServiceCapacity(): { food: number; fun: number; utility: number; medical: number } {
+    let food = 0;
+    let fun = 0;
+    let utility = 0;
+    let medical = 0;
+    for (const r of this.rooms) {
+      if (r.broken) continue;
+      const def = ROOM_CATALOG[r.typeId];
+      const cap = r.cells.length * def.servePerCell;
+      if (def.category === 'food') food += cap;
+      else if (def.category === 'fun') fun += cap;
+      else if (def.category === 'utility') utility += cap;
+      else if (r.typeId === 'medbay') medical += cap;
+    }
+    return { food, fun, utility, medical };
+  }
+
+  getStars(): number {
+    let stars = 1;
+    for (const cls of SHIP_CLASSES) {
+      if (this.reputation >= cls.minReputation) stars = cls.stars;
+    }
+    return stars;
+  }
+
+  getShipClassName(): string {
+    return VESSEL_CLASSES[this.vesselClassId].name;
+  }
+
+  getCapacity(): number {
+    return this.rooms.reduce((sum, r) => sum + ROOM_CATALOG[r.typeId].capacity, 0);
+  }
+
+  getStaffCapacity(): number {
+    return this.rooms.reduce((sum, r) => sum + ROOM_CATALOG[r.typeId].staffCapacity, 0);
+  }
+
+  isHullAtMaxStats(): boolean {
+    const v = VESSEL_CLASSES[this.vesselClassId];
+    return this.hullWidth >= v.maxWidth && this.hullHeight >= v.maxHeight && this.deckCount >= v.maxDecks;
+  }
+
+  getNetEquity(): number {
+    const vesselVal = VESSEL_CLASSES[this.vesselClassId].tradeInValue;
+    const roomAssetVal = this.rooms.reduce((s, r) => s + Math.round(ROOM_CATALOG[r.typeId].cost * 0.5), 0);
+    return Math.round(this.funds + vesselVal + roomAssetVal - this.debtBalance);
+  }
+
+  private buildMilestones(): MilestoneProgress[] {
+    const v = VESSEL_CLASSES[this.vesselClassId];
+    return [
+      {
+        id: 'ms_first_voyage',
+        title: 'Maiden Voyage',
+        detail: 'Complete your first cruise loop and return to Pier 9 Drydock.',
+        rewardFunds: 250,
+        completed: this.completedMilestones.has('ms_first_voyage'),
+      },
+      {
+        id: 'ms_expand_vessel',
+        title: 'Push the Hull',
+        detail: `Widen your ${v.name} hull or stamp an extra deck (up to hull cap!).`,
+        rewardFunds: 300,
+        completed: this.completedMilestones.has('ms_expand_vessel'),
+      },
+      {
+        id: 'ms_crew_up',
+        title: 'Build Your Crew',
+        detail: 'Hire a 2nd crew member OR unlock the early Smart Manager.',
+        rewardFunds: 350,
+        completed: this.completedMilestones.has('ms_crew_up'),
+      },
+      {
+        id: 'ms_upgrade_vessel',
+        title: 'Commission a Bigger Vessel',
+        detail: 'Outgrow the Coastal Bucket (use a Bank Loan if needed!) & buy a Party Ferry+.',
+        rewardFunds: 550,
+        completed: this.completedMilestones.has('ms_upgrade_vessel'),
+      },
+      {
+        id: 'ms_food_evolution',
+        title: 'Hotdog Shack → Restaurant',
+        detail: 'Unlock Fine Dining Restaurant and hire a Chef or Waiter.',
+        rewardFunds: 850,
+        completed: this.completedMilestones.has('ms_food_evolution'),
+      },
+      {
+        id: 'ms_perpetual_casino',
+        title: 'Endless Floating Casino',
+        detail: 'Unlock Perpetual Casino Cruise (∞) and trap guests at sea!',
+        rewardFunds: 1500,
+        completed: this.completedMilestones.has('ms_perpetual_casino'),
+      },
+    ];
+  }
+
+  private checkMilestones(): void {
+    const checks: { id: string; met: boolean; reward: number; title: string }[] = [
+      { id: 'ms_first_voyage', met: this.voyageNumber >= 1 && this.phase !== 'sailing', reward: 250, title: 'Maiden Voyage' },
+      {
+        id: 'ms_expand_vessel',
+        met: this.hullWidth > 6 || this.deckCount > 1,
+        reward: 300,
+        title: 'Push the Hull',
+      },
+      {
+        id: 'ms_crew_up',
+        met: this.staff.length >= 2 || this.unlockedTech.has('smart_manager'),
+        reward: 350,
+        title: 'Build Your Crew',
+      },
+      {
+        id: 'ms_upgrade_vessel',
+        met: this.vesselClassId !== 'coastal_bucket',
+        reward: 550,
+        title: 'Commission a Bigger Vessel',
+      },
+      {
+        id: 'ms_food_evolution',
+        met:
+          this.unlockedTech.has('unlock_restaurant') &&
+          this.staff.some((s) => s.role === 'chef' || s.role === 'waiter'),
+        reward: 850,
+        title: 'Hotdog Shack → Restaurant',
+      },
+      {
+        id: 'ms_perpetual_casino',
+        met: this.unlockedCruiseLengths.has('perpetual'),
+        reward: 1500,
+        title: 'Endless Floating Casino',
+      },
+    ];
+    for (const c of checks) {
+      if (c.met && !this.completedMilestones.has(c.id)) {
+        this.completedMilestones.add(c.id);
+        this.funds += c.reward;
+        this.reputation += 4;
+        this.pushLog(`MILESTONE: ${c.title}! Bonus +$${c.reward} & +4 Rep.`, 'good');
+      }
+    }
+  }
+
+  getMaxRouteStops(): number {
+    if (!this.unlockedTech.has('multi_port')) return 1;
+    return this.getStars() >= 4 ? 3 : 2;
+  }
+
+  isRoomUnlocked(typeId: RoomTypeId): boolean {
+    const req = ROOM_CATALOG[typeId].requiredTech;
+    return !req || this.unlockedTech.has(req);
+  }
+
+  isPortUnlocked(portId: string): boolean {
+    const port = getPortById(portId);
+    if (!port) return false;
+    return this.getStars() >= port.minStars && this.voyageNumber >= port.minVoyages;
+  }
+
+  isStaffRoleUnlocked(role: StaffRole): boolean {
+    const req = STAFF_ROLE_INFO[role].requiredTech;
+    return !req || this.unlockedTech.has(req);
+  }
+
+  isInInternationalWaters(): boolean {
+    if (this.phase !== 'sailing') return false;
+    if (this.isPerpetualVoyage) return this.cruiseDay >= 1 && this.legElapsedSec >= 4;
+    const legDuration = this.getCurrentLegDurationSec();
+    const progress = clamp(this.legElapsedSec / legDuration, 0, 1);
+    return progress >= 0.22 && progress <= 0.78;
+  }
+
+  private getCurrentLegDurationSec(): number {
+    const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+    if (this.isPerpetualVoyage || lengthDef.days === null) {
+      return lengthDef.secondsPerDay;
+    }
+    const stops = Math.max(1, this.selectedRoute.length);
+    return Math.max(22, Math.round((lengthDef.days * lengthDef.secondsPerDay) / stops));
+  }
+
+  buyCruiseLength(id: CruiseLengthId): { ok: boolean; message?: string } {
+    if (this.unlockedCruiseLengths.has(id)) return { ok: false, message: 'Already unlocked.' };
+    const def = CRUISE_LENGTHS[id];
+    if (this.voyageNumber < def.minVoyages) {
+      return { ok: false, message: `Complete ${def.minVoyages} voyage(s) first.` };
+    }
+    if (this.getStars() < def.minStars) {
+      return { ok: false, message: `Reach ${def.minStars}★ rating first.` };
+    }
+    if (this.funds < def.unlockCost) {
+      return { ok: false, message: `Need $${def.unlockCost.toLocaleString()}.` };
+    }
+    this.funds -= def.unlockCost;
+    this.unlockedCruiseLengths.add(id);
+    if (this.phase === 'drydock') this.selectedCruiseLength = id;
+    this.pushLog(
+      id === 'perpetual'
+        ? 'ENDGAME UNLOCKED: Perpetual Casino Cruise! Guests are trapped aboard until YOU click Return to Dock!'
+        : `Unlocked Cruise Endurance: ${def.name}!`,
+      'good'
+    );
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  selectCruiseLength(id: CruiseLengthId): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Change cruise length while in Drydock.' };
+    }
+    if (!this.unlockedCruiseLengths.has(id)) {
+      return { ok: false, message: 'Unlock this cruise length first.' };
+    }
+    this.selectedCruiseLength = id;
+    this.emit();
+    return { ok: true };
+  }
+
+  /**
+   * "Return to Dock" button during any voyage:
+   * - On Perpetual Cruise: cashes out your endless floating casino run cleanly!
+   * - On Timed Cruise: returns early (e.g., to escape a Poop Cruise meltdown).
+   */
+  returnToDockNow(): void {
+    if (this.phase !== 'sailing') return;
+    const returnedEarly = !this.isPerpetualVoyage;
+    this.activeEvent = null;
+    this.pushLog(
+      this.isPerpetualVoyage
+        ? `Captain ordered Return to Dock after ${this.cruiseDay} day(s) of Perpetual Casino Cruise!`
+        : 'Captain ordered an early Return to Dock!',
+      'warn'
+    );
+    this.finishVoyage(returnedEarly);
+  }
+
+  buyFlag(flagId: FlagId): { ok: boolean; message?: string } {
+    if (this.ownedFlags.has(flagId)) return { ok: false, message: 'Flag already in your locker.' };
+    const def = FLAG_CATALOG[flagId];
+    if (this.funds < def.unlockCost) {
+      return { ok: false, message: `Need $${def.unlockCost} to register under ${def.name}.` };
+    }
+    this.funds -= def.unlockCost;
+    this.ownedFlags.add(flagId);
+    if (this.phase === 'drydock' || this.unlockedTech.has('flag_locker')) {
+      this.activeFlag = flagId;
+    }
+    this.pushLog(`Acquired ${def.emoji} ${def.name}!`, 'good');
+    this.emit();
+    return { ok: true };
+  }
+
+  hoistFlag(flagId: FlagId): { ok: boolean; message?: string } {
+    if (!this.ownedFlags.has(flagId)) {
+      return { ok: false, message: 'Purchase this flag registration first.' };
+    }
+    if (this.phase === 'sailing' && !this.unlockedTech.has('flag_locker')) {
+      return {
+        ok: false,
+        message: 'Unlock Velcro Multi-Flag Locker to hot-swap flags mid-voyage!',
+      };
+    }
+    if (this.activeFlag === flagId) return { ok: true };
+    this.activeFlag = flagId;
+    const def = FLAG_CATALOG[flagId];
+    if (this.phase === 'sailing') {
+      this.maritimeHeat = clamp(this.maritimeHeat + 6, 0, 100);
+      this.pushLog(
+        `Hot-swapped mast to ${def.emoji} ${def.name} mid-voyage! (+6 Maritime Heat)`,
+        'warn'
+      );
+    } else {
+      this.pushLog(`Hoisted ${def.emoji} ${def.name} at Home Pier.`, 'info');
+    }
+    this.emit();
+    return { ok: true };
+  }
+
+  getSnapshot(): SimSnapshot {
+    const legDuration = this.getCurrentLegDurationSec();
+    const legProgress = this.phase === 'sailing' ? clamp(this.legElapsedSec / legDuration, 0, 1) : 0;
+    const vessel = VESSEL_CLASSES[this.vesselClassId];
+    return {
+      phase: this.phase,
+      voyageNumber: this.voyageNumber,
+      funds: Math.round(this.funds),
+      debtBalance: Math.round(this.debtBalance),
+      debtPaymentPerLeg: Math.round(this.debtPaymentPerLeg),
+      netEquity: this.getNetEquity(),
+      reputation: Math.round(this.reputation),
+      stars: this.getStars(),
+      vesselClassId: this.vesselClassId,
+      shipClassName: vessel.name,
+      hullWidth: this.hullWidth,
+      hullHeight: this.hullHeight,
+      deckCount: this.deckCount,
+      maxCapacity: vessel.maxCapacity,
+      hullAtMaxStats: this.isHullAtMaxStats(),
+      passengers: this.passengers,
+      capacity: this.getCapacity(),
+      staffCapacity: this.getStaffCapacity(),
+      serviceCapacity: this.getServiceCapacity(),
+      milestones: this.buildMilestones(),
+      stats: {
+        happiness: Math.round(this.stats.happiness),
+        hunger: Math.round(this.stats.hunger),
+        boredom: Math.round(this.stats.boredom),
+        health: Math.round(this.stats.health),
+      },
+      smartManagerUnlocked: this.unlockedTech.has('smart_manager'),
+      smartManagerEnabled: this.smartManagerEnabled,
+      maxRouteStops: this.getMaxRouteStops(),
+      selectedRoute: [...this.selectedRoute],
+      currentLegIndex: this.currentLegIndex,
+      legProgress,
+      cruiseDay: this.cruiseDay,
+      selectedCruiseLength: this.selectedCruiseLength,
+      unlockedCruiseLengths: [...this.unlockedCruiseLengths],
+      isPerpetualVoyage: this.isPerpetualVoyage,
+      inInternationalWaters: this.isInInternationalWaters(),
+      activeFlag: this.activeFlag,
+      ownedFlags: [...this.ownedFlags],
+      canHotSwapFlags: this.unlockedTech.has('flag_locker'),
+      maritimeHeat: Math.round(this.maritimeHeat),
+      speed: this.speed,
+      rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
+      staff: this.staff.map((s) => ({ ...s })),
+      unlockedTech: [...this.unlockedTech],
+      completedRefits: [...this.completedRefits],
+      activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      lastSummary: this.lastSummary ? { ...this.lastSummary } : null,
+      logs: this.logs.slice(0, 18),
+      activeFlags: [...this.flags],
+    };
+  }
+
+  // ── BUILDING & DRYDOCK ──────────────────────────────────────────────────────────────────
+
+  /**
+   * Drag-and-drop rectangular zone placement (Cities: Skylines / SimTower style):
+   * - Single click = 1x1; drag across tiles = WxH room/zone!
+   * - Per-room cabins (Single/Double/Deluxe/Staff) create ONE room with fixed capacity regardless of WxH.
+   * - Per-cell zones (Food/Casino/Pool/Theater/Head/MedBay) merge with adjacent same-type zones or create a new multi-cell zone.
+   */
+  placeZoneRect(
+    typeId: RoomTypeId,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    z: number,
+    expandCabin = false
+  ): { ok: boolean; message?: string } {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+    if (minX === maxX && minY === maxY) {
+      return this.placeRoom(typeId, minX, minY, z, expandCabin);
+    }
+
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Return to Drydock before zoning rooms.' };
+    }
+    if (!this.isRoomUnlocked(typeId)) {
+      return { ok: false, message: `${ROOM_CATALOG[typeId].name} is locked. Research it in Unlocks first.` };
+    }
+
+    const cells: { x: number; y: number }[] = [];
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        if (this.getRoomAt(x, y, z)) {
+          return { ok: false, message: `Tile (${x}, ${y}) is already occupied — drag over empty floor.` };
+        }
+        cells.push({ x, y });
+      }
+    }
+
+    if (this.deckCallbacks.hasInteriorWallInRect?.(minX, minY, maxX, maxY, z)) {
+      return {
+        ok: false,
+        message: 'Room cannot contain interior walls — walls may only border the zone.',
+      };
+    }
+
+    const def = ROOM_CATALOG[typeId];
+    // If service zone touches an existing zone of same type, expand that zone
+    let adjacentSame: RoomInstance | undefined;
+    if (def.countMode === 'per_cell') {
+      for (const c of cells) {
+        adjacentSame = this.findAdjacentRoomOfType(typeId, c.x, c.y, z);
+        if (adjacentSame) break;
+      }
+    }
+
+    if (adjacentSame) {
+      const totalCost = cells.length * def.costPerCell;
+      if (this.funds < totalCost) {
+        return { ok: false, message: `Need $${totalCost.toLocaleString()} for ${cells.length} tiles (Loans always available!).` };
+      }
+      this.funds -= totalCost;
+      adjacentSame.cells.push(...cells);
+      const serveCap = adjacentSame.cells.length * def.servePerCell;
+      this.pushLog(
+        `Expanded ${def.name} (${adjacentSame.code}) by +${cells.length} cells → ${adjacentSame.cells.length} cells (serves ${serveCap} pax, -$${totalCost}).`,
+        'good'
+      );
+      this.checkMilestones();
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
+
+    const vessel = VESSEL_CLASSES[this.vesselClassId];
+    if (def.capacity > 0 && this.getCapacity() + def.capacity > vessel.maxCapacity) {
+      return {
+        ok: false,
+        message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class.`,
+      };
+    }
+
+    const totalCost = def.cost + Math.max(0, cells.length - 1) * def.costPerCell;
+    if (this.funds < totalCost) {
+      return { ok: false, message: `Need $${totalCost.toLocaleString()} (take a Bank Loan anytime!).` };
+    }
+
+    this.funds -= totalCost;
+    const room = this.createRoomInternal(typeId, cells[0].x, cells[0].y, z);
+    room.cells = cells;
+    const w = maxX - minX + 1;
+    const h = maxY - minY + 1;
+    this.pushLog(
+      def.countMode === 'per_room'
+        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${def.staffCapacity > 0 ? `+${def.staffCapacity} crew bunks` : `+${def.capacity} pax/room`} (-$${totalCost}).`
+        : `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells, serves ${cells.length * def.servePerCell} pax (-$${totalCost}).`,
+      'good'
+    );
+    this.checkMilestones();
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
+  }
+
+  placeRoom(
+    typeId: RoomTypeId,
+    x: number,
+    y: number,
+    z: number,
+    expandCabin = false
+  ): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Return to Drydock before building rooms.' };
+    }
+    if (!this.isRoomUnlocked(typeId)) {
+      return { ok: false, message: `${ROOM_CATALOG[typeId].name} is locked. Research it in Unlocks first.` };
+    }
+    if (this.getRoomAt(x, y, z)) {
+      return { ok: false, message: 'Tile already occupied. Use Demolish or pick an empty tile.' };
+    }
+    const def = ROOM_CATALOG[typeId];
+    const adjacentSame = this.findAdjacentRoomOfType(typeId, x, y, z);
+
+    // Per-cell service zones automatically expand when painted adjacent to the same room type!
+    // Per-room cabins stay separate rooms unless Shift-clicked (expandCabin) to enlarge a room without adding berths.
+    if (adjacentSame && (def.countMode === 'per_cell' || expandCabin)) {
+      const tileCost = def.costPerCell;
+      if (this.funds < tileCost) {
+        return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
+      }
+      this.funds -= tileCost;
+      adjacentSame.cells.push({ x, y });
+      const newCap = adjacentSame.cells.length * def.servePerCell;
+      this.pushLog(
+        def.countMode === 'per_cell'
+          ? `Expanded ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (serves ${newCap} pax, -$${tileCost}).`
+          : `Enlarged ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (still ${def.capacity} pax/room, -$${tileCost}).`,
+        'good'
+      );
+      this.checkMilestones();
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
+
+    const vessel = VESSEL_CLASSES[this.vesselClassId];
+    if (def.capacity > 0 && this.getCapacity() + def.capacity > vessel.maxCapacity) {
+      return {
+        ok: false,
+        message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class in Shipyard.`,
+      };
+    }
+    if (this.funds < def.cost) {
+      return { ok: false, message: `Need $${def.cost} (have $${Math.round(this.funds)} — take a Bank Loan anytime!).` };
+    }
+    this.funds -= def.cost;
+    const room = this.createRoomInternal(typeId, x, y, z);
+    this.pushLog(
+      def.countMode === 'per_room'
+        ? `Built ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} pax/room, -$${def.cost}).`
+        : `Zoned ${def.name} (${room.code}) on Deck ${z + 1} (serves ${def.servePerCell}/cell, -$${def.cost}).`,
+      'good'
+    );
+    this.checkMilestones();
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
+  }
+
+  private findAdjacentRoomOfType(
+    typeId: RoomTypeId,
+    x: number,
+    y: number,
+    z: number
+  ): RoomInstance | undefined {
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dx, dy] of dirs) {
+      const neighbor = this.getRoomAt(x + dx, y + dy, z);
+      if (neighbor && neighbor.typeId === typeId) return neighbor;
+    }
+    return undefined;
+  }
+
+  removeRoom(x: number, y: number, z: number): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Can only remodel in Drydock.' };
+    }
+    const room = this.getRoomAt(x, y, z);
+    if (!room) return { ok: false, message: 'No room on that tile.' };
+    const def = ROOM_CATALOG[room.typeId];
+
+    if (room.cells.length > 1) {
+      room.cells = room.cells.filter((c) => !(c.x === x && c.y === y));
+      room.x = room.cells[0].x;
+      room.y = room.cells[0].y;
+      const refund = Math.round(def.costPerCell * 0.5);
+      this.funds += refund;
+      this.pushLog(`Shrank ${def.name} (${room.code}) to ${room.cells.length} cells (+$${refund}).`, 'info');
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
+
+    const idx = this.rooms.indexOf(room);
+    if (idx !== -1) this.rooms.splice(idx, 1);
+    const refund = Math.round(def.cost * 0.5);
+    this.funds += refund;
+    for (const s of this.staff) {
+      if (s.assignedRoomId === room.id) s.assignedRoomId = null;
+      if (s.activeRoomId === room.id) s.activeRoomId = null;
+    }
+    this.pushLog(`Demolished ${def.name} (${room.code}) — salvaged $${refund}.`, 'info');
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
+  }
+
+  private createRoomInternal(typeId: RoomTypeId, x: number, y: number, z: number): RoomInstance {
+    const code = this.nextCodeForDeck(z);
+    const room: RoomInstance = {
+      id: `room-${this.nextRoomSeq++}`,
+      code,
+      typeId,
+      x,
+      y,
+      z,
+      cells: [{ x, y }],
+      cleanliness: 100,
+      broken: false,
+    };
+    this.rooms.push(room);
+    return room;
+  }
+
+  private nextCodeForDeck(z: number): string {
+    const used = new Set(this.rooms.filter((r) => r.z === z).map((r) => r.code));
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (let i = 0; i < 60; i++) {
+      const suffix = i < 26 ? letters[i] : `${letters[Math.floor(i / 26) - 1]}${letters[i % 26]}`;
+      const candidate = `${z + 1}${suffix}`;
+      if (!used.has(candidate)) return candidate;
+    }
+    return `${z + 1}X${this.nextRoomSeq}`;
+  }
+
+  unlockTech(techId: TechId): { ok: boolean; message?: string } {
+    if (this.unlockedTech.has(techId)) return { ok: false, message: 'Already unlocked.' };
+    const def = TECH_CATALOG.find((t) => t.id === techId);
+    if (!def) return { ok: false, message: 'Unknown unlock.' };
+    if (this.voyageNumber < def.minVoyages) {
+      return { ok: false, message: `Complete ${def.minVoyages} voyage(s) first.` };
+    }
+    if (this.getStars() < def.minStars) {
+      return { ok: false, message: `Reach ${def.minStars}★ ship rating first.` };
+    }
+    if (this.funds < def.cost) {
+      return { ok: false, message: `Need $${def.cost}.` };
+    }
+
+    this.funds -= def.cost;
+    this.unlockedTech.add(techId);
+    if (techId === 'smart_manager') {
+      this.smartManagerEnabled = true;
+      this.pushLog(
+        'Smart Manager (Chief Purser AI) unlocked & active! Unassigned staff now auto-dispatch.',
+        'good'
+      );
+    } else {
+      this.pushLog(`Unlocked ${def.name}! (${def.unlocksText})`, 'good');
+    }
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  applyRefit(refitId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Drydock refits can only be done in port!' };
+    }
+    if (this.completedRefits.has(refitId)) {
+      return { ok: false, message: 'Refit already completed.' };
+    }
+    const refit = HULL_REFITS.find((r) => r.id === refitId);
+    if (!refit) return { ok: false, message: 'Unknown refit.' };
+    if (refit.requiresRefitId && !this.completedRefits.has(refit.requiresRefitId)) {
+      return { ok: false, message: 'Complete the previous hull refit first.' };
+    }
+    if (refit.minStars && this.getStars() < refit.minStars) {
+      return { ok: false, message: `Requires ${refit.minStars}★ rating.` };
+    }
+    if (this.funds < refit.cost) {
+      return { ok: false, message: `Need $${refit.cost} for drydock refit.` };
+    }
+
+    this.funds -= refit.cost;
+    this.completedRefits.add(refitId);
+
+    if (refit.targetWidth && refit.targetHeight) {
+      this.deckCallbacks.onResizeFootprint(refit.targetWidth, refit.targetHeight);
+    }
+    if (refit.addDeck) {
+      this.deckCallbacks.onAddDeck();
+    }
+
+    this.pushLog(`Drydock Refit Complete: ${refit.name}!`, 'good');
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  // ── VESSEL DESIGN UPGRADES (STRUCTURAL CAPS) & BANK LOANS ───────────────────────────────
+
+  widenVesselHull(): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to modify hull.' };
+    const v = VESSEL_CLASSES[this.vesselClassId];
+    if (this.hullWidth >= v.maxWidth && this.hullHeight >= v.maxHeight) {
+      return {
+        ok: false,
+        message: `${v.name} hull footprint maxed at ${v.maxWidth}×${v.maxHeight}! Commission a bigger Vessel Class.`,
+      };
+    }
+    if (this.funds < v.widenHullCost) {
+      return { ok: false, message: `Need $${v.widenHullCost.toLocaleString()} (take a Bank Loan if short!).` };
+    }
+    this.funds -= v.widenHullCost;
+    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + 2);
+    this.hullHeight = Math.min(v.maxHeight, this.hullHeight + 1);
+    this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
+    this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${v.widenHullCost}).`, 'good');
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  stampVesselDeck(): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to stamp decks.' };
+    const v = VESSEL_CLASSES[this.vesselClassId];
+    if (this.deckCount >= v.maxDecks) {
+      return {
+        ok: false,
+        message: `${v.name} maxed out at ${v.maxDecks} decks! Commission a larger Vessel Class.`,
+      };
+    }
+    if (this.funds < v.stampDeckCost) {
+      return { ok: false, message: `Need $${v.stampDeckCost.toLocaleString()} to stamp a new deck.` };
+    }
+    this.funds -= v.stampDeckCost;
+    this.deckCount += 1;
+    this.deckCallbacks.onAddDeck();
+    this.pushLog(`Stamped Deck ${this.deckCount} onto your ${v.name} (-$${v.stampDeckCost})!`, 'good');
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  upgradeVesselClass(targetId: VesselClassId): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Commission new vessels in Drydock.' };
+    const current = VESSEL_CLASSES[this.vesselClassId];
+    const target = VESSEL_CLASSES[targetId];
+    if (target.tier <= current.tier) {
+      return { ok: false, message: 'Already sailing this vessel class or larger.' };
+    }
+    if (this.getStars() < target.minStars || this.voyageNumber < target.minVoyages) {
+      return {
+        ok: false,
+        message: `Requires ${target.minStars}★ rating & ${target.minVoyages} voyage(s).`,
+      };
+    }
+    const netCost = Math.max(0, target.purchaseCost - current.tradeInValue);
+    if (this.funds < netCost) {
+      return {
+        ok: false,
+        message: `Need $${netCost.toLocaleString()} after $${current.tradeInValue.toLocaleString()} trade-in (take a Shipyard Loan!).`,
+      };
+    }
+
+    this.funds -= netCost;
+    this.vesselClassId = targetId;
+    this.hullWidth = Math.max(this.hullWidth, target.baseWidth);
+    this.hullHeight = Math.max(this.hullHeight, target.baseHeight);
+    this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
+    while (this.deckCount < target.baseDecks) {
+      this.deckCount += 1;
+      this.deckCallbacks.onAddDeck();
+    }
+
+    this.pushLog(
+      `COMMISSIONED ${target.name}! Traded in ${current.name} for $${current.tradeInValue.toLocaleString()} (net -$${netCost.toLocaleString()}). Hull now ${this.hullWidth}×${this.hullHeight}, ${this.deckCount} decks!`,
+      'good'
+    );
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  takeLoan(loanId: string): { ok: boolean; message?: string } {
+    const offer = LOAN_OFFERS.find((l) => l.id === loanId);
+    if (!offer) return { ok: false, message: 'Unknown loan.' };
+    // Players can ALWAYS take out another loan — sink or float!
+    const totalOwed = Math.round(offer.principal * (1 + offer.interestRate));
+    this.funds += offer.principal;
+    this.debtBalance += totalOwed;
+    this.debtPaymentPerLeg += offer.paymentPerLeg;
+    this.pushLog(
+      `Bank Loan Approved: +$${offer.principal.toLocaleString()} cash (owe $${totalOwed.toLocaleString()} @ $${offer.paymentPerLeg}/leg).`,
+      'warn'
+    );
+    this.emit();
+    return { ok: true };
+  }
+
+  payDownDebt(amount: number): { ok: boolean; message?: string } {
+    if (this.debtBalance <= 0) return { ok: false, message: 'You are debt-free!' };
+    const pay = Math.min(amount, this.debtBalance);
+    if (this.funds < pay) return { ok: false, message: `Need $${pay.toLocaleString()} cash to pay down.` };
+    this.funds -= pay;
+    this.debtBalance -= pay;
+    if (this.debtBalance <= 0) {
+      this.debtBalance = 0;
+      this.debtPaymentPerLeg = 0;
+      this.pushLog('Paid off all maritime loans — 100% debt-free!', 'good');
+    } else {
+      this.debtPaymentPerLeg = Math.min(this.debtPaymentPerLeg, Math.max(120, Math.round(this.debtBalance * 0.14)));
+      this.pushLog(`Paid down $${pay.toLocaleString()} debt (remaining: $${this.debtBalance.toLocaleString()}).`, 'good');
+    }
+    this.emit();
+    return { ok: true };
+  }
+
+  // ── STAFF & TWO-GEAR MANAGEMENT (SMART MANAGER + MICRO PERK) ────────────────────────────
+
+  hireStaff(role: StaffRole): { ok: boolean; message?: string } {
+    if (!this.isStaffRoleUnlocked(role)) {
+      return { ok: false, message: `Unlock ${STAFF_ROLE_INFO[role].label} tech first.` };
+    }
+    const staffCap = this.getStaffCapacity();
+    if (this.staff.length >= staffCap) {
+      return {
+        ok: false,
+        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone another Staff Cabin (+2 crew bunks) first.`,
+      };
+    }
+    const info = STAFF_ROLE_INFO[role];
+    if (this.funds < info.hireCost) {
+      return { ok: false, message: `Need $${info.hireCost} signing bonus.` };
+    }
+    this.funds -= info.hireCost;
+    const usedNames = new Set(this.staff.map((s) => s.name));
+    const pool = STAFF_NAME_POOL[role];
+    const name =
+      pool.find((n) => !usedNames.has(n)) ?? `${info.label} #${this.nextStaffSeq}`;
+
+    const member: StaffMember = {
+      id: `staff-${this.nextStaffSeq++}`,
+      name,
+      role,
+      wagePerLeg: info.wagePerLeg,
+      assignedRoomId: null,
+      activeRoomId: null,
+      tipsEarned: 0,
+    };
+    this.staff.push(member);
+    this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerLeg}/leg).`, 'good');
+    this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  fireStaff(staffId: string): void {
+    const idx = this.staff.findIndex((s) => s.id === staffId);
+    if (idx === -1) return;
+    const [removed] = this.staff.splice(idx, 1);
+    this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
+    this.emit();
+  }
+
+  assignStaffToRoom(staffId: string, roomId: string | null): void {
+    const member = this.staff.find((s) => s.id === staffId);
+    if (!member) return;
+    member.assignedRoomId = roomId;
+    member.activeRoomId = roomId;
+    if (roomId) {
+      const room = this.rooms.find((r) => r.id === roomId);
+      if (room) {
+        this.pushLog(
+          `Assigned ${member.name} → Room ${room.code} (${ROOM_CATALOG[room.typeId].name}) — Hands-On +30% active!`,
+          'info'
+        );
+      }
+    } else {
+      this.pushLog(
+        `${member.name} set to ${this.smartManagerEnabled ? 'Smart Manager Auto-Dispatch' : 'Unassigned'}.`,
+        'info'
+      );
+    }
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+  }
+
+  toggleSmartManager(): void {
+    if (!this.unlockedTech.has('smart_manager')) return;
+    this.smartManagerEnabled = !this.smartManagerEnabled;
+    this.pushLog(
+      `Smart Manager ${this.smartManagerEnabled ? 'ENABLED — auto-dispatching unassigned crew' : 'PAUSED — full manual control'}.`,
+      'info'
+    );
+    this.emit();
+  }
+
+  // ── PORT ITINERARY & VOYAGE LIFECYCLE ───────────────────────────────────────────────────
+
+  toggleRoutePort(portId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Change itinerary while docked at Home Pier.' };
+    }
+    if (!this.isPortUnlocked(portId)) {
+      return { ok: false, message: 'Port not unlocked yet.' };
+    }
+    const existingIdx = this.selectedRoute.indexOf(portId);
+    if (existingIdx >= 0) {
+      if (this.selectedRoute.length === 1) {
+        return { ok: false, message: 'Keep at least 1 port on your itinerary.' };
+      }
+      this.selectedRoute.splice(existingIdx, 1);
+      this.emit();
+      return { ok: true };
+    }
+
+    const maxStops = this.getMaxRouteStops();
+    if (this.selectedRoute.length >= maxStops) {
+      if (maxStops === 1) {
+        // Smooth UX early game: clicking another port swaps your single stop.
+        this.selectedRoute = [portId];
+      } else {
+        this.selectedRoute.shift();
+        this.selectedRoute.push(portId);
+      }
+    } else {
+      this.selectedRoute.push(portId);
+    }
+    this.emit();
+    return { ok: true };
+  }
+
+  setSpeed(speed: 0 | 1 | 2): void {
+    this.speed = speed;
+    this.emit();
+  }
+
+  startVoyage(): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Already underway!' };
+    const cap = this.getCapacity();
+    if (cap <= 0) {
+      return { ok: false, message: 'Build at least one Bunk or Cabin before sailing!' };
+    }
+    if (this.selectedRoute.length === 0) {
+      return { ok: false, message: 'Select at least one Port of Call.' };
+    }
+
+    this.voyageNumber += 1;
+    this.phase = 'sailing';
+    this.currentLegIndex = 0;
+    this.legElapsedSec = 0;
+    this.cruiseDay = 1;
+    const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+    this.isPerpetualVoyage = lengthDef.days === null;
+    this.speed = 1;
+    this.activeEvent = null;
+    this.lastSummary = null;
+    this.firedEventIdsThisVoyage.clear();
+
+    // Fill rate scales from 78% to 100% based on reputation
+    const fillRatio = clamp(0.78 + this.reputation * 0.0025, 0.78, 1);
+    this.passengers = Math.max(2, Math.round(cap * fillRatio));
+
+    // Reset tallies
+    this.voyageTicketRev = 0;
+    this.voyageOnboardRev = 0;
+    this.voyageMicroTips = 0;
+    this.voyageEventFunds = 0;
+    this.voyagePortFees = 0;
+    this.voyageRoomUpkeep = 0;
+    this.voyageStaffWages = 0;
+    this.voyageLoanPayments = 0;
+    this.voyageEventsFaced = [];
+    this.voyageStatSamples = 0;
+    this.voyageHappySum = 0;
+    this.voyageHealthSum = 0;
+    this.tipAccumSec = 0;
+
+    // Slight fresh start on passenger hunger/boredom as new guests board
+    this.stats.happiness = clamp(this.stats.happiness * 0.4 + 48, 45, 92);
+    this.stats.hunger = 84;
+    this.stats.boredom = 80;
+    this.stats.health = clamp(this.stats.health * 0.5 + 46, 55, 96);
+
+    // Upfront ticket fares across all legs in route (scaled by Cruise Length endurance!)
+    const routePorts = this.selectedRoute.map((id) => getPortById(id)!).filter(Boolean);
+    const cabinQualityBonus = this.computeAverageCabinFare();
+    const flagDef = FLAG_CATALOG[this.activeFlag];
+    let totalTickets = 0;
+    for (const port of routePorts) {
+      totalTickets += Math.round(
+        this.passengers * cabinQualityBonus * port.ticketMultiplier * lengthDef.fareMultiplier
+      );
+      this.voyagePortFees += Math.round(port.portFee * flagDef.portFeeMultiplier);
+    }
+    this.voyageTicketRev = totalTickets;
+    this.funds += totalTickets - this.voyagePortFees;
+    this.wasInIntlWaters = false;
+
+    this.scheduleLegEvents(routePorts[0]?.chaosRating ?? 1);
+    this.pushLog(
+      this.isPerpetualVoyage
+        ? `ENDLESS CASINO CRUISE #${this.voyageNumber} departed with ${this.passengers} trapped guests! Hit Return to Dock whenever you're ready to cash out.`
+        : `Voyage #${this.voyageNumber} (${lengthDef.shortLabel}) departed with ${this.passengers} guests → ${routePorts.map((p) => p.name).join(' → ')}! (+$${totalTickets} fares, -$${this.voyagePortFees} fees)`,
+      'good'
+    );
+    this.emit();
+    return { ok: true };
+  }
+
+  private computeAverageCabinFare(): number {
+    let weighted = 0;
+    let totalCap = 0;
+    for (const r of this.rooms) {
+      const cap = ROOM_CATALOG[r.typeId].capacity;
+      if (cap <= 0) continue;
+      const fare = r.typeId === 'deluxe_cabin' ? 145 : r.typeId === 'cabin' ? 92 : 56;
+      weighted += cap * fare;
+      totalCap += cap;
+    }
+    return totalCap > 0 ? weighted / totalCap : 55;
+  }
+
+  private scheduleLegEvents(chaosRating: number): void {
+    // 1–2 events per leg; higher chaos ports lean toward 2 events
+    if (chaosRating >= 3 || this.queuedEventIds.length > 0 || Math.random() < 0.65) {
+      this.legEventCheckpoints = [0.34, 0.72];
+    } else {
+      this.legEventCheckpoints = [0.52];
+    }
+  }
+
+  tick(rawDtSec: number): void {
+    if (this.phase !== 'sailing') return;
+    if (this.speed === 0 || this.activeEvent) return;
+
+    const dt = Math.min(rawDtSec, 0.25) * this.speed;
+    const currentPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
+    if (!currentPort) {
+      this.finishVoyage();
+      return;
+    }
+
+    this.legElapsedSec += dt;
+    const legDuration = this.getCurrentLegDurationSec();
+    const progress = this.legElapsedSec / legDuration;
+    const nowIntl = this.isInInternationalWaters();
+    if (nowIntl && !this.wasInIntlWaters) {
+      this.wasInIntlWaters = true;
+      const flag = FLAG_CATALOG[this.activeFlag];
+      this.pushLog(
+        `Crossed 12 nautical miles — INTERNATIONAL WATERS! (${flag.emoji} ${flag.shortName}${flag.intlSpendBonus > 0 ? ` +${Math.round(flag.intlSpendBonus * 100)}% offshore spend` : ''})`,
+        'info'
+      );
+    } else if (!nowIntl && this.wasInIntlWaters) {
+      this.wasInIntlWaters = false;
+    }
+
+    // Update visible day counter on multi-day timed runs
+    if (!this.isPerpetualVoyage) {
+      const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+      const totalDays = lengthDef.days ?? 1;
+      const totalProgress = (this.currentLegIndex + clamp(progress, 0, 1)) / Math.max(1, this.selectedRoute.length);
+      this.cruiseDay = Math.min(totalDays, Math.max(1, Math.floor(totalProgress * totalDays) + 1));
+    }
+
+    // 1. Update rooms & staff dispatch
+    const flag = FLAG_CATALOG[this.activeFlag];
+    const intlBonus = nowIntl ? 1 + flag.intlSpendBonus : 1;
+    const perpetualCasinoBoost = this.isPerpetualVoyage ? 1.25 : 1;
+    this.simulateRoomsAndStaff(dt, currentPort.spendMultiplier * intlBonus * perpetualCasinoBoost);
+
+    // 2. Update passenger needs
+    this.simulatePassengerStats(dt, currentPort.chaosRating);
+
+    // 3. Trigger scheduled story events
+    while (this.legEventCheckpoints.length > 0 && progress >= this.legEventCheckpoints[0]) {
+      this.legEventCheckpoints.shift();
+      const evt = this.pickNextEvent(currentPort.id);
+      if (evt) {
+        this.activeEvent = {
+          def: evt,
+          triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
+          portName: this.isPerpetualVoyage ? `Open Sea (Day ${this.cruiseDay})` : currentPort.name,
+        };
+        this.firedEventIdsThisVoyage.add(evt.id);
+        if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
+        this.voyageEventsFaced.push(evt.title);
+        this.pushLog(`EVENT: ${evt.title}`, evt.severity === 'catastrophe' ? 'chaos' : 'warn');
+        this.emit();
+        return;
+      }
+    }
+
+    // 4. Leg / Day completion
+    if (this.legElapsedSec >= legDuration) {
+      if (this.isPerpetualVoyage) {
+        this.settleLegCosts(`Perpetual Day ${this.cruiseDay}`);
+        this.cruiseDay += 1;
+        this.legElapsedSec = 0;
+        // Refresh event pool every 3 days so endless casino voyages stay chaotic!
+        if (this.cruiseDay % 3 === 1) this.firedEventIdsThisVoyage.clear();
+        this.scheduleLegEvents(Math.min(5, currentPort.chaosRating + 1));
+        this.pushLog(
+          `Perpetual Casino Day ${this.cruiseDay} underway — guests still trapped happily at the tables!`,
+          'good'
+        );
+      } else {
+        this.settleLegCosts(currentPort.name);
+        if (this.currentLegIndex + 1 < this.selectedRoute.length) {
+          this.currentLegIndex += 1;
+          this.legElapsedSec = 0;
+          const nextPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
+          this.scheduleLegEvents(nextPort?.chaosRating ?? 2);
+          this.pushLog(
+            `Docked at ${currentPort.name} — next leg underway to ${nextPort?.name ?? 'Home Pier'}!`,
+            'good'
+          );
+        } else {
+          this.finishVoyage(false);
+          return;
+        }
+      }
+    }
+
+    this.emit();
+  }
+
+  private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
+    const guestScale = Math.max(0.6, this.passengers / 10);
+
+    // Cleanliness decay
+    for (const room of this.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      const hasManualStaff = this.staff.some((s) => s.assignedRoomId === room.id);
+      const decay = def.messRate * guestScale * 0.48 * dt * (hasManualStaff ? 0.72 : 1);
+      room.cleanliness = clamp(room.cleanliness - decay, 0, 100);
+      if (room.cleanliness <= 4 && !hasManualStaff && (room.typeId === 'toilet' || room.typeId === 'buffet')) {
+        if (!room.broken) {
+          room.broken = true;
+          this.pushLog(`Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`, 'warn');
+        }
+      }
+    }
+
+    // Staff servicing (Manual Hands-On +30% vs Smart Manager Auto vs Idle)
+    this.tipAccumSec += dt;
+    const shouldRollTip = this.tipAccumSec >= 4.5;
+    if (shouldRollTip) this.tipAccumSec = 0;
+
+    for (const member of this.staff) {
+      let target: RoomInstance | undefined;
+      let efficiency = 1.0;
+      let isManual = false;
+
+      if (member.assignedRoomId) {
+        target = this.rooms.find((r) => r.id === member.assignedRoomId);
+        efficiency = 1.3; // +30% Hands-On Micro Perk!
+        isManual = true;
+      } else if (this.smartManagerEnabled) {
+        target = this.pickSmartTarget(member.role);
+        efficiency = 1.0;
+      } else {
+        target = this.pickSmartTarget(member.role);
+        efficiency = 0.35; // Sluggish wandering if neither manually assigned nor Smart Manager
+      }
+
+      member.activeRoomId = target?.id ?? null;
+      if (!target) continue;
+
+      if (member.role === 'janitor') {
+        target.cleanliness = clamp(target.cleanliness + 9.5 * efficiency * dt, 0, 100);
+        if (target.broken && target.cleanliness >= 38) {
+          target.broken = false;
+          this.pushLog(`${member.name} fixed & unclogged Room ${target.code}!`, 'good');
+        }
+      } else if (member.role === 'busboy') {
+        const foodBoost = target.typeId === 'buffet' || target.typeId === 'restaurant' ? 1.55 : 1.0;
+        target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
+        if (target.broken && target.cleanliness >= 35) {
+          target.broken = false;
+          this.pushLog(`Busboy ${member.name} cleared the mess in Room ${target.code}!`, 'good');
+        }
+      } else if (member.role === 'chef') {
+        const culinaryBoost = target.typeId === 'restaurant' ? 15 : target.typeId === 'buffet' ? 9 : 4;
+        const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
+        this.funds += chefRev;
+        this.voyageOnboardRev += chefRev;
+        this.stats.hunger = clamp(this.stats.hunger + 1.9 * efficiency * dt, 0, 100);
+        this.stats.happiness = clamp(this.stats.happiness + 0.9 * efficiency * dt, 0, 100);
+      } else if (member.role === 'waiter') {
+        const serviceRev = (target.typeId === 'restaurant' || target.typeId === 'deluxe_cabin' ? 10 : 5) * efficiency * portSpendMult * dt;
+        this.funds += serviceRev;
+        this.voyageOnboardRev += serviceRev;
+        this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
+        target.cleanliness = clamp(target.cleanliness + 3.0 * efficiency * dt, 0, 100);
+      } else if (member.role === 'medic') {
+        this.stats.health = clamp(this.stats.health + 1.8 * efficiency * dt, 0, 100);
+        target.cleanliness = clamp(target.cleanliness + 3.5 * efficiency * dt, 0, 100);
+      } else if (member.role === 'dealer') {
+        const dealerBonus = (target.typeId === 'blackjack' ? 14 : 7) * efficiency * portSpendMult * dt;
+        this.funds += dealerBonus;
+        this.voyageOnboardRev += dealerBonus;
+        this.stats.boredom = clamp(this.stats.boredom + 0.9 * efficiency * dt, 0, 100);
+      }
+
+      // Hands-On Micro Perk: periodic VIP tip roll!
+      if (isManual && shouldRollTip && Math.random() < 0.45) {
+        const tip = Math.round(18 + this.getStars() * 11 + Math.random() * 18);
+        this.funds += tip;
+        this.voyageMicroTips += tip;
+        member.tipsEarned += tip;
+        this.pushLog(`Hands-On Tip! ${member.name} earned +$${tip} in Room ${target.code}.`, 'good');
+      }
+    }
+
+    // Onboard room revenue: service zones earn based on how many passengers their cell area can actually serve!
+    for (const room of this.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      if (def.spendPerGuest <= 0 || room.broken) continue;
+      const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
+      const servedGuests =
+        def.countMode === 'per_cell'
+          ? Math.min(this.passengers, room.cells.length * def.servePerCell)
+          : Math.min(this.passengers, def.capacity);
+      const rev = (def.spendPerGuest * servedGuests * portSpendMult * cleanFactor * dt) / 26;
+      this.funds += rev;
+      this.voyageOnboardRev += rev;
+    }
+  }
+
+  private pickSmartTarget(role: StaffRole): RoomInstance | undefined {
+    if (this.rooms.length === 0) return undefined;
+    if (role === 'dealer') {
+      return (
+        this.rooms.find((r) => r.typeId === 'blackjack') ??
+        this.rooms.find((r) => r.typeId === 'slots')
+      );
+    }
+    if (role === 'chef') {
+      return (
+        this.rooms.find((r) => r.typeId === 'restaurant') ??
+        this.rooms.find((r) => r.typeId === 'buffet') ??
+        this.rooms.find((r) => r.typeId === 'snack')
+      );
+    }
+    if (role === 'waiter') {
+      return (
+        this.rooms.find((r) => r.typeId === 'restaurant') ??
+        this.rooms.find((r) => r.typeId === 'deluxe_cabin') ??
+        this.rooms.find((r) => r.typeId === 'buffet')
+      );
+    }
+    if (role === 'busboy') {
+      const foodRooms = this.rooms
+        .filter((r) => r.typeId === 'buffet' || r.typeId === 'restaurant' || r.typeId === 'snack')
+        .sort((a, b) => a.cleanliness - b.cleanliness);
+      if (foodRooms.length > 0) return foodRooms[0];
+    }
+    if (role === 'medic') {
+      return this.rooms.find((r) => r.typeId === 'medbay') ?? this.rooms[0];
+    }
+    // Janitor (or fallback): broken rooms first, then dirtiest room
+    const sorted = [...this.rooms].sort((a, b) => {
+      if (a.broken !== b.broken) return a.broken ? -1 : 1;
+      return a.cleanliness - b.cleanliness;
+    });
+    return sorted[0];
+  }
+
+  private simulatePassengerStats(dt: number, chaosRating: number): void {
+    let happyBonus = 0;
+    let brokenCount = 0;
+    let cleanSum = 0;
+    let foodServe = 0;
+    let funServe = 0;
+    let utilServe = 0;
+    let medServe = 0;
+
+    for (const room of this.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      cleanSum += room.cleanliness;
+      if (room.broken) {
+        brokenCount += 1;
+        continue;
+      }
+      const eff = 0.45 + (room.cleanliness / 100) * 0.55;
+      const areaCap = room.cells.length * def.servePerCell * eff;
+      if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
+      if (def.category === 'fun') funServe += areaCap;
+      if (def.category === 'utility') utilServe += areaCap;
+      if (room.typeId === 'medbay') medServe += areaCap;
+      // Extra cells in a Cabin grant a comfort bonus (even though headcount stays fixed per room!)
+      const comfortExtra = def.countMode === 'per_room' && room.cells.length >= def.minCells ? 0.35 : 0;
+      happyBonus += (def.happinessBonus + comfortExtra) * eff;
+    }
+
+    const avgClean = this.rooms.length > 0 ? cleanSum / this.rooms.length : 100;
+    const pax = Math.max(1, this.passengers);
+
+    // "Sink or float" coverage ratios: does your zoned area actually cover the guests aboard?
+    const foodRatio = foodServe / pax;
+    const funRatio = funServe / pax;
+    const utilRatio = (utilServe + medServe * 0.8) / pax;
+
+    const hungerDelta = (foodRatio >= 0.85 ? (foodRatio - 0.7) * 1.9 : (foodRatio - 0.9) * 3.1) * dt;
+    const boredomDelta =
+      (funRatio >= 0.65 ? (funRatio - 0.55) * 1.8 : (funRatio - 0.7 - chaosRating * 0.05) * 2.2) * dt;
+    const filthPenalty = avgClean < 55 ? (55 - avgClean) * 0.065 : 0;
+    const healthDelta =
+      ((utilRatio >= 0.8 ? (utilRatio - 0.7) * 1.4 : (utilRatio - 0.85) * 2.6) -
+        filthPenalty -
+        brokenCount * 1.6) *
+      dt;
+
+    this.stats.hunger = clamp(this.stats.hunger + hungerDelta, 0, 100);
+    this.stats.boredom = clamp(this.stats.boredom + boredomDelta, 0, 100);
+    this.stats.health = clamp(this.stats.health + healthDelta, 0, 100);
+
+    const targetHappy = clamp(
+      this.stats.hunger * 0.3 +
+        this.stats.boredom * 0.3 +
+        this.stats.health * 0.32 +
+        happyBonus * 3.2 -
+        brokenCount * 12,
+      5,
+      100
+    );
+    this.stats.happiness = clamp(
+      this.stats.happiness + (targetHappy - this.stats.happiness) * 0.14 * dt,
+      0,
+      100
+    );
+
+    this.voyageStatSamples += 1;
+    this.voyageHappySum += this.stats.happiness;
+    this.voyageHealthSum += this.stats.health;
+  }
+
+  private settleLegCosts(portName: string): void {
+    const flag = FLAG_CATALOG[this.activeFlag];
+    const roomUpkeep = this.rooms.reduce((s, r) => s + ROOM_CATALOG[r.typeId].upkeepPerLeg, 0);
+    const staffWages = Math.round(
+      this.staff.reduce((s, st) => s + st.wagePerLeg, 0) * flag.wageMultiplier
+    );
+    const loanPay =
+      this.debtBalance > 0 ? Math.min(this.debtBalance, this.debtPaymentPerLeg) : 0;
+    this.voyageRoomUpkeep += roomUpkeep;
+    this.voyageStaffWages += staffWages;
+    this.voyageLoanPayments += loanPay;
+    this.funds -= roomUpkeep + staffWages + loanPay;
+    if (loanPay > 0) {
+      this.debtBalance = Math.max(0, this.debtBalance - loanPay);
+      if (this.debtBalance === 0) {
+        this.debtPaymentPerLeg = 0;
+        this.pushLog('Final loan payment cleared! Your cruise line is debt-free!', 'good');
+      }
+    }
+    this.maritimeHeat = clamp(this.maritimeHeat + flag.heatPerLeg, 0, 100);
+    if (flag.repBonusPerVoyage !== 0) {
+      this.reputation = Math.max(0, this.reputation + flag.repBonusPerVoyage);
+    }
+    this.pushLog(
+      `Leg at ${portName} (${flag.emoji} ${flag.shortName}): -$${roomUpkeep} upkeep, -$${staffWages} wages${loanPay > 0 ? `, -$${loanPay} loan` : ''}${flag.heatPerLeg !== 0 ? `, Heat ${flag.heatPerLeg > 0 ? '+' : ''}${flag.heatPerLeg}` : ''}.`,
+      'info'
+    );
+  }
+
+  private finishVoyage(returnedEarly = false): void {
+    this.phase = 'docked';
+    this.activeEvent = null;
+
+    const avgHappiness =
+      this.voyageStatSamples > 0
+        ? Math.round(this.voyageHappySum / this.voyageStatSamples)
+        : Math.round(this.stats.happiness);
+    const avgHealth =
+      this.voyageStatSamples > 0
+        ? Math.round(this.voyageHealthSum / this.voyageStatSamples)
+        : Math.round(this.stats.health);
+
+    const earlyPenalty = returnedEarly ? -4 : 0;
+    const perpetualBonus = this.isPerpetualVoyage ? Math.min(18, this.cruiseDay * 2) : 0;
+    const repFromVibe = Math.round(
+      (avgHappiness - 52) * 0.25 + (avgHealth - 55) * 0.18 + 6 + earlyPenalty + perpetualBonus
+    );
+    const prevStars = this.getStars();
+    this.reputation = Math.max(0, this.reputation + repFromVibe);
+    const newStars = this.getStars();
+
+    const newlyUnlockedHints: string[] = [];
+    if (newStars > prevStars) {
+      newlyUnlockedHints.push(`PROMOTED to ${newStars}★ ${this.getShipClassName()}!`);
+    }
+    if (this.voyageNumber === 1 && !this.unlockedTech.has('smart_manager')) {
+      newlyUnlockedHints.push('Smart Manager (Chief Purser AI) is now available in Unlocks!');
+    }
+    for (const p of PORT_CATALOG) {
+      if (
+        p.minVoyages === this.voyageNumber ||
+        (newStars > prevStars && p.minStars === newStars)
+      ) {
+        newlyUnlockedHints.push(`New Port unlocked on Itinerary Map: ${p.name}!`);
+      }
+    }
+
+    const netProfit = Math.round(
+      this.voyageTicketRev +
+        this.voyageOnboardRev +
+        this.voyageMicroTips +
+        this.voyageEventFunds -
+        this.voyagePortFees -
+        this.voyageRoomUpkeep -
+        this.voyageStaffWages -
+        this.voyageLoanPayments
+    );
+
+    this.lastSummary = {
+      voyageNumber: this.voyageNumber,
+      routeNames: this.selectedRoute.map((id) => getPortById(id)?.name ?? id),
+      daysAtSea: this.cruiseDay,
+      returnedEarly,
+      wasPerpetual: this.isPerpetualVoyage,
+      passengers: this.passengers,
+      ticketRevenue: Math.round(this.voyageTicketRev),
+      onboardRevenue: Math.round(this.voyageOnboardRev),
+      microTips: Math.round(this.voyageMicroTips),
+      eventFundsDelta: Math.round(this.voyageEventFunds),
+      portFees: Math.round(this.voyagePortFees),
+      roomUpkeep: Math.round(this.voyageRoomUpkeep),
+      staffWages: Math.round(this.voyageStaffWages),
+      loanPayments: Math.round(this.voyageLoanPayments),
+      netProfit,
+      avgHappiness,
+      avgHealth,
+      reputationDelta: repFromVibe,
+      eventsFaced: [...this.voyageEventsFaced],
+      newlyUnlockedHints,
+    };
+
+    // Rescue bailout if player goes deep negative so jam playtesters never hard-lock
+    if (this.funds < 150) {
+      const bailout = 350;
+      this.funds += bailout;
+      this.pushLog(`Emergency Maritime Grant (+$${bailout}) kept you afloat!`, 'warn');
+    }
+
+    this.pushLog(
+      `Voyage #${this.voyageNumber} docked! Net ${netProfit >= 0 ? '+' : ''}$${netProfit}, Rep ${repFromVibe >= 0 ? '+' : ''}${repFromVibe}.`,
+      netProfit >= 0 ? 'good' : 'warn'
+    );
+    this.checkMilestones();
+    this.emit();
+  }
+
+  returnToDrydock(): void {
+    if (this.phase !== 'docked') return;
+    this.phase = 'drydock';
+    this.passengers = 0;
+    // Crew tidies up slightly at Drydock, though badly trashed rooms carry some grime
+    for (const r of this.rooms) {
+      r.cleanliness = clamp(r.cleanliness + 25, 35, 100);
+      r.broken = false;
+    }
+    this.emit();
+  }
+
+  // ── CHAOTIC EVENT DIRECTOR ──────────────────────────────────────────────────────────────
+
+  private pickNextEvent(currentPortId: string): EventDef | null {
+    // 1. Prioritize explicitly queued chain events (e.g., Discount Shrimp → Norovirus → Red Bags!)
+    while (this.queuedEventIds.length > 0) {
+      const nextId = this.queuedEventIds.shift()!;
+      const queued = EVENT_CATALOG.find((e) => e.id === nextId);
+      if (queued && !this.firedEventIdsThisVoyage.has(queued.id)) {
+        return queued;
+      }
+    }
+
+    // 2. Filter eligible tag-gated events
+    const roomTypes = new Set(this.rooms.map((r) => r.typeId));
+    const avgClean =
+      this.rooms.length > 0
+        ? this.rooms.reduce((s, r) => s + r.cleanliness, 0) / this.rooms.length
+        : 100;
+    const stars = this.getStars();
+
+    const eligible = EVENT_CATALOG.filter((evt) => {
+      if (this.firedEventIdsThisVoyage.has(evt.id)) return false;
+      if (evt.oneTime && this.firedOneTimeEvents.has(evt.id)) return false;
+      const req = evt.requirements;
+      if (req.minTier && stars < req.minTier) return false;
+      if (req.requiredRooms && !req.requiredRooms.some((rt) => roomTypes.has(rt))) return false;
+      if (req.requiredPorts && !req.requiredPorts.includes(currentPortId)) return false;
+      if (req.requiredFlag && !this.flags.has(req.requiredFlag)) return false;
+      if (req.forbiddenFlag && this.flags.has(req.forbiddenFlag)) return false;
+      if (req.maxCleanlinessBelow !== undefined && avgClean >= req.maxCleanlinessBelow) return false;
+      if (req.internationalWatersOnly && !this.isInInternationalWaters()) return false;
+      if (req.requiredShipFlags && !req.requiredShipFlags.includes(this.activeFlag)) return false;
+      if (req.minHeat !== undefined && this.maritimeHeat < req.minHeat) return false;
+      if (req.perpetualOnly && !this.isPerpetualVoyage) return false;
+      return true;
+    });
+
+    if (eligible.length === 0) return null;
+    const totalWeight = eligible.reduce((sum, e) => sum + e.weight, 0);
+    let roll = Math.random() * totalWeight;
+    for (const evt of eligible) {
+      roll -= evt.weight;
+      if (roll <= 0) return evt;
+    }
+    return eligible[eligible.length - 1];
+  }
+
+  isChoiceAvailable(choice: EventChoiceDef): boolean {
+    if (choice.requiresRoom && !this.rooms.some((r) => r.typeId === choice.requiresRoom)) {
+      return false;
+    }
+    if (choice.requiresTech && !this.unlockedTech.has(choice.requiresTech)) {
+      return false;
+    }
+    if (choice.requiresRole && !this.staff.some((s) => s.role === choice.requiresRole)) {
+      return false;
+    }
+    if (choice.requiresOwnedFlag && !this.ownedFlags.has(choice.requiresOwnedFlag)) {
+      return false;
+    }
+    return true;
+  }
+
+  resolveEventChoice(choiceId: string): void {
+    if (!this.activeEvent) return;
+    const choice = this.activeEvent.def.choices.find((c) => c.id === choiceId);
+    if (!choice || !this.isChoiceAvailable(choice)) return;
+
+    const eff = choice.effect;
+    if (eff.funds) {
+      this.funds += eff.funds;
+      this.voyageEventFunds += eff.funds;
+    }
+    if (eff.happiness) this.stats.happiness = clamp(this.stats.happiness + eff.happiness, 0, 100);
+    if (eff.hunger) this.stats.hunger = clamp(this.stats.hunger + eff.hunger, 0, 100);
+    if (eff.boredom) this.stats.boredom = clamp(this.stats.boredom + eff.boredom, 0, 100);
+    if (eff.health) this.stats.health = clamp(this.stats.health + eff.health, 0, 100);
+    if (eff.reputation) this.reputation = Math.max(0, this.reputation + eff.reputation);
+    if (eff.heatDelta) this.maritimeHeat = clamp(this.maritimeHeat + eff.heatDelta, 0, 100);
+
+    if (eff.cleanlinessDelta) {
+      for (const r of this.rooms) {
+        r.cleanliness = clamp(r.cleanliness + eff.cleanlinessDelta, 0, 100);
+      }
+    }
+    if (eff.breakRandomToilet) {
+      const toilet = this.rooms.find((r) => r.typeId === 'toilet') ?? this.rooms[0];
+      if (toilet) {
+        toilet.broken = true;
+        toilet.cleanliness = Math.min(toilet.cleanliness, 10);
+      }
+    }
+    if (eff.setFlag) this.flags.add(eff.setFlag);
+    if (eff.clearFlag) this.flags.delete(eff.clearFlag);
+    if (eff.queueEventId) this.queuedEventIds.push(eff.queueEventId);
+
+    this.pushLog(eff.logText, eff.queueEventId ? 'chaos' : 'info');
+    this.activeEvent = null;
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+  }
+
+  private pushLog(text: string, tone: LogEntry['tone']): void {
+    this.logs.unshift({ id: this.nextLogId++, text, tone });
+    if (this.logs.length > 40) this.logs.length = 40;
+  }
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}

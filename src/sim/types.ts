@@ -1,0 +1,392 @@
+export type VoyagePhase = 'drydock' | 'sailing' | 'docked';
+
+export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops';
+
+/**
+ * How a room zone scales with its footprint:
+ * - 'per_room': fixed capacity per room (e.g. Cabins hold 2 pax regardless of 2x2 or 5x5)
+ * - 'per_cell': throughput scales by cell area (e.g. Restaurants serve 2 pax per cell)
+ */
+export type RoomCountMode = 'per_room' | 'per_cell';
+
+export type RoomTypeId =
+  | 'bunk'
+  | 'staff_cabin'
+  | 'snack'
+  | 'toilet'
+  | 'slots'
+  | 'cabin'
+  | 'buffet'
+  | 'restaurant'
+  | 'blackjack'
+  | 'medbay'
+  | 'deluxe_cabin'
+  | 'pool'
+  | 'theater'
+  | 'brig';
+
+export type StaffRole = 'janitor' | 'busboy' | 'chef' | 'waiter' | 'dealer' | 'medic';
+
+export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
+
+export interface VesselClassDef {
+  id: VesselClassId;
+  name: string;
+  tier: number;
+  tagline: string;
+  baseWidth: number;
+  baseHeight: number;
+  baseDecks: number;
+  maxWidth: number;
+  maxHeight: number;
+  maxDecks: number;
+  /** Hard displacement/berth cap for this hull design. */
+  maxCapacity: number;
+  purchaseCost: number;
+  tradeInValue: number;
+  widenHullCost: number;
+  stampDeckCost: number;
+  minStars: number;
+  minVoyages: number;
+}
+
+export interface LoanOfferDef {
+  id: string;
+  name: string;
+  principal: number;
+  interestRate: number;
+  paymentPerLeg: number;
+  minStars: number;
+  description: string;
+}
+
+export interface MilestoneProgress {
+  id: string;
+  title: string;
+  detail: string;
+  rewardFunds: number;
+  completed: boolean;
+}
+
+export type FlagId = 'domestic' | 'tax_haven' | 'sealand_offshore' | 'false_cargo';
+
+export type CruiseLengthId = 'day_trip' | 'weekend' | 'week_liner' | 'perpetual';
+
+export interface CruiseLengthDef {
+  id: CruiseLengthId;
+  name: string;
+  shortLabel: string;
+  /** Number of cruise days (null = ∞ Perpetual Cruise until player clicks Return to Dock!). */
+  days: number | null;
+  /** Real seconds per in-game day at 1x speed. */
+  secondsPerDay: number;
+  fareMultiplier: number;
+  unlockCost: number;
+  minVoyages: number;
+  minStars: number;
+  description: string;
+}
+
+export type TechId =
+  | 'smart_manager'
+  | 'multi_port'
+  | 'flag_locker'
+  | 'unlock_slots'
+  | 'unlock_cabin'
+  | 'unlock_buffet'
+  | 'unlock_restaurant'
+  | 'unlock_blackjack'
+  | 'unlock_medbay'
+  | 'unlock_deluxe_cabin'
+  | 'unlock_pool'
+  | 'unlock_theater'
+  | 'unlock_brig';
+
+export interface FlagDef {
+  id: FlagId;
+  name: string;
+  shortName: string;
+  emoji: string;
+  color: string;
+  unlockCost: number;
+  wageMultiplier: number;
+  portFeeMultiplier: number;
+  /** Extra onboard spend multiplier while in International Waters. */
+  intlSpendBonus: number;
+  /** Change to Maritime Heat per completed leg. */
+  heatPerLeg: number;
+  repBonusPerVoyage: number;
+  description: string;
+}
+
+export interface RoomDef {
+  id: RoomTypeId;
+  name: string;
+  shortLabel: string;
+  category: RoomCategory;
+  cost: number;
+  /** Additional cost per extra cell painted into an existing zone (per-cell rooms). */
+  costPerCell: number;
+  upkeepPerLeg: number;
+  color: number;
+  accentColor: number;
+  countMode: RoomCountMode;
+  /** Fixed passenger berth capacity per room (for 'per_room' passenger cabins). */
+  capacity: number;
+  /** Fixed crew housing bunks per room (for Staff Cabins). */
+  staffCapacity: number;
+  /** Guests served per cell of zone area (for 'per_cell' service zones). */
+  servePerCell: number;
+  /** Minimum cells recommended/required for full room comfort/rating. */
+  minCells: number;
+  /** Per-second base need relief during sailing. */
+  hungerRelief: number;
+  boredomRelief: number;
+  healthRelief: number;
+  happinessBonus: number;
+  /** Base onboard spend generated per passenger per leg. */
+  spendPerGuest: number;
+  /** How quickly cleanliness decays during sailing (0-100 scale per second). */
+  messRate: number;
+  /** Tech required to build (undefined = available from start). */
+  requiredTech?: TechId;
+  /** Preferred staff role that boosts or services this room. */
+  preferredRole?: StaffRole;
+  description: string;
+  /** Preview of chaos unlocked when you build this place. */
+  chaosHint: string;
+}
+
+export interface RoomInstance {
+  id: string;
+  /** Human-readable SimTower-style code like "1A", "2B". */
+  code: string;
+  typeId: RoomTypeId;
+  /** Anchor cell (first tile placed). */
+  x: number;
+  y: number;
+  z: number;
+  /** All grid tiles belonging to this room zone on deck z. */
+  cells: { x: number; y: number }[];
+  /** 0 (filthy / biohazard) to 100 (sparkling). */
+  cleanliness: number;
+  /** True if clogged/broken and needs staff attention. */
+  broken: boolean;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  wagePerLeg: number;
+  /**
+   * When set, player manually assigned this staffer to a specific room (e.g. Room 2B)
+   * granting the +30% "Hands-On" Micro Perk + VIP tip chance!
+   * When null, Smart Manager auto-dispatches them (if unlocked & enabled).
+   */
+  assignedRoomId: string | null;
+  /** Current room being serviced (manual or auto-dispatched). */
+  activeRoomId: string | null;
+  /** Total VIP tips earned via manual assignment. */
+  tipsEarned: number;
+}
+
+export interface HullRefitDef {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  addDeck?: boolean;
+  requiresRefitId?: string;
+  minStars?: number;
+}
+
+export interface TechDef {
+  id: TechId;
+  name: string;
+  cost: number;
+  minVoyages: number;
+  minStars: number;
+  description: string;
+  unlocksText: string;
+}
+
+export interface PortDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  crowdType: string;
+  /** Map coordinates in 0..100 SVG space. */
+  mapX: number;
+  mapY: number;
+  /** Duration in real seconds at 1x speed for a leg to this port. */
+  legDurationSec: number;
+  portFee: number;
+  ticketMultiplier: number;
+  spendMultiplier: number;
+  chaosRating: 1 | 2 | 3 | 4 | 5;
+  minStars: number;
+  minVoyages: number;
+  tags: string[];
+  description: string;
+}
+
+export interface EventRequirements {
+  minTier?: number;
+  requiredRooms?: RoomTypeId[];
+  requiredPorts?: string[];
+  requiredFlag?: string;
+  forbiddenFlag?: string;
+  maxCleanlinessBelow?: number;
+  /** Event only triggers while cruising through International Waters (12+ miles out). */
+  internationalWatersOnly?: boolean;
+  /** Event requires flying one of these ship flags. */
+  requiredShipFlags?: FlagId[];
+  /** Event requires Maritime Heat at or above this value (0..100). */
+  minHeat?: number;
+  /** Event only triggers during Endgame Perpetual Cruise mode! */
+  perpetualOnly?: boolean;
+}
+
+export interface EventChoiceEffect {
+  funds?: number;
+  happiness?: number;
+  hunger?: number;
+  boredom?: number;
+  health?: number;
+  reputation?: number;
+  heatDelta?: number;
+  cleanlinessDelta?: number;
+  breakRandomToilet?: boolean;
+  setFlag?: string;
+  clearFlag?: string;
+  queueEventId?: string;
+  logText: string;
+}
+
+export interface EventChoiceDef {
+  id: string;
+  label: string;
+  sublabel: string;
+  /** Optional gate so building Med Bay / Brig / Smart Manager / False Flags unlocks smarter responses! */
+  requiresRoom?: RoomTypeId;
+  requiresTech?: TechId;
+  requiresRole?: StaffRole;
+  requiresOwnedFlag?: FlagId;
+  effect: EventChoiceEffect;
+}
+
+export interface EventDef {
+  id: string;
+  title: string;
+  badge: string;
+  severity: 'funny' | 'drama' | 'crisis' | 'catastrophe';
+  body: string;
+  triggerSource: string;
+  requirements: EventRequirements;
+  weight: number;
+  oneTime?: boolean;
+  choices: EventChoiceDef[];
+}
+
+export interface ActiveEvent {
+  def: EventDef;
+  triggeredAtLeg: number;
+  portName: string;
+}
+
+export interface PassengerStats {
+  /** 0..100 (higher is better) */
+  happiness: number;
+  /** 0..100 (higher is fuller / better fed) */
+  hunger: number;
+  /** 0..100 (higher is more entertained / less bored) */
+  boredom: number;
+  /** 0..100 (higher is healthier) */
+  health: number;
+}
+
+export interface VoyageSummary {
+  voyageNumber: number;
+  routeNames: string[];
+  daysAtSea: number;
+  returnedEarly: boolean;
+  wasPerpetual: boolean;
+  passengers: number;
+  ticketRevenue: number;
+  onboardRevenue: number;
+  microTips: number;
+  eventFundsDelta: number;
+  portFees: number;
+  roomUpkeep: number;
+  staffWages: number;
+  loanPayments: number;
+  netProfit: number;
+  avgHappiness: number;
+  avgHealth: number;
+  reputationDelta: number;
+  eventsFaced: string[];
+  newlyUnlockedHints: string[];
+}
+
+export interface LogEntry {
+  id: number;
+  text: string;
+  tone: 'info' | 'good' | 'warn' | 'chaos';
+}
+
+export interface SimSnapshot {
+  phase: VoyagePhase;
+  voyageNumber: number;
+  funds: number;
+  debtBalance: number;
+  debtPaymentPerLeg: number;
+  netEquity: number;
+  reputation: number;
+  stars: number;
+  vesselClassId: VesselClassId;
+  shipClassName: string;
+  hullWidth: number;
+  hullHeight: number;
+  deckCount: number;
+  maxCapacity: number;
+  hullAtMaxStats: boolean;
+  passengers: number;
+  capacity: number;
+  staffCapacity: number;
+  /** Service zone throughput vs passengers ("sink or float" capacity readout). */
+  serviceCapacity: {
+    food: number;
+    fun: number;
+    utility: number;
+    medical: number;
+  };
+  milestones: MilestoneProgress[];
+  stats: PassengerStats;
+  smartManagerUnlocked: boolean;
+  smartManagerEnabled: boolean;
+  maxRouteStops: number;
+  selectedRoute: string[];
+  currentLegIndex: number;
+  legProgress: number; // 0..1
+  cruiseDay: number;
+  selectedCruiseLength: CruiseLengthId;
+  unlockedCruiseLengths: CruiseLengthId[];
+  isPerpetualVoyage: boolean;
+  inInternationalWaters: boolean;
+  activeFlag: FlagId;
+  ownedFlags: FlagId[];
+  canHotSwapFlags: boolean;
+  maritimeHeat: number; // 0..100
+  speed: 0 | 1 | 2;
+  rooms: RoomInstance[];
+  staff: StaffMember[];
+  unlockedTech: TechId[];
+  completedRefits: string[];
+  activeEvent: ActiveEvent | null;
+  lastSummary: VoyageSummary | null;
+  logs: LogEntry[];
+  activeFlags: string[];
+}
