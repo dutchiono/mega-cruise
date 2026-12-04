@@ -572,69 +572,60 @@ export class SimHud {
     const hasCabins = snap.capacity > 0;
     const hasFood = sc.food > 0;
     const hasHeads = sc.utility > 0;
-    const hasFunOrCrew = sc.fun > 0 || snap.staff.length > 0;
     const hallOk = hall.disconnectedRoomCodes.length === 0;
 
-    // 1. Interactive "This Is Your Boat — Build & Sail Checklist" + Projected Voyage P&L
-    const showFullGuide = inDrydock && (snap.voyageNumber === 0 || pl.blockers.length > 0);
-    const guideHtml = showFullGuide
-      ? `
-        <div class="rail-block accent-edge">
-          <div class="rail-title">
-            <span>${snap.voyageNumber === 0 ? '🚢 This Is Your Boat' : '⚠ Pre-Sail Fix Needed'}</span>
-            <span style="color:${pl.blockers.length === 0 ? '#6bcf8e' : '#ffb74d'};">${pl.blockers.length === 0 ? 'READY' : 'SETUP'}</span>
-          </div>
-          <div class="guide-steps">
-            <div class="guide-row ${hallOk && snap.rooms.length > 0 ? 'done' : !hallOk ? 'bad' : ''}">
-              <span>${!hallOk ? '❌' : snap.rooms.length > 0 ? '✅' : '1.'} <strong>Hallway</strong> from ⚓ Gangway</span>
-            </div>
-            ${!hallOk ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} blocked! Leave empty floor or delete wall.</div>` : ''}
-            <div class="guide-row ${hasCabins ? 'done' : ''}">
-              <span>${hasCabins ? '✅' : '2.'} <strong>Cabins</strong> (${snap.capacity} pax · 2–4 rec.)</span>
-              ${inDrydock ? `<button type="button" class="mini-act" data-build-room="bunk">+Cabin</button>` : ''}
-            </div>
-            <div class="guide-row ${hasFood ? 'done' : ''}">
-              <span>${hasFood ? '✅' : '3.'} <strong>Food</strong> (serves ${sc.food})</span>
-              ${inDrydock ? `<button type="button" class="mini-act" data-build-room="snack">+Food</button>` : ''}
-            </div>
-            <div class="guide-row ${hasHeads ? 'done' : ''}">
-              <span>${hasHeads ? '✅' : '4.'} <strong>Heads</strong> (serves ${sc.utility})</span>
-              ${inDrydock ? `<button type="button" class="mini-act" data-build-room="toilet">+Head</button>` : ''}
-            </div>
-            <div class="guide-row ${hasFunOrCrew ? 'done' : ''}">
-              <span>${hasFunOrCrew ? '✅' : '○'} <strong>Slots / Crew</strong> (bonus $)</span>
-              ${inDrydock ? `<button type="button" class="mini-act" data-build-room="slots">+Slots</button>` : ''}
-            </div>
-          </div>
-        </div>`
-      : '';
-
+    // 1. Clean Voyage Forecast & Readiness Grid (no duplicate cramped build buttons or awkward wrapping!)
     const plVerdictColor =
       pl.blockers.length > 0 ? '#ffb74d' : pl.estNetProfit >= 0 ? '#6bcf8e' : '#ff7b7b';
     const plVerdictText =
       pl.blockers.length > 0
-        ? 'NOT READY'
+        ? 'SETUP'
         : pl.estNetProfit >= 0
-          ? `FLOATS +$${pl.estNetProfit.toLocaleString()}`
-          : `SINKS -$${Math.abs(pl.estNetProfit).toLocaleString()}`;
+          ? `+$${pl.estNetProfit.toLocaleString()}`
+          : `-$${Math.abs(pl.estNetProfit).toLocaleString()}`;
 
-    const projectedPlHtml = inDrydock
+    const readinessChipsHtml = `
+      <div class="ready-grid">
+        <span class="ready-chip ${!hallOk ? 'bad' : snap.rooms.length > 0 ? 'ok' : ''}" title="Keep empty walkway tiles connecting every room to the Gangway">
+          ${!hallOk ? '✕' : snap.rooms.length > 0 ? '✓' : '·'} Hallway
+        </span>
+        <button type="button" class="ready-chip ${hasCabins ? 'ok' : ''}" data-open-bottom="cabins" title="Zone Passenger Cabins in Bottom Dock">
+          ${hasCabins ? '✓' : '○'} Cabins ${snap.capacity > 0 ? `(${snap.capacity})` : ''}
+        </button>
+        <button type="button" class="ready-chip ${hasFood ? 'ok' : ''}" data-open-bottom="food" title="Zone Food Area in Bottom Dock">
+          ${hasFood ? '✓' : '○'} Food ${sc.food > 0 ? `(${sc.food})` : ''}
+        </button>
+        <button type="button" class="ready-chip ${hasHeads ? 'ok' : ''}" data-open-bottom="ops" title="Zone Ship Heads in Bottom Dock">
+          ${hasHeads ? '✓' : '○'} Heads ${sc.utility > 0 ? `(${sc.utility})` : ''}
+        </button>
+      </div>`;
+
+    const forecastNote = !hallOk
+      ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
+      : !hasCabins
+        ? `<div class="card-sub">Zone Cabins, Food &amp; Heads from the bottom dock, then click <strong>Set Sail!</strong></div>`
+        : pl.warnings.length > 0
+          ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>`
+          : `<div class="card-sub" style="color:#6bcf8e;">Ready to sail — projected to float!</div>`;
+
+    const forecastHtml = inDrydock
       ? `
-        <div class="rail-block ${pl.blockers.length === 0 && pl.estNetProfit >= 0 ? 'green-edge' : ''}">
+        <div class="rail-block ${pl.blockers.length === 0 && pl.estNetProfit >= 0 ? 'green-edge' : 'accent-edge'}">
           <div class="rail-title">
-            <span>Projected Voyage P&amp;L</span>
+            <span>Voyage Forecast</span>
             <strong style="color:${plVerdictColor};">${plVerdictText}</strong>
           </div>
+          ${readinessChipsHtml}
           ${
             hasCabins
               ? `<div class="pl-mini-grid">
-                  <span>Guests</span><strong>${pl.estPassengers} pax</strong>
+                  <span>Est. Guests</span><strong>${pl.estPassengers} pax</strong>
                   <span>Est. Revenue</span><strong class="pos">+$${pl.estGrossRevenue.toLocaleString()}</strong>
                   <span>Est. Expenses</span><strong class="neg">-$${pl.estTotalExpenses.toLocaleString()}</strong>
-                </div>
-                ${pl.warnings.length > 0 ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>` : `<div class="card-sub" style="color:#6bcf8e;">Hit <strong>⛵ Set Sail!</strong> to run this voyage &amp; view your Balance Sheet!</div>`}`
-              : `<div class="card-sub">Zone 2–4 Passenger Cabins so ticket fares ($140/pax) beat the $${pl.estPortFees} port fee + upkeep!</div>`
+                </div>`
+              : ''
           }
+          ${forecastNote}
         </div>`
       : '';
 
@@ -673,8 +664,7 @@ export class SimHud {
     }).join('');
 
     body.innerHTML = `
-      ${guideHtml}
-      ${projectedPlHtml}
+      ${forecastHtml}
 
       <div class="rail-block gold-edge">
         <div class="rail-title">
