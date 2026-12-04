@@ -6,7 +6,7 @@ export const ROOM_TYPES: RoomType[] = ['passenger', 'staff', 'food', 'entertainm
 
 export const ROOM_LABELS: Record<RoomType, string> = {
   passenger: 'Passenger cabin',
-  staff: 'Staff cabin',
+  staff: 'Crew cabin',
   food: 'Food',
   entertainment: 'Entertainment',
 };

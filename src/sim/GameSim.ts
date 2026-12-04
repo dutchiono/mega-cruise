@@ -2,18 +2,32 @@ import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
 import {
   CRUISE_LENGTHS,
+  HOUSEKEEPING_BUDGET,
   HULL_REFITS,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   SHIP_CLASSES,
   STAFF_NAME_POOL,
   STAFF_ROLE_INFO,
+  isCrewCabinTooSmall,
+  staffBunksForRoom,
   TECH_CATALOG,
 } from '@/sim/data/catalog';
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import {
+  getAssignedRoomIds,
+  getCabinSizeFit,
+  getEligibleRoomsForRole,
+  getUncoveredCabinIds,
+  housekeepingBudgetRemaining,
+  housekeepingWeightForRoom,
+  isPassengerCabin,
+  isStaffAssignedToRoom,
+  normalizeStaffMember,
+} from '@/sim/staffing';
 import {
   ActiveEvent,
   CruiseLengthId,
@@ -225,7 +239,9 @@ export class GameSim {
     this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
     this.survivedOutbreak = Boolean(raw.survivedOutbreak);
     this.rooms = Array.isArray(raw.rooms) ? (raw.rooms as RoomInstance[]) : [];
-    this.staff = Array.isArray(raw.staff) ? (raw.staff as StaffMember[]) : [];
+    this.staff = Array.isArray(raw.staff)
+      ? (raw.staff as StaffMember[]).map((s) => normalizeStaffMember(s))
+      : [];
     this.smartManagerEnabled = Boolean(raw.smartManagerEnabled);
     this.selectedRoute = Array.isArray(raw.selectedRoute) && raw.selectedRoute.length > 0
       ? (raw.selectedRoute as string[])
@@ -291,7 +307,7 @@ export class GameSim {
     const totalByRole = new Map<StaffRole, number>();
     for (const st of this.staff) {
       totalByRole.set(st.role, (totalByRole.get(st.role) ?? 0) + 1);
-      if (!st.assignedRoomId) {
+      if (getAssignedRoomIds(st).length === 0) {
         unassignedByRole.set(st.role, (unassignedByRole.get(st.role) ?? 0) + 1);
       }
     }
@@ -316,19 +332,35 @@ export class GameSim {
       const unstaffedMult = def.unstaffedMultiplier ?? 1;
 
       if (!roles || roles.length === 0) {
-        // Self-serve rooms (Cabins, Staff Cabins, Heads)
-        const manualHere = this.staff.some((s) => s.assignedRoomId === r.id);
-        const mult = r.broken ? 0 : manualHere ? 1.15 : 1;
+        // Self-serve rooms (Cabins, Crew Cabins, Heads)
+        const manualHere = this.staff.some((s) => isStaffAssignedToRoom(s, r.id));
+        const hkCovered =
+          isPassengerCabin(r.typeId) &&
+          this.staff.some((s) => s.role === 'housekeeping' && isStaffAssignedToRoom(s, r.id));
+        const sizeFit = getCabinSizeFit(r);
+        let label = manualHere || hkCovered ? '★ Boosted' : 'Self-Serve';
+        if (isPassengerCabin(r.typeId) && !hkCovered) {
+          label = 'Needs Housekeeping';
+        }
+        if (sizeFit?.fit === 'off') {
+          label = `${label} · Size soft-fit`;
+        }
+        const mult = r.broken ? 0 : manualHere || hkCovered ? 1.15 : 1;
         result[r.id] = {
           roomId: r.id,
-          status: manualHere ? 'boosted' : 'staffed',
+          status:
+            isPassengerCabin(r.typeId) && !hkCovered
+              ? 'understaffed'
+              : manualHere || hkCovered
+                ? 'boosted'
+                : 'staffed',
           multiplier: mult,
           rawCapacity: rawCap,
           effectiveCapacity: Math.round(rawCap * mult),
-          requiredStaffCount: 0,
-          coveringStaffCount: manualHere ? 1 : 0,
-          primaryRole: def.preferredRole,
-          label: manualHere ? '★ Boosted' : 'Self-Serve',
+          requiredStaffCount: isPassengerCabin(r.typeId) ? 1 : 0,
+          coveringStaffCount: hkCovered || manualHere ? 1 : 0,
+          primaryRole: isPassengerCabin(r.typeId) ? 'housekeeping' : def.preferredRole,
+          label,
         };
         continue;
       }
@@ -338,7 +370,7 @@ export class GameSim {
 
       // 1. Manually stationed staff directly in this room (1.0 coverage each + Hands-On boost!)
       const manualMatching = this.staff.filter(
-        (s) => s.assignedRoomId === r.id && roles.includes(s.role)
+        (s) => isStaffAssignedToRoom(s, r.id) && roles.includes(s.role)
       ).length;
 
       // 2. Share of unassigned (auto-dispatched / roaming) staff matching this room's roles
@@ -385,11 +417,11 @@ export class GameSim {
           ? `CLOSED · Needs ${roleLabel}`
           : status === 'understaffed'
             ? coveringStaffCount <= 0.01
-              ? `Unstaffed (${pct}%) · Hire ${roleLabel}`
-              : `Understaffed (${pct}%) · Need ${requiredStaffCount} ${roleLabel}`
+              ? `No crew (${pct}%) · Hire ${roleLabel}`
+              : `Under-crewed (${pct}%) · Need ${requiredStaffCount} ${roleLabel}`
             : status === 'boosted'
               ? `★ Boosted (${pct}%)`
-              : `Staffed (${pct}%)`;
+              : `Crewed (${pct}%)`;
 
       result[r.id] = {
         roomId: r.id,
@@ -565,18 +597,29 @@ export class GameSim {
     let estOnboardSpend = 0;
     const closedNotes: string[] = [];
     const understaffedNotes: string[] = [];
+    const softFitNotes: string[] = [];
+    const uncovered = getUncoveredCabinIds(this.rooms, this.staff);
 
     if (estPassengers > 0) {
       for (const room of this.rooms) {
         const def = ROOM_CATALOG[room.typeId];
         const stInfo = staffing[room.id];
         const staffMult = stInfo?.multiplier ?? 1;
+        const sizeFit = getCabinSizeFit(room);
+        if (sizeFit?.fit === 'off' && sizeFit.hint) {
+          softFitNotes.push(`Room ${room.code}: ${sizeFit.hint}`);
+        }
+        if (uncovered.has(room.id)) {
+          understaffedNotes.push(
+            `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty!`
+          );
+        }
         if (stInfo?.status === 'closed') {
           closedNotes.push(`Room ${room.code} (${def.shortLabel}) CLOSED — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'janitor'].label}!`);
           continue;
         }
         if (stInfo?.status === 'understaffed' && def.spendPerGuest > 0) {
-          understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'busboy'].label} for full $!`);
+          understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
         if (def.spendPerGuest <= 0) continue;
         const served =
@@ -614,8 +657,8 @@ export class GameSim {
     if (cap > 0 && sc.food < estPassengers) {
       warnings.push(
         sc.food === 0
-          ? 'No open Food Area — zone or staff Food so guests don’t starve!'
-          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Busboy/Chef.`
+          ? 'No open Food Area — zone or crew Food so guests don’t starve!'
+          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Short Order Cook/Chef.`
       );
     }
     if (cap > 0 && sc.utility < estPassengers) {
@@ -626,6 +669,7 @@ export class GameSim {
       );
     }
     if (understaffedNotes.length > 0 && warnings.length < 3) warnings.push(understaffedNotes[0]);
+    if (softFitNotes.length > 0 && warnings.length < 3) warnings.push(softFitNotes[0]);
     if (cap > 0 && sc.fun === 0) {
       warnings.push('No Entertainment yet — add a Slot Floor for extra onboard spend!');
     }
@@ -661,7 +705,7 @@ export class GameSim {
   }
 
   getStaffCapacity(): number {
-    return this.rooms.reduce((sum, r) => sum + ROOM_CATALOG[r.typeId].staffCapacity, 0);
+    return this.rooms.reduce((sum, r) => sum + staffBunksForRoom(r.typeId, r.cells.length), 0);
   }
 
   isHullAtMaxStats(): boolean {
@@ -715,7 +759,7 @@ export class GameSim {
       },
       {
         id: 'ms_food_evolution',
-        title: 'Hotdog Shack → Michelin',
+        title: 'Snack Bar → Michelin',
         detail: 'Upgrade a Food zone to Michelin Restaurant and hire an Executive Chef.',
         rewardFunds: 3000,
         completed: this.completedMilestones.has('ms_food_evolution'),
@@ -760,7 +804,7 @@ export class GameSim {
           this.unlockedTech.has('unlock_restaurant') &&
           this.staff.some((s) => s.role === 'chef' || s.role === 'waiter'),
         reward: 3000,
-        title: 'Hotdog Shack → Michelin',
+        title: 'Snack Bar → Michelin',
       },
       {
         id: 'ms_perpetual_casino',
@@ -1088,6 +1132,12 @@ export class GameSim {
     }
 
     const def = ROOM_CATALOG[typeId];
+    if (isCrewCabinTooSmall(typeId, cells.length)) {
+      return {
+        ok: false,
+        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+      };
+    }
     // If service zone touches an existing zone of same type, expand that zone
     let adjacentSame: RoomInstance | undefined;
     if (def.countMode === 'per_cell') {
@@ -1133,9 +1183,10 @@ export class GameSim {
     room.cells = cells;
     const w = maxX - minX + 1;
     const h = maxY - minY + 1;
+    const bunks = staffBunksForRoom(typeId, cells.length);
     this.pushLog(
       def.countMode === 'per_room'
-        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${def.staffCapacity > 0 ? `+${def.staffCapacity} crew bunks` : `+${def.capacity} pax/room`} (-$${totalCost}).`
+        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${bunks > 0 ? `+${bunks} crew bunk${bunks === 1 ? '' : 's'}` : `+${def.capacity} pax/room`} (-$${totalCost}).`
         : `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells, serves ${cells.length * def.servePerCell} pax (-$${totalCost}).`,
       'good'
     );
@@ -1200,6 +1251,13 @@ export class GameSim {
       return { ok: true };
     }
 
+    if (isCrewCabinTooSmall(typeId, 1)) {
+      return {
+        ok: false,
+        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — drag a larger zone).`,
+      };
+    }
+
     const vessel = VESSEL_CLASSES[this.vesselClassId];
     if (def.capacity > 0 && this.getCapacity() + def.capacity > vessel.maxCapacity) {
       return {
@@ -1249,7 +1307,7 @@ export class GameSim {
 
   /**
    * Upgrade an existing dragged zone in-place to the next tier
-   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Hotdog Shack → Buffet → Michelin Restaurant;
+   * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Snack Bar → Cocktail Bar → Buffet → Michelin;
    *  Slot Floor → Blackjack Tables → Grand Theater).
    */
   upgradeRoomZone(roomId: string): { ok: boolean; message?: string } {
@@ -1291,6 +1349,20 @@ export class GameSim {
     room.typeId = nextDef.id;
     room.cleanliness = 100;
     room.broken = false;
+    // Drop stations that no longer match the new room type (e.g. Bartender on Buffet).
+    for (const s of this.staff) {
+      if (!isStaffAssignedToRoom(s, room.id)) continue;
+      const stillOk = getEligibleRoomsForRole(s.role, this.rooms).some((r) => r.id === room.id);
+      if (stillOk) continue;
+      if (s.role === 'housekeeping') {
+        s.assignedRoomIds = getAssignedRoomIds(s).filter((id) => id !== room.id);
+        s.assignedRoomId = s.assignedRoomIds[0] ?? null;
+      } else {
+        s.assignedRoomId = null;
+        s.assignedRoomIds = [];
+      }
+      if (s.activeRoomId === room.id) s.activeRoomId = null;
+    }
     this.pushLog(
       `Upgraded Room ${room.code}: ${curDef.shortLabel} → ${nextDef.name} (-$${cost.toLocaleString()})!`,
       'good'
@@ -1322,6 +1394,8 @@ export class GameSim {
     this.funds += refund;
     for (const s of this.staff) {
       if (s.assignedRoomId === room.id) s.assignedRoomId = null;
+      s.assignedRoomIds = (s.assignedRoomIds ?? []).filter((id) => id !== room.id);
+      if (s.role === 'housekeeping') s.assignedRoomId = s.assignedRoomIds[0] ?? null;
       if (s.activeRoomId === room.id) s.activeRoomId = null;
     }
     this.pushLog(
@@ -1380,7 +1454,7 @@ export class GameSim {
     if (techId === 'smart_manager') {
       this.smartManagerEnabled = true;
       this.pushLog(
-        'Smart Manager (Chief Purser AI) unlocked & active! Unassigned staff now auto-dispatch.',
+        'Smart Manager (Chief Purser AI) unlocked & active! Unassigned crew now auto-dispatch.',
         'good'
       );
     } else {
@@ -1566,7 +1640,7 @@ export class GameSim {
 
   // ── STAFF & TWO-GEAR MANAGEMENT (SMART MANAGER + MICRO PERK) ────────────────────────────
 
-  hireStaff(role: StaffRole): { ok: boolean; message?: string } {
+  hireStaff(role: StaffRole): { ok: boolean; message?: string; staffId?: string } {
     if (!this.isStaffRoleUnlocked(role)) {
       return { ok: false, message: `Unlock ${STAFF_ROLE_INFO[role].label} tech first.` };
     }
@@ -1574,7 +1648,7 @@ export class GameSim {
     if (this.staff.length >= staffCap) {
       return {
         ok: false,
-        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone another Staff Cabin (+2 crew bunks) first.`,
+        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) first.`,
       };
     }
     const info = STAFF_ROLE_INFO[role];
@@ -1593,6 +1667,7 @@ export class GameSim {
       role,
       wagePerLeg: info.wagePerLeg,
       assignedRoomId: null,
+      assignedRoomIds: [],
       activeRoomId: null,
       tipsEarned: 0,
     };
@@ -1601,7 +1676,7 @@ export class GameSim {
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
-    return { ok: true };
+    return { ok: true, staffId: member.id };
   }
 
   fireStaff(staffId: string): void {
@@ -1613,10 +1688,43 @@ export class GameSim {
     this.emit();
   }
 
+  /** Single-room station (or clear). Housekeeping uses toggleHousekeepingRoom for multi-select. */
   assignStaffToRoom(staffId: string, roomId: string | null): void {
     const member = this.staff.find((s) => s.id === staffId);
     if (!member) return;
+
+    if (member.role === 'housekeeping') {
+      if (roomId === null) {
+        member.assignedRoomIds = [];
+        member.assignedRoomId = null;
+        member.activeRoomId = null;
+        this.pushLog(
+          `${member.name} set to ${this.smartManagerEnabled ? 'Smart Manager Auto-Dispatch' : 'Unassigned'}.`,
+          'info'
+        );
+      } else {
+        this.toggleHousekeepingRoom(staffId, roomId);
+        return;
+      }
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return;
+    }
+
+    if (roomId) {
+      const eligible = getEligibleRoomsForRole(member.role, this.rooms);
+      if (!eligible.some((r) => r.id === roomId)) {
+        this.pushLog(
+          `${STAFF_ROLE_INFO[member.role].label} ${member.name} can’t station in that room type.`,
+          'warn'
+        );
+        this.emit();
+        return;
+      }
+    }
+
     member.assignedRoomId = roomId;
+    member.assignedRoomIds = roomId ? [roomId] : [];
     member.activeRoomId = roomId;
     if (roomId) {
       const room = this.rooms.find((r) => r.id === roomId);
@@ -1634,6 +1742,55 @@ export class GameSim {
     }
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
+  }
+
+  /**
+   * Housekeeping multi-select: toggle a cabin on/off while weight budget remains.
+   * Returns false when the cabin won’t fit in the remaining budget.
+   */
+  toggleHousekeepingRoom(
+    staffId: string,
+    roomId: string
+  ): { ok: boolean; message?: string } {
+    const member = this.staff.find((s) => s.id === staffId);
+    if (!member || member.role !== 'housekeeping') {
+      return { ok: false, message: 'Only Housekeeping can multi-cover cabins.' };
+    }
+    const room = this.rooms.find((r) => r.id === roomId);
+    if (!room || !isPassengerCabin(room.typeId)) {
+      return { ok: false, message: 'Housekeeping only covers passenger cabins.' };
+    }
+    const ids = [...getAssignedRoomIds(member)];
+    const idx = ids.indexOf(roomId);
+    if (idx >= 0) {
+      ids.splice(idx, 1);
+    } else {
+      const weight = housekeepingWeightForRoom(room.typeId);
+      const remaining = housekeepingBudgetRemaining(member, this.rooms);
+      if (weight > remaining) {
+        return {
+          ok: false,
+          message: `Need ${weight} weight (have ${remaining} left). Deselect a cabin or hire another housekeeper.`,
+        };
+      }
+      ids.push(roomId);
+    }
+    member.assignedRoomIds = ids;
+    member.assignedRoomId = ids[0] ?? null;
+    member.activeRoomId = ids[0] ?? null;
+    const used = ids.reduce((s, id) => {
+      const r = this.rooms.find((x) => x.id === id);
+      return s + (r ? housekeepingWeightForRoom(r.typeId) : 0);
+    }, 0);
+    this.pushLog(
+      ids.length === 0
+        ? `${member.name} cleared cabin coverage.`
+        : `${member.name} covers ${ids.length} cabin(s) · weight ${used}/${HOUSEKEEPING_BUDGET}.`,
+      'info'
+    );
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
   }
 
   toggleSmartManager(): void {
@@ -1892,14 +2049,21 @@ export class GameSim {
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
     const guestScale = Math.max(0.6, this.passengers / 10);
+    const uncoveredCabins = getUncoveredCabinIds(this.rooms, this.staff);
 
-    // Cleanliness decay
+    // Cleanliness decay — under-covered passenger cabins get dirtier faster
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
-      const hasManualStaff = this.staff.some((s) => s.assignedRoomId === room.id);
-      const decay = def.messRate * guestScale * 0.48 * dt * (hasManualStaff ? 0.72 : 1);
+      const hasManualStaff = this.staff.some((s) => isStaffAssignedToRoom(s, room.id));
+      const uncovered = uncoveredCabins.has(room.id);
+      const decayMult = (hasManualStaff ? 0.72 : 1) * (uncovered ? 1.55 : 1);
+      const decay = def.messRate * guestScale * 0.48 * dt * decayMult;
       room.cleanliness = clamp(room.cleanliness - decay, 0, 100);
-      if (room.cleanliness <= 4 && !hasManualStaff && (room.typeId === 'toilet' || room.typeId === 'buffet')) {
+      if (
+        room.cleanliness <= 4 &&
+        !hasManualStaff &&
+        (room.typeId === 'toilet' || room.typeId === 'buffet')
+      ) {
         if (!room.broken) {
           room.broken = true;
           this.voyageClogsCount += 1;
@@ -1917,17 +2081,26 @@ export class GameSim {
       let target: RoomInstance | undefined;
       let efficiency = 1.0;
       let isManual = false;
+      const assignedIds = getAssignedRoomIds(member);
 
-      if (member.assignedRoomId) {
-        target = this.rooms.find((r) => r.id === member.assignedRoomId);
-        efficiency = 1.3; // +30% Hands-On Micro Perk!
+      if (member.role === 'housekeeping' && assignedIds.length > 0) {
+        // Multi-cabin coverage: stick to one cabin until clean enough (avoids NPC path thrash).
+        const covered = assignedIds
+          .map((id) => this.rooms.find((r) => r.id === id))
+          .filter((r): r is RoomInstance => Boolean(r));
+        target = this.pickStickyDirtTarget(covered, member.activeRoomId);
+        efficiency = 1.3;
+        isManual = true;
+      } else if (assignedIds.length > 0) {
+        target = this.rooms.find((r) => r.id === assignedIds[0]);
+        efficiency = 1.3;
         isManual = true;
       } else if (this.smartManagerEnabled) {
-        target = this.pickSmartTarget(member.role);
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
         efficiency = 1.0;
       } else {
-        target = this.pickSmartTarget(member.role);
-        efficiency = 0.35; // Sluggish wandering if neither manually assigned nor Smart Manager
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
+        efficiency = 0.35;
       }
 
       member.activeRoomId = target?.id ?? null;
@@ -1939,22 +2112,46 @@ export class GameSim {
           target.broken = false;
           this.pushLog(`${member.name} fixed & unclogged Room ${target.code}!`, 'good');
         }
-      } else if (member.role === 'busboy') {
-        const foodBoost = target.typeId === 'buffet' || target.typeId === 'restaurant' ? 1.55 : 1.0;
+      } else if (member.role === 'housekeeping') {
+        target.cleanliness = clamp(target.cleanliness + 10.5 * efficiency * dt, 0, 100);
+      } else if (member.role === 'short_order_cook') {
+        const foodBoost = target.typeId === 'buffet' ? 1.55 : target.typeId === 'snack' ? 1.25 : 1.0;
         target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
+        const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
+        this.funds += cookRev;
+        this.voyageOnboardRev += cookRev;
+        this.stats.hunger = clamp(this.stats.hunger + 1.2 * efficiency * dt, 0, 100);
         if (target.broken && target.cleanliness >= 35) {
           target.broken = false;
-          this.pushLog(`Busboy ${member.name} cleared the mess in Room ${target.code}!`, 'good');
+          this.pushLog(`Short Order Cook ${member.name} cleared the mess in Room ${target.code}!`, 'good');
         }
+      } else if (member.role === 'bartender') {
+        const barBoost =
+          target.typeId === 'cocktail_bar'
+            ? 10
+            : target.typeId === 'theater'
+              ? 12
+              : target.typeId === 'pool'
+                ? 8
+                : 5;
+        const barRev = barBoost * efficiency * portSpendMult * dt;
+        this.funds += barRev;
+        this.voyageOnboardRev += barRev;
+        this.stats.boredom = clamp(this.stats.boredom + 1.2 * efficiency * dt, 0, 100);
+        this.stats.happiness = clamp(this.stats.happiness + 0.8 * efficiency * dt, 0, 100);
+        if (target.typeId === 'cocktail_bar') {
+          this.stats.hunger = clamp(this.stats.hunger + 0.5 * efficiency * dt, 0, 100);
+        }
+        target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
-        const culinaryBoost = target.typeId === 'restaurant' ? 15 : target.typeId === 'buffet' ? 9 : 4;
+        const culinaryBoost = target.typeId === 'restaurant' ? 15 : 4;
         const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
         this.funds += chefRev;
         this.voyageOnboardRev += chefRev;
         this.stats.hunger = clamp(this.stats.hunger + 1.9 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 0.9 * efficiency * dt, 0, 100);
       } else if (member.role === 'waiter') {
-        const serviceRev = (target.typeId === 'restaurant' || target.typeId === 'deluxe_cabin' ? 10 : 5) * efficiency * portSpendMult * dt;
+        const serviceRev = (target.typeId === 'restaurant' ? 10 : 5) * efficiency * portSpendMult * dt;
         this.funds += serviceRev;
         this.voyageOnboardRev += serviceRev;
         this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
@@ -1997,43 +2194,77 @@ export class GameSim {
     }
   }
 
-  private pickSmartTarget(role: StaffRole): RoomInstance | undefined {
+  /**
+   * Sticky dirt target for multi-room cleaners (esp. housekeeping).
+   * Stay on the current room until it's mostly clean, unless another is clearly dirtier
+   * (hysteresis) — prevents activeRoomId flip-flops that make NPCs vibrate mid-path.
+   */
+  private pickStickyDirtTarget(
+    rooms: RoomInstance[],
+    stickyRoomId: string | null | undefined
+  ): RoomInstance | undefined {
+    if (rooms.length === 0) return undefined;
+    const STICK_UNTIL = 82;
+    const HYSTERESIS = 15;
+    const ranked = [...rooms].sort((a, b) => {
+      if (a.broken !== b.broken) return a.broken ? -1 : 1;
+      if (a.cleanliness !== b.cleanliness) return a.cleanliness - b.cleanliness;
+      return a.id.localeCompare(b.id);
+    });
+    const dirtiest = ranked[0];
+    const current = stickyRoomId ? rooms.find((r) => r.id === stickyRoomId) : undefined;
+    if (!current) return dirtiest;
+    if (current.broken) return current;
+    if (dirtiest.broken && !current.broken) return dirtiest;
+    if (current.cleanliness >= STICK_UNTIL) {
+      return ranked.find((r) => r.cleanliness < STICK_UNTIL || r.broken) ?? current;
+    }
+    if (
+      dirtiest.id !== current.id &&
+      dirtiest.cleanliness < current.cleanliness - HYSTERESIS
+    ) {
+      return dirtiest;
+    }
+    return current;
+  }
+
+  private pickSmartTarget(
+    role: StaffRole,
+    stickyRoomId?: string | null
+  ): RoomInstance | undefined {
     if (this.rooms.length === 0) return undefined;
+    const eligible = getEligibleRoomsForRole(role, this.rooms);
+    if (eligible.length === 0) return undefined;
+
+    if (
+      role === 'housekeeping' ||
+      role === 'janitor' ||
+      role === 'short_order_cook'
+    ) {
+      return this.pickStickyDirtTarget(eligible, stickyRoomId);
+    }
+    if (role === 'bartender') {
+      return (
+        eligible.find((r) => r.typeId === 'cocktail_bar') ??
+        eligible.find((r) => r.typeId === 'theater') ??
+        eligible.find((r) => r.typeId === 'pool') ??
+        eligible[0]
+      );
+    }
     if (role === 'dealer') {
       return (
-        this.rooms.find((r) => r.typeId === 'blackjack') ??
-        this.rooms.find((r) => r.typeId === 'slots')
+        eligible.find((r) => r.typeId === 'blackjack') ??
+        eligible.find((r) => r.typeId === 'slots') ??
+        eligible[0]
       );
     }
-    if (role === 'chef') {
-      return (
-        this.rooms.find((r) => r.typeId === 'restaurant') ??
-        this.rooms.find((r) => r.typeId === 'buffet') ??
-        this.rooms.find((r) => r.typeId === 'snack')
-      );
-    }
-    if (role === 'waiter') {
-      return (
-        this.rooms.find((r) => r.typeId === 'restaurant') ??
-        this.rooms.find((r) => r.typeId === 'deluxe_cabin') ??
-        this.rooms.find((r) => r.typeId === 'buffet')
-      );
-    }
-    if (role === 'busboy') {
-      const foodRooms = this.rooms
-        .filter((r) => r.typeId === 'buffet' || r.typeId === 'restaurant' || r.typeId === 'snack')
-        .sort((a, b) => a.cleanliness - b.cleanliness);
-      if (foodRooms.length > 0) return foodRooms[0];
+    if (role === 'chef' || role === 'waiter') {
+      return eligible.find((r) => r.typeId === 'restaurant') ?? eligible[0];
     }
     if (role === 'medic') {
-      return this.rooms.find((r) => r.typeId === 'medbay') ?? this.rooms[0];
+      return eligible.find((r) => r.typeId === 'medbay') ?? eligible[0];
     }
-    // Janitor (or fallback): broken rooms first, then dirtiest room
-    const sorted = [...this.rooms].sort((a, b) => {
-      if (a.broken !== b.broken) return a.broken ? -1 : 1;
-      return a.cleanliness - b.cleanliness;
-    });
-    return sorted[0];
+    return eligible[0];
   }
 
   private simulatePassengerStats(dt: number, chaosRating: number): void {
@@ -2268,20 +2499,20 @@ export class GameSim {
     } else if (understaffedRooms.length > 0) {
       const r0 = understaffedRooms[0];
       const st = staffing[r0.id];
-      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'busboy'].label;
-      diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% unstaffed — hire a ${roleName} for full capacity & spend!`);
+      const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'short_order_cook'].label;
+      diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% without full crew — hire a ${roleName} for full capacity & spend!`);
     }
     if (sc.food === 0) {
-      diagnosis.push('⚠ No open Food Area onboard — zone & staff Food to feed guests & boost onboard spend.');
+      diagnosis.push('⚠ No open Food Area onboard — zone & crew Food to feed guests & boost onboard spend.');
     } else if (sc.food < this.passengers) {
-      diagnosis.push(`⚠ Staffed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Busboy/Chef.`);
+      diagnosis.push(`⚠ Crewed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Short Order Cook/Chef.`);
     } else {
-      diagnosis.push(`✅ Staffed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
+      diagnosis.push(`✅ Crewed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
     }
     if (sc.utility === 0) {
       diagnosis.push('⚠ No Ship Head (Toilet) — health dropped! Zone a Restroom before your next voyage.');
     } else if (this.voyageClogsCount > 0) {
-      diagnosis.push(`⚠ ${this.voyageClogsCount} room clog(s) occurred — zone a Staff Cabin & hire a Janitor!`);
+      diagnosis.push(`⚠ ${this.voyageClogsCount} room clog(s) occurred — zone a Crew Cabin & hire a Janitor!`);
     }
     if (sc.fun === 0) {
       diagnosis.push('💡 Tip: Add an Entertainment zone (Slot Floor) for high-margin onboard gambling spend.');

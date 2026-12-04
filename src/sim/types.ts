@@ -13,6 +13,7 @@ export type RoomTypeId =
   | 'bunk'
   | 'staff_cabin'
   | 'snack'
+  | 'cocktail_bar'
   | 'toilet'
   | 'slots'
   | 'cabin'
@@ -25,7 +26,18 @@ export type RoomTypeId =
   | 'theater'
   | 'brig';
 
-export type StaffRole = 'janitor' | 'busboy' | 'chef' | 'waiter' | 'dealer' | 'medic';
+export type StaffRole =
+  | 'janitor'
+  | 'housekeeping'
+  | 'short_order_cook'
+  | 'bartender'
+  | 'chef'
+  | 'waiter'
+  | 'dealer'
+  | 'medic';
+
+/** Legacy save-game role ids still accepted by `normalizeStaffMember`. */
+export type LegacyStaffRole = StaffRole | 'busboy';
 
 export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
 
@@ -206,7 +218,10 @@ export interface RoomDef {
   countMode: RoomCountMode;
   /** Fixed passenger berth capacity per room (for 'per_room' passenger cabins). */
   capacity: number;
-  /** Fixed crew housing bunks per room (for Staff Cabins). */
+  /**
+   * If > 0, this room type provides crew housing.
+   * Actual bunks = max(1, floor(cells / 2)) — see `staffBunksForRoom`.
+   */
   staffCapacity: number;
   /** Guests served per cell of zone area (for 'per_cell' service zones). */
   servePerCell: number;
@@ -235,7 +250,7 @@ export interface RoomDef {
   preferredRole?: StaffRole;
   /** Roles able to staff/operate this zone. */
   operatingRoles?: StaffRole[];
-  /** Throughput & revenue multiplier when unstaffed (0 = CLOSED until staffed!). */
+  /** Throughput & revenue multiplier when uncrewed (0 = CLOSED until crewed!). */
   unstaffedMultiplier?: number;
   /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
   cellsPerStaff?: number;
@@ -269,16 +284,22 @@ export interface StaffMember {
   role: StaffRole;
   wagePerLeg: number;
   /**
-   * When set, player manually assigned this staffer to a specific room (e.g. Room 2B)
-   * granting the +30% "Hands-On" Micro Perk + VIP tip chance!
-   * When null, Smart Manager auto-dispatches them (if unlocked & enabled).
+   * Primary manual station (single-room roles). Null = Auto / Unassigned.
+   * Housekeeping also mirrors the first of `assignedRoomIds`.
    */
   assignedRoomId: string | null;
+  /**
+   * Housekeeping multi-room stations (weight budget). Other roles keep at most one id here.
+   */
+  assignedRoomIds: string[];
   /** Current room being serviced (manual or auto-dispatched). */
   activeRoomId: string | null;
   /** Total VIP tips earned via manual assignment. */
   tipsEarned: number;
 }
+
+/** Soft cabin footprint fit vs ideal cell count (hints only — not a hard block). */
+export type CabinSizeFit = 'ideal' | 'off';
 
 export interface HullRefitDef {
   id: string;

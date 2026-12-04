@@ -40,6 +40,8 @@ interface CrewAgent {
   targetY: number;
   path: { x: number; y: number }[];
   lastTargetKey: string;
+  /** Room id we're committed to until arrival (blocks mid-path repath thrash). */
+  commitRoomId: string | null;
   phaseOffset: number;
 }
 
@@ -56,7 +58,9 @@ const SHIRT_PALETTE = [0xff7043, 0xffca28, 0x26c6da, 0xab47bc, 0x66bb6a, 0xec407
 
 const ROLE_COLORS: Record<StaffRole, { body: number; hat?: number }> = {
   janitor: { body: 0x29b6f6, hat: 0x0277bd },
-  busboy: { body: 0x26a69a, hat: 0xffffff },
+  housekeeping: { body: 0x8d6e63, hat: 0xffecb3 },
+  short_order_cook: { body: 0x26a69a, hat: 0xffffff },
+  bartender: { body: 0x8e24aa, hat: 0xffcc80 },
   chef: { body: 0xf5f5f5, hat: 0xffffff },
   waiter: { body: 0x263238, hat: 0xffd54f },
   dealer: { body: 0x2e7d32, hat: 0x69f0ae },
@@ -872,7 +876,11 @@ export class ShipLifeRenderer {
     const activeIds = new Set<string>();
 
     for (const member of snap.staff) {
-      const roomId = member.assignedRoomId ?? member.activeRoomId;
+      const roomId =
+        member.activeRoomId ??
+        (member.role === 'housekeeping' && member.assignedRoomIds?.length
+          ? member.assignedRoomIds[0]
+          : member.assignedRoomId);
       // Stay on the staff member's assigned deck — never fall back onto rooms on the viewed Z.
       const targetRoom = roomId ? snap.rooms.find((r) => r.id === roomId) : undefined;
       if (!targetRoom || targetRoom.cells.length === 0 || targetRoom.z !== activeDeck) continue;
@@ -882,7 +890,7 @@ export class ShipLifeRenderer {
       const cell = targetRoom.cells[0];
       const tx = clamp(cell.x + 0.16, 0.1, width - 0.9);
       const ty = clamp(cell.y - 0.12, 0.1, height - 0.9);
-      const tKey = `${activeDeck}:${cell.x},${cell.y}`;
+      const tKey = `${activeDeck}:${targetRoom.id}:${cell.x},${cell.y}`;
 
       if (!agent) {
         agent = {
@@ -894,18 +902,30 @@ export class ShipLifeRenderer {
           targetY: ty,
           path: [],
           lastTargetKey: tKey,
+          commitRoomId: targetRoom.id,
           phaseOffset: this.crewById.size * 1.7,
         };
         this.crewById.set(member.id, agent);
-      } else if (agent.lastTargetKey !== tKey) {
-        agent.lastTargetKey = tKey;
-        agent.targetX = tx;
-        agent.targetY = ty;
-        agent.path = findPath
-          ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
-              idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
-            )
-          : [{ x: tx, y: ty }];
+      } else {
+        const enRoute = agent.path.length > 0;
+        const atDest =
+          !enRoute &&
+          Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) <= 0.08;
+        const roomChanged = agent.commitRoomId !== targetRoom.id;
+        // Finish the current path before accepting a new room (kills vibrate/oscillate).
+        const canRepath =
+          agent.lastTargetKey !== tKey && (!enRoute || atDest || !agent.commitRoomId);
+        if (canRepath && (roomChanged || !enRoute)) {
+          agent.lastTargetKey = tKey;
+          agent.commitRoomId = targetRoom.id;
+          agent.targetX = tx;
+          agent.targetY = ty;
+          agent.path = findPath
+            ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
+                idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
+              )
+            : [{ x: tx, y: ty }];
+        }
       }
 
       const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };

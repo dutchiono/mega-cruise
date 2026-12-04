@@ -22,10 +22,10 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     vesselClassId: 'coastal_bucket',
     summary: 'Build your first deck: leave a hallway from the Gangway, add Cabins, Food, Toilets & Slots, and profit on Voyage #1.',
     unlocks: [
-      'Passenger Cabin (Lv 1: Single) & Staff Cabin',
-      'Food Area (Lv 1: Hotdog Stand) & Restroom (Toilet)',
+      'Passenger Cabin (Lv 1: Single) & Crew Cabin',
+      'Food Area (Lv 1: Snack Bar → Cocktail Bar) & Restroom (Toilet)',
       'Entertainment (Lv 1: Slot Floor)',
-      'Starter Crew: Janitor & Busboy',
+      'Starter Crew: Janitor, Short Order Cook & Bartender',
       '1-Day Harbor Trip (Bait Bay)',
     ],
   },
@@ -163,13 +163,13 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 1,
     upgradesTo: 'cabin',
     upgradeCost: 1000,
-    preferredRole: 'janitor',
+    preferredRole: 'housekeeping',
     description: 'Fixed +1 pax/room ($300 ticket · $375 Ocean View!). Click later to upgrade in-place → Double → Deluxe Suite.',
     chaosHint: 'Upgrades in-place into Double Cabin & Deluxe Suite.',
   },
   staff_cabin: {
     id: 'staff_cabin',
-    name: 'Staff Cabin',
+    name: 'Crew Cabin',
     shortLabel: 'CREW',
     category: 'ops',
     cost: 500,
@@ -179,9 +179,9 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     accentColor: 0xaab9c9,
     countMode: 'per_room',
     capacity: 0,
-    staffCapacity: 2,
+    staffCapacity: 1,
     servePerCell: 0,
-    minCells: 1,
+    minCells: 2,
     hungerRelief: 0,
     boredomRelief: 0,
     healthRelief: 0.2,
@@ -190,13 +190,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 1.0,
     requiredTier: 1,
     preferredRole: 'janitor',
-    description: 'Houses +2 crew members per room (regardless of size). Build Staff Cabins to expand your crew!',
+    description:
+      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires!',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
     id: 'snack',
-    name: 'Food Area (Lv 1: Hotdog Shack)',
-    shortLabel: 'DOGS',
+    name: 'Food Area (Lv 1: Snack Bar)',
+    shortLabel: 'SNACK',
     category: 'food',
     cost: 400,
     costPerCell: 200,
@@ -215,14 +216,47 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     spendPerGuest: 60,
     messRate: 1.8,
     requiredTier: 1,
-    upgradesTo: 'buffet',
-    upgradeCost: 1200,
-    preferredRole: 'busboy',
-    operatingRoles: ['busboy', 'janitor', 'chef'],
+    upgradesTo: 'cocktail_bar',
+    upgradeCost: 900,
+    preferredRole: 'short_order_cook',
+    operatingRoles: ['short_order_cook'],
     unstaffedMultiplier: 0.65,
     cellsPerStaff: 4,
-    description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% unstaffed — hire a Busboy/Janitor for 100%+ throughput!',
-    chaosHint: 'Starts as Hotdog Shack; upgrades in-place into Buffet & Michelin Restaurant.',
+    description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% without crew — hire a Short Order Cook for 100%+ throughput!',
+    chaosHint: 'Starts as Snack Bar; upgrades in-place → Cocktail Bar → Buffet → Michelin.',
+  },
+  cocktail_bar: {
+    id: 'cocktail_bar',
+    name: 'Food Area (Lv 1.5: Cocktail Bar)',
+    shortLabel: 'COCKTAIL',
+    category: 'food',
+    cost: 1100,
+    costPerCell: 250,
+    upkeepPerLeg: 90,
+    color: 0x6a4c9c,
+    accentColor: 0xc9a0ff,
+    countMode: 'per_cell',
+    capacity: 0,
+    staffCapacity: 0,
+    servePerCell: 2,
+    minCells: 1,
+    hungerRelief: 1.4,
+    boredomRelief: 2.2,
+    healthRelief: -0.1,
+    happinessBonus: 1.1,
+    spendPerGuest: 95,
+    messRate: 2.0,
+    requiredTier: 1,
+    upgradesTo: 'buffet',
+    upgradeCost: 1200,
+    upgradeOnly: true,
+    preferredRole: 'bartender',
+    operatingRoles: ['bartender'],
+    unstaffedMultiplier: 0.4,
+    cellsPerStaff: 4,
+    description:
+      'Upgraded Snack Bar: drinks & light bites ($95/guest). Runs at 40% without a Bartender — station one for full pours & tips!',
+    chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
     id: 'toilet',
@@ -275,10 +309,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradesTo: 'blackjack',
     upgradeCost: 1800,
     preferredRole: 'dealer',
-    operatingRoles: ['dealer', 'janitor'],
+    operatingRoles: ['dealer'],
     unstaffedMultiplier: 0.8,
     cellsPerStaff: 5,
-    description: 'Serves 2 gamblers/cell ($110/guest). Automated at 80% unstaffed; Dealers/Janitors unlock 100%+ payout!',
+    description: 'Serves 2 gamblers/cell ($110/guest). Automated at 80% without crew; station a Casino Dealer for 100%+ payout!',
     chaosHint: 'Unlocks Grandma on Machine #4 & upgrades into Blackjack + Theater.',
   },
   cabin: {
@@ -307,7 +341,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradesTo: 'deluxe_cabin',
     upgradeCost: 2500,
     upgradeOnly: true,
-    preferredRole: 'janitor',
+    preferredRole: 'housekeeping',
     description: 'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($400/pax · $500 Ocean View!).',
     chaosHint: 'Unlocks Upside-Down Pineapple Door drama.',
   },
@@ -337,11 +371,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradesTo: 'restaurant',
     upgradeCost: 3000,
     upgradeOnly: true,
-    preferredRole: 'busboy',
-    operatingRoles: ['busboy', 'chef'],
+    preferredRole: 'short_order_cook',
+    operatingRoles: ['short_order_cook'],
     unstaffedMultiplier: 0.35,
     cellsPerStaff: 4,
-    description: 'Upgraded Food (Tier 2): 3 guests/cell ($120/guest)! Drops to 35% unstaffed — hire 1 Busboy per 4 cells!',
+    description: 'Upgraded Food (Tier 2): 3 guests/cell ($120/guest)! Drops to 35% without crew — hire 1 Short Order Cook per 4 cells!',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
@@ -463,7 +497,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 3,
     requiredTech: 'unlock_deluxe_cabin',
     upgradeOnly: true,
-    preferredRole: 'waiter',
+    preferredRole: 'housekeeping',
     description: 'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($850/pax · $1,060+ Ocean View + $100 suite spend!).',
     chaosHint: 'Unlocks Viral Influencers & Billionaire Live Shark requests.',
   },
@@ -490,11 +524,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    preferredRole: 'janitor',
-    operatingRoles: ['janitor', 'medic'],
+    preferredRole: 'bartender',
+    operatingRoles: ['bartender'],
     unstaffedMultiplier: 0.7,
     cellsPerStaff: 6,
-    description: 'Serves 3 sunbathers/cell ($90/guest, Tier 2). Runs at 70% unattended; Janitors/Medics keep it at 100%+!',
+    description: 'Serves 3 sunbathers/cell ($90/guest, Tier 2). Runs at 70% unattended; station a Bartender for 100%+ pool-bar service!',
     chaosHint: 'Unlocks Rogue Wave Pool Slosh & Cannonball Floods.',
   },
   theater: {
@@ -521,11 +555,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 4,
     requiredTech: 'unlock_theater',
     upgradeOnly: true,
-    preferredRole: 'waiter',
-    operatingRoles: ['waiter', 'dealer'],
+    preferredRole: 'bartender',
+    operatingRoles: ['bartender'],
     unstaffedMultiplier: 0,
     cellsPerStaff: 6,
-    description: 'Max-tier Fun (Tier 4): serves 4 guests/cell ($180/guest)! REQUIRES Waiter/Dealer (1 per 6 cells).',
+    description: 'Max-tier Fun (Tier 4): serves 4 guests/cell ($180/guest)! REQUIRES Bartender (1 per 6 cells) for bar & show service.',
     chaosHint: 'Unlocks Vegas Magician Heists & Broadway Diva Meltdowns.',
   },
   brig: {
@@ -561,6 +595,7 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'bunk',
   'staff_cabin',
   'snack',
+  'cocktail_bar',
   'toilet',
   'slots',
   'cabin',
@@ -581,7 +616,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 700,
     minVoyages: 1,
     minStars: 1,
-    description: 'Early automation! Auto-dispatches unassigned staff to urgent rooms so you can focus on voyages & story events.',
+    description: 'Early automation! Auto-dispatches unassigned crew to urgent rooms so you can focus on voyages & story events.',
     unlocksText: 'Toggleable AI Auto-Dispatch (manual room assignment still gives +30% Hands-On perk!)',
   },
   {
@@ -622,12 +657,12 @@ export const TECH_CATALOG: TechDef[] = [
   },
   {
     id: 'unlock_buffet',
-    name: 'All-You-Can-Eat Galley (Busboys)',
+    name: 'All-You-Can-Eat Galley (Short Order Cooks)',
     cost: 850,
     minVoyages: 1,
     minStars: 1,
-    description: 'Upgrade food beyond the Hotdog Shack: bulk shrimp buffet + Busboy staff role.',
-    unlocksText: 'Room: Seafood Buffet + Busboy Crew + Poop Cruise / Norovirus Chains',
+    description: 'Upgrade a Cocktail Bar onward into a bulk shrimp buffet + Short Order Cook coverage.',
+    unlocksText: 'Room: Seafood Buffet + Short Order Cook Crew + Poop Cruise / Norovirus Chains',
   },
   {
     id: 'unlock_restaurant',
@@ -635,7 +670,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 1550,
     minVoyages: 2,
     minStars: 2,
-    description: 'Evolve shipboard dining into a full restaurant staffed by Executive Chefs, Waiters & Busboys.',
+    description: 'Evolve shipboard dining into a full restaurant crewed by Executive Chefs & Waiters.',
     unlocksText: 'Room: Fine Dining Restaurant + Chef & Waiter Crew + Michelin Chaos',
   },
   {
@@ -645,7 +680,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 1,
     minStars: 2,
     description: 'Equip a proper clinic and hire Ship Medics.',
-    unlocksText: 'Room: Medical Bay + Medic Staff + Outbreak Cures',
+    unlocksText: 'Room: Medical Bay + Medic Crew + Outbreak Cures',
   },
   {
     id: 'unlock_blackjack',
@@ -654,7 +689,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 2,
     minStars: 2,
     description: 'Move beyond slots: live Blackjack tables & trained Dealers.',
-    unlocksText: 'Room: Blackjack Tables + Dealer Staff + Card Counter Events',
+    unlocksText: 'Room: Blackjack Tables + Dealer Crew + Card Counter Events',
   },
   {
     id: 'unlock_brig',
@@ -753,6 +788,45 @@ export const HULL_REFITS: HullRefitDef[] = [
   },
 ];
 
+/** Crew bunks scale with Crew Cabin footprint: 1 bunk per this many cells (floor). */
+export const STAFF_CELLS_PER_BUNK = 2;
+
+/**
+ * Actual crew bunks for a room instance (0 if the type does not house crew).
+ * Rule: max(1, floor(cells / 2)) when cells >= 1 — so 1→1, 2→1, 3→1, 4→2.
+ */
+export function staffBunksForRoom(typeId: RoomTypeId, cellCount: number): number {
+  if (ROOM_CATALOG[typeId].staffCapacity <= 0) return 0;
+  if (cellCount < 1) return 0;
+  return Math.max(1, Math.floor(cellCount / STAFF_CELLS_PER_BUNK));
+}
+
+/** Build-menu / catalog blurb for crew-housing rooms. */
+export const STAFF_BUNK_RULE_LABEL = 'min 2 cells · 1 bunk / 2 cells';
+
+/** Hard placement reject for Crew Cabins under minCells (ghost red + block confirm). */
+export function isCrewCabinTooSmall(typeId: RoomTypeId, cellCount: number): boolean {
+  const def = ROOM_CATALOG[typeId];
+  return def.staffCapacity > 0 && cellCount < def.minCells;
+}
+
+/** Housekeeping weight budget per hire (~10). Tunable cabin costs below. */
+export const HOUSEKEEPING_BUDGET = 10;
+
+/** Weight a housekeeper spends to cover one passenger cabin. */
+export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
+  bunk: 1,
+  cabin: 2,
+  deluxe_cabin: 4,
+};
+
+/** Ideal footprint (cells) for soft cabin size-fit hints. */
+export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
+  bunk: 1,
+  cabin: 2,
+  deluxe_cabin: 3,
+};
+
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
   { label: string; hireCost: number; wagePerLeg: number; requiredTier: ProgressionTier; requiredTech?: TechId; perkSummary: string }
@@ -762,14 +836,28 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerLeg: 150,
     requiredTier: 1,
-    perkSummary: 'Cleans decks & unclogs heads. Manual room assignment: +30% speed & prevents clogs!',
+    perkSummary: 'Toilets & utility only — unclogs heads and keeps plumbing fresh. Station for +30%!',
   },
-  busboy: {
-    label: 'Busboy',
+  housekeeping: {
+    label: 'Housekeeping',
+    hireCost: 350,
+    wagePerLeg: 180,
+    requiredTier: 1,
+    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} weight (Single ${HOUSEKEEPING_CABIN_WEIGHT.bunk}, Double ${HOUSEKEEPING_CABIN_WEIGHT.cabin}, Deluxe ${HOUSEKEEPING_CABIN_WEIGHT.deluxe_cabin}). Under-covered cabins get dirty!`,
+  },
+  short_order_cook: {
+    label: 'Short Order Cook',
     hireCost: 400,
     wagePerLeg: 200,
     requiredTier: 1,
-    perkSummary: 'Runs Hotdog Shacks & Buffets at 100%+ throughput and clears mess before outbreaks strike.',
+    perkSummary: 'Snack Bars & Buffets — keeps casual food flying and mess under control.',
+  },
+  bartender: {
+    label: 'Bartender',
+    hireCost: 450,
+    wagePerLeg: 220,
+    requiredTier: 1,
+    perkSummary: 'Cocktail Bar, Pool deck & Grand Theater — pours drinks, keeps bar & fun spending high.',
   },
   dealer: {
     label: 'Casino Dealer',
@@ -777,7 +865,7 @@ export const STAFF_ROLE_INFO: Record<
     wagePerLeg: 350,
     requiredTier: 2,
     requiredTech: 'unlock_blackjack',
-    perkSummary: 'Required to open Blackjack Tables (Tier 2) & boosts Slots! Stationed: +30% house edge & VIP tips.',
+    perkSummary: 'Slots & Blackjack only — required to open tables; stationed: +30% house edge & VIP tips.',
   },
   chef: {
     label: 'Executive Chef',
@@ -785,7 +873,7 @@ export const STAFF_ROLE_INFO: Record<
     wagePerLeg: 500,
     requiredTier: 3,
     requiredTech: 'unlock_restaurant',
-    perkSummary: 'Required to open Michelin Restaurants (Tier 3)! Huge dining margins & Happiness boost.',
+    perkSummary: 'Michelin Restaurant only — required to open fine dining; huge margins & Happiness.',
   },
   waiter: {
     label: 'Waiter',
@@ -793,7 +881,7 @@ export const STAFF_ROLE_INFO: Record<
     wagePerLeg: 300,
     requiredTier: 3,
     requiredTech: 'unlock_restaurant',
-    perkSummary: 'Pairs with Chefs (+15% combo) & runs Grand Theaters / Deluxe Suite VIP service!',
+    perkSummary: 'Michelin Restaurant service — pairs with Chef for +15% combo!',
   },
   medic: {
     label: 'Ship Medic',
@@ -801,13 +889,15 @@ export const STAFF_ROLE_INFO: Record<
     wagePerLeg: 450,
     requiredTier: 3,
     requiredTech: 'unlock_medbay',
-    perkSummary: 'Required to open Medical Bays (Tier 3)! Boosts Health & stops Poop Cruise plagues.',
+    perkSummary: 'Medical Bay only — required to open Medbay; boosts Health & stops plagues.',
   },
 };
 
 export const STAFF_NAME_POOL: Record<StaffRole, string[]> = {
   janitor: ['Carl', 'Brenda', 'Mop-Top Eddie', 'Svetlana', 'Gus', 'Doris', 'Tito', 'Marge'],
-  busboy: ['Timmy', 'Scooter', 'Lina', 'Paco', 'Devon', 'Kiki'],
+  housekeeping: ['Rosa', 'Mei', 'Harper', 'Imani', 'Lucia', 'Owen', 'Priya', 'Sam'],
+  short_order_cook: ['Timmy', 'Scooter', 'Lina', 'Paco', 'Devon', 'Kiki'],
+  bartender: ['Marisol', 'Finn', 'Zara', 'Tony', 'Quinn', 'Bea'],
   chef: ['Chef Pierre', 'Chef Gordon', 'Chef Nona', 'Chef Kenji', 'Chef Marcel'],
   waiter: ['Jules', 'Sophia', 'Mateo', 'Clara', 'Andre', 'Nina'],
   dealer: ['Rico', 'Velvet Vanessa', 'Slick Sal', 'Nadia', 'Vegas Vinny', 'Chloe'],

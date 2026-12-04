@@ -65,7 +65,7 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn"
             id="top-btn-crew"
-            title="Crew: Hire Staff, Station Crew & Smart Manager"
+            title="Crew: Hire, Station & Smart Manager"
           >
             <span id="top-crew-pill">👷 Crew 0/0</span>
             <span className="caret">▾</span>
@@ -195,7 +195,7 @@ export function MegaCruiseApp() {
           <button type="button" className="ov-btn" data-overlay="view" title="Ocean View & Prestige (+25% Cabin Fare on hull edges!)">🌊</button>
           <button type="button" className="ov-btn" data-overlay="noise" title="Noise (dB) — walls block noise from Casinos/Theaters!">🔊</button>
           <button type="button" className="ov-btn" data-overlay="hygiene" title="Hygiene & Smell — walls block toilet & galley odor!">🦠</button>
-          <button type="button" className="ov-btn" data-overlay="flow" title="Hallway Flow & Staffing Health">🚶</button>
+          <button type="button" className="ov-btn" data-overlay="flow" title="Hallway Flow & Crew Health">🚶</button>
         </div>
         <div id="minimap-body" className="minimap-body" />
       </aside>

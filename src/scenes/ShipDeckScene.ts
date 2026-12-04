@@ -2,10 +2,15 @@ import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG, TILE_HEIGHT } from '@/config/game.config';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
-import { ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
+import {
+  isCrewCabinTooSmall,
+  ROOM_CATALOG,
+  STARTING_FOOTPRINT,
+  staffBunksForRoom,
+} from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { OverlayMode, RoomTypeId } from '@/sim/types';
+import { OverlayMode, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
@@ -580,7 +585,15 @@ export class ShipDeckScene extends Phaser.Scene {
     const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
     const manualByRoomId = new Map<string, string>();
     for (const s of snap.staff) {
-      if (s.assignedRoomId) manualByRoomId.set(s.assignedRoomId, s.name.split(' ')[0]);
+      const ids =
+        s.role === 'housekeeping' && s.assignedRoomIds?.length
+          ? s.assignedRoomIds
+          : s.assignedRoomId
+            ? [s.assignedRoomId]
+            : [];
+      for (const id of ids) {
+        if (!manualByRoomId.has(id)) manualByRoomId.set(id, s.name.split(' ')[0]);
+      }
     }
     const disconnectedSet = new Set(snap.hallwayReport.disconnectedRoomIds);
     const gangway = this.deckManager.getGangwayCell();
@@ -666,8 +679,37 @@ export class ShipDeckScene extends Phaser.Scene {
       }
     }
 
-    // Reuse pooled Phaser.Text objects — centered across each multi-cell zone
+    // Reuse pooled Phaser.Text objects — default code-only; details on Select hover/select
+    this.syncRoomOverlayLabels(roomsOnDeck, snap, manualByRoomId, disconnectedSet);
+  }
+
+  /** Room ids under the Select cursor / selection (for detail overlays). */
+  private getSelectFocusRoomIds(z: number): Set<string> {
+    const ids = new Set<string>();
+    const add = (cell: { x: number; y: number } | null) => {
+      if (!cell) return;
+      const room = this.sim.getRoomAt(cell.x, cell.y, z);
+      if (room) ids.add(room.id);
+    };
+    add(this.selectedCell);
+    if (this.toolMode === 'select') add(this.hoveredCell);
+    return ids;
+  }
+
+  /**
+   * Default: room code only. On Select hover/select: assigned crew, bunks, understaffed %, etc.
+   * Crew Cabins never show redundant "CREW (N crew)".
+   */
+  private syncRoomOverlayLabels(
+    roomsOnDeck: RoomInstance[],
+    snap: SimSnapshot,
+    manualByRoomId: Map<string, string>,
+    disconnectedSet: Set<string>
+  ): void {
+    const z = this.deckManager.getActiveDeck();
+    const focusIds = this.getSelectFocusRoomIds(z);
     const visibleIds = new Set<string>();
+
     for (const room of roomsOnDeck) {
       visibleIds.add(room.id);
       const def = ROOM_CATALOG[room.typeId];
@@ -681,34 +723,48 @@ export class ShipDeckScene extends Phaser.Scene {
       const n = Math.max(1, room.cells.length);
       const tx = Math.round(sumX / n + this.gridOffsetX);
       const ty = Math.round(sumY / n + this.gridOffsetY - 2);
+      const showDetail = focusIds.has(room.id);
       const assignedFirst = manualByRoomId.get(room.id);
       const isDisconnected = disconnectedSet.has(room.id);
       const stInfo = snap.roomStaffing[room.id];
-      const capTag =
-        def.staffCapacity > 0
-          ? `${def.staffCapacity}crew`
-          : def.countMode === 'per_room'
-            ? `${def.capacity}p`
-            : `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`;
-      const closedTag =
-        stInfo?.status === 'closed'
-          ? `⛔ NO ${(stInfo.primaryRole ?? 'STAFF').toUpperCase()}`
-          : null;
-      const line2 = isDisconnected
-        ? '⚠ NO HALL'
-        : room.broken
-          ? '! CLOG'
-          : closedTag
-            ? closedTag
-            : assignedFirst
-              ? `★ ${assignedFirst}`
-              : stInfo?.status === 'understaffed'
-                ? `${def.shortLabel} ${Math.round(stInfo.multiplier * 100)}%`
-                : room.cells.length === 1
-                  ? def.shortLabel
-                  : `${def.shortLabel} (${capTag})`;
-      const content = `${room.code}\n${line2}`;
-      const color = isDisconnected || closedTag ? '#ff8a80' : room.broken ? '#ffebee' : assignedFirst ? '#fff8c4' : '#ffffff';
+      const bunks = staffBunksForRoom(room.typeId, room.cells.length);
+      const isCrewHousing = bunks > 0;
+
+      let detail = '';
+      if (showDetail) {
+        if (isDisconnected) {
+          detail = '⚠ NO HALL';
+        } else if (room.broken) {
+          detail = '! CLOG';
+        } else if (stInfo?.status === 'closed') {
+          detail = `⛔ NO ${(stInfo.primaryRole ?? 'CREW').toUpperCase()}`;
+        } else {
+          const parts: string[] = [];
+          if (assignedFirst) parts.push(`★ ${assignedFirst}`);
+          if (isCrewHousing) {
+            parts.push(`+${bunks} bunk${bunks === 1 ? '' : 's'}`);
+          } else if (stInfo?.status === 'understaffed') {
+            parts.push(`${Math.round(stInfo.multiplier * 100)}%`);
+          } else if (def.countMode === 'per_room') {
+            parts.push(`+${def.capacity}p`);
+          } else {
+            parts.push(
+              `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`
+            );
+          }
+          detail = parts.join(' · ');
+        }
+      }
+
+      const content = detail ? `${room.code}\n${detail}` : `${room.code}`;
+      const color =
+        isDisconnected || stInfo?.status === 'closed'
+          ? '#ff8a80'
+          : room.broken
+            ? '#ffebee'
+            : assignedFirst && showDetail
+              ? '#fff8c4'
+              : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {
@@ -786,10 +842,33 @@ export class ShipDeckScene extends Phaser.Scene {
       0.95,
       2.5
     );
+    this.refreshRoomLabelFocus();
+  }
+
+  /** Re-apply code-only vs detail labels when Select hover/selection changes. */
+  private refreshRoomLabelFocus(): void {
+    const z = this.deckManager.getActiveDeck();
+    const snap = this.sim.getSnapshot();
+    const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
+    const manualByRoomId = new Map<string, string>();
+    for (const s of snap.staff) {
+      const ids =
+        s.role === 'housekeeping' && s.assignedRoomIds?.length
+          ? s.assignedRoomIds
+          : s.assignedRoomId
+            ? [s.assignedRoomId]
+            : [];
+      for (const id of ids) {
+        if (!manualByRoomId.has(id)) manualByRoomId.set(id, s.name.split(' ')[0]);
+      }
+    }
+    const disconnectedSet = new Set(snap.hallwayReport.disconnectedRoomIds);
+    this.syncRoomOverlayLabels(roomsOnDeck, snap, manualByRoomId, disconnectedSet);
   }
 
   private redrawHover(): void {
     this.hoverGraphics.clear();
+    if (this.toolMode === 'select') this.refreshRoomLabelFocus();
     if (this.toolMode === 'wall') {
       const preview = this.getWallPreviewSegments();
       if (preview.length > 0) {
@@ -852,14 +931,17 @@ export class ShipDeckScene extends Phaser.Scene {
       const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
       const gangway = this.deckManager.getGangwayCell();
       let hasOverlap = false;
+      let cellCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
+          cellCount += 1;
           if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
             hasOverlap = true;
           }
         }
       }
-      const invalid = blockedByWall || hasOverlap;
+      const tooSmall = isCrewCabinTooSmall(this.buildRoomType, cellCount);
+      const invalid = blockedByWall || hasOverlap || tooSmall;
       const color = invalid ? 0xe57373 : accent;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
@@ -935,7 +1017,11 @@ export class ShipDeckScene extends Phaser.Scene {
       const occupied = Boolean(this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z));
       let color = 0xffff66;
       if (this.toolMode === 'build') {
-        color = occupied || isGangway ? 0xff5252 : ROOM_CATALOG[this.buildRoomType].accentColor;
+        const crewTooSmall = isCrewCabinTooSmall(this.buildRoomType, 1);
+        color =
+          occupied || isGangway || crewTooSmall
+            ? 0xff5252
+            : ROOM_CATALOG[this.buildRoomType].accentColor;
       } else if (this.toolMode === 'demolish') {
         color = occupied ? 0xff5252 : 0x8fa0b3;
       }
@@ -1057,6 +1143,18 @@ export class ShipDeckScene extends Phaser.Scene {
       if (this.deckManager.hasInteriorWallInRect(rect, z)) {
         this.hud.showToast(
           'Blocked by interior wall! Perimeter walls are OK, or clear the wall first.',
+          'err'
+        );
+        this.zoneDragStart = null;
+        this.zoneDragEnd = null;
+        this.redrawHover();
+        return;
+      }
+      const cellCount = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
+      if (isCrewCabinTooSmall(this.buildRoomType, cellCount)) {
+        const min = ROOM_CATALOG[this.buildRoomType].minCells;
+        this.hud.showToast(
+          `Crew Cabin needs at least ${min} cells — drag a larger zone (1×1 blocked).`,
           'err'
         );
         this.zoneDragStart = null;
@@ -1355,5 +1453,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.zoneDragStart = null;
     this.zoneDragEnd = null;
     this.cancelDemolishDrag();
+    this.refreshRoomLabelFocus();
   }
 }

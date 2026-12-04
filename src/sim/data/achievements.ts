@@ -45,7 +45,7 @@ export const ACHIEVEMENT_CATALOG: AchievementDef[] = [
   },
   {
     id: 'hotdog_to_michelin',
-    title: 'From Hotdogs to Michelin',
+    title: 'From Snack Bar to Michelin',
     description: 'Unlock Michelin Restaurant and hire an Executive Chef.',
     icon: '👨‍🍳',
     rewardFunds: 2000,
