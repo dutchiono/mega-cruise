@@ -130,9 +130,17 @@ export function MegaCruiseApp() {
               <div id="stat-health-fill" className="need-fill good" style={{ width: '88%' }} />
             </div>
           </div>
-          <span className="phase-pill pax-pill" title="Passenger Berths & Ship Reputation">
-            <span id="top-passengers">0/24 pax</span>
-            <span id="top-rep" className="muted-sep">· Rep 5</span>
+          <div className="need-chip guest-chip" title="Guests aboard / Passenger berths">
+            <div className="need-head">
+              <span>Guests</span>
+              <span id="top-passengers">0/24</span>
+            </div>
+            <div className="need-bar">
+              <div id="stat-guests-fill" className="need-fill good" style={{ width: '0%' }} />
+            </div>
+          </div>
+          <span className="phase-pill pax-pill" id="top-rep" title="Ship Reputation">
+            ⭐ 5★
           </span>
         </div>
 
@@ -161,11 +169,14 @@ export function MegaCruiseApp() {
           <span id="vt-status">⚓ Moored at Pier 9 Drydock</span>
           <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
         </div>
-        <div className="vt-lane">
-          <div className="vt-intl-zone" title="International Waters (12nm+): Offshore Casino Bonus & Pirates" />
-          <div className="vt-port-dot start" title="Pier 9 Drydock" />
-          <div className="vt-port-dot end" title="Destination Port" />
-          <div id="vt-ship-marker" className="vt-ship-marker" style={{ left: '2%' }}>🚢</div>
+        <div className="vt-map-wrap">
+          <svg
+            id="vt-map"
+            className="vt-map"
+            viewBox="0 0 100 20"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          />
         </div>
       </div>
 
@@ -188,7 +199,7 @@ export function MegaCruiseApp() {
       <aside id="minimap-panel" className="minimap-panel">
         <div className="minimap-head">
           <span>DECK MAP &amp; OVERLAYS</span>
-          <span className="minimap-hint" title="Press O to cycle overlays">O</span>
+          <span className="minimap-hint" title="Press O to cycle overlays · Middle-drag to rotate view · R resets rotation">O</span>
         </div>
         <div className="overlay-bar" id="overlay-bar">
           <button type="button" className="ov-btn active" data-overlay="normal" title="Standard View">👁</button>
@@ -233,6 +244,14 @@ export function MegaCruiseApp() {
           <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
             <span className="dock-ico">🗑</span>
             <span className="dock-lbl">Clear</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-copy" title="Copy the selected room + its walls/doors (Ctrl+C)">
+            <span className="dock-ico">📋</span>
+            <span className="dock-lbl">Copy</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied room at the hovered tile (Ctrl+V)">
+            <span className="dock-ico">📥</span>
+            <span className="dock-lbl">Paste</span>
           </button>
         </div>
 

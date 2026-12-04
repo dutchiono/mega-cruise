@@ -78,9 +78,22 @@ export class ShipDeckScene extends Phaser.Scene {
   /** First click of Michael's two-click orthogonal wall placement; null when idle. */
   private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
   private wallPreviewEnd: { x: number; y: number } | null = null;
+  /** Copied room footprint + its walls/doors, anchored at the room's top-left cell. */
+  private clipboard: {
+    typeId: RoomTypeId;
+    width: number;
+    height: number;
+    walls: { dx: number; dy: number; edge: WallEdge }[];
+    doors: { dx: number; dy: number; edge: WallEdge }[];
+  } | null = null;
 
   private roomRedrawAccum = 0;
   private keyAbort: AbortController | null = null;
+
+  /** Stop the browser's middle-click autoscroll while middle-drag rotates the view. */
+  private readonly preventMiddleMouse = (e: MouseEvent): void => {
+    if (e.button === 1) e.preventDefault();
+  };
 
   constructor() {
     super('ShipDeckScene');
@@ -155,6 +168,8 @@ export class ShipDeckScene extends Phaser.Scene {
     // Clean default zoom framing the roomy 10×6 Coastal Bucket cleanly between Left Rail & Minimap!
     this.cameras.main.setZoom(1.08);
     this.input.mouse?.disableContextMenu();
+    this.game.canvas.addEventListener('mousedown', this.preventMiddleMouse, { passive: false });
+    this.game.canvas.addEventListener('auxclick', this.preventMiddleMouse, { passive: false });
 
     this.cameraController = new CameraController(
       () => this.cameras.main,
@@ -199,6 +214,12 @@ export class ShipDeckScene extends Phaser.Scene {
       getOverlayData: () => this.computeActiveDeckOverlay(),
       getWallSegments: (z) => this.deckManager.getWallSegments(z),
       onResetShip: () => this.resetToNewShip(),
+      getClipboardInfo: () =>
+        this.clipboard
+          ? `${ROOM_CATALOG[this.clipboard.typeId].name} (${this.clipboard.width}×${this.clipboard.height})`
+          : null,
+      onCopyRoom: () => this.copyRoomUnderCursor(),
+      onPasteRoom: () => this.pasteClipboard(),
     });
 
     this.wireKeyboardShortcuts();
@@ -261,6 +282,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.input?.off('pointerup', this.onPointerUp);
     this.input?.off('pointermove', this.onPointerMove);
     this.scale?.off('resize', this.onResize);
+    this.game?.canvas?.removeEventListener('mousedown', this.preventMiddleMouse);
+    this.game?.canvas?.removeEventListener('auxclick', this.preventMiddleMouse);
   };
 
   private readonly onResize = (): void => {
@@ -275,12 +298,38 @@ export class ShipDeckScene extends Phaser.Scene {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLSelectElement ||
+          target instanceof HTMLTextAreaElement ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
         const key = e.key.toLowerCase();
+
+        // Clipboard tools for rooms + their walls/doors (don't steal normal text copy).
+        if ((e.ctrlKey || e.metaKey) && key === 'c') {
+          if (window.getSelection()?.toString()) return;
+          e.preventDefault();
+          this.copyRoomUnderCursor();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && key === 'v') {
+          e.preventDefault();
+          this.pasteClipboard();
+          return;
+        }
+
         if (key === 'q' || e.key === 'PageDown') {
           this.stepDeck(-1);
         } else if (key === 'e' || e.key === 'PageUp') {
           this.stepDeck(1);
+        } else if (key === 'r') {
+          // Reset a middle-mouse view rotation without moving the camera.
+          this.cameraController.resetRotation();
+          this.hud.showToast('View rotation reset.', 'ok');
         } else if (key === 'escape') {
           if (this.wallStart) {
             this.cancelWallPlacement();
@@ -545,6 +594,27 @@ export class ShipDeckScene extends Phaser.Scene {
       const floorKey = `room-floor-${room.typeId}`;
       const propKey = `prop-${room.typeId}`;
       const isPool = room.typeId === 'pool';
+      const cellCount = room.cells.length;
+      const def = ROOM_CATALOG[room.typeId];
+
+      // Cabins furnish beds, not floor tiles. A big Single used to sprout a
+      // dormitory of beds because props were placed every other cell; keep the
+      // open-plan footprint and only place the beds the room actually sells.
+      // (Double bed sprite = 2 guests, crew bunk sprite = 1 bunk per 2 cells.)
+      const isCabin = def.category === 'cabin';
+      const bedCount = isCabin
+        ? def.staffCapacity > 0
+          ? Math.max(1, staffBunksForRoom(room.typeId, cellCount))
+          : Math.max(1, Math.min(cellCount, Math.ceil(def.capacity / 2)))
+        : 0;
+      const bedCellIndices = new Set<number>();
+      if (isCabin && bedCount > 0) {
+        for (let i = 0; i < bedCount; i++) {
+          const idx = Math.min(cellCount - 1, Math.floor(((i + 0.5) * cellCount) / bedCount));
+          bedCellIndices.add(idx);
+        }
+      }
+      const propStride = isPool ? 4 : 2;
 
       room.cells.forEach((cell, cellIdx) => {
         const scr = isoToScreen(cell.x, cell.y);
@@ -564,9 +634,12 @@ export class ShipDeckScene extends Phaser.Scene {
         acquire(this.roomTrimPool, trimUsed++, sx, sy, trimKey, 1.7);
 
         // 3. Smartly spaced 3D isometric furniture prop sprite (avoid crowding multi-cell pools/cabins)
-        const showProp =
-          room.cells.length === 1 ||
-          (isPool ? cellIdx === 0 || cellIdx % 4 === 2 : cellIdx % 2 === 0 || room.cells.length <= 2);
+        const showProp = isCabin
+          ? bedCellIndices.has(cellIdx)
+          : cellCount === 1 ||
+            (isPool
+              ? cellIdx === 0 || cellIdx % propStride === 2
+              : cellIdx % propStride === 0 || cellCount <= 2);
         if (showProp) {
           const propDepth = 2.25 + sy * 0.0001;
           acquire(this.roomPropPool, propUsed++, sx, sy - 9, propKey, propDepth);
@@ -1256,6 +1329,119 @@ export class ShipDeckScene extends Phaser.Scene {
     this.demolishDragging = false;
     this.demolishedRoomIds.clear();
     this.demolishedWallKeys.clear();
+  }
+
+  /** Ctrl+C / Copy button: snapshot the selected room footprint plus its walls & doors. */
+  private copyRoomUnderCursor(): void {
+    const z = this.deckManager.getActiveDeck();
+    const cell = this.selectedCell ?? this.hoveredCell;
+    if (!cell) {
+      this.hud.showToast('Pick a room tile with Select first, then Copy (Ctrl+C).', 'err');
+      return;
+    }
+    const room = this.sim.getRoomAt(cell.x, cell.y, z);
+    if (!room) {
+      this.hud.showToast('No room under that tile — click a room to copy it.', 'err');
+      return;
+    }
+
+    const minX = Math.min(...room.cells.map((c) => c.x));
+    const maxX = Math.max(...room.cells.map((c) => c.x));
+    const minY = Math.min(...room.cells.map((c) => c.y));
+    const maxY = Math.max(...room.cells.map((c) => c.y));
+    const inBox = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+
+    this.clipboard = {
+      typeId: room.typeId,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+      walls: this.deckManager
+        .getWallSegments(z)
+        .filter((s) => inBox(s.x, s.y))
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge })),
+      doors: this.deckManager
+        .getDoorSegments(z)
+        .filter((s) => inBox(s.x, s.y))
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge })),
+    };
+
+    soundFx.playWall();
+    this.hud.forceRefresh();
+    this.hud.showToast(
+      `Copied ${ROOM_CATALOG[room.typeId].name} (${this.clipboard.width}×${this.clipboard.height}) — hover a tile and press Ctrl+V to paste.`,
+      'ok'
+    );
+  }
+
+  /** Ctrl+V / Paste button: rebuild the copied room + walls/doors at the hovered tile. */
+  private pasteClipboard(): void {
+    const clip = this.clipboard;
+    if (!clip) {
+      this.hud.showToast('Clipboard is empty — copy a room first (Ctrl+C).', 'err');
+      return;
+    }
+    if (this.sim.getSnapshot().phase !== 'drydock') {
+      this.hud.showToast('Return to Drydock before pasting rooms.', 'err');
+      return;
+    }
+    const anchor = this.hoveredCell ?? this.selectedCell;
+    if (!anchor) {
+      this.hud.showToast('Hover an empty deck tile to paste.', 'err');
+      return;
+    }
+
+    const deckWidth = this.deckManager.getWidth();
+    const deckHeight = this.deckManager.getHeight();
+    if (anchor.x + clip.width > deckWidth || anchor.y + clip.height > deckHeight) {
+      this.hud.showToast(
+        `Copied room is ${clip.width}×${clip.height} — move the cursor so it fits on this deck.`,
+        'err'
+      );
+      return;
+    }
+
+    const z = this.deckManager.getActiveDeck();
+    const res = this.sim.placeZoneRect(
+      clip.typeId,
+      anchor.x,
+      anchor.y,
+      anchor.x + clip.width - 1,
+      anchor.y + clip.height - 1,
+      z,
+      false
+    );
+    if (!res.ok) {
+      if (res.message) this.hud.showToast(res.message, 'err');
+      return;
+    }
+
+    const width = this.deckManager.getWidth();
+    const height = this.deckManager.getHeight();
+    for (const w of clip.walls) {
+      const x = anchor.x + w.dx;
+      const y = anchor.y + w.dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      this.deckManager.addWall(x, y, w.edge, z);
+    }
+    for (const d of clip.doors) {
+      const x = anchor.x + d.dx;
+      const y = anchor.y + d.dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      if (!this.deckManager.hasDoor(x, y, d.edge, z)) {
+        this.deckManager.toggleDoor(x, y, d.edge, z);
+      }
+    }
+
+    this.selectedCell = { x: anchor.x, y: anchor.y };
+    this.redrawWalls();
+    this.sim.notifyLayoutChanged();
+    this.redrawRooms(true);
+    this.redrawOverlay();
+    this.redrawSelection();
+    this.redrawHover();
+    this.hud.forceRefresh();
+    soundFx.playBuild();
+    this.hud.showToast(`Pasted ${ROOM_CATALOG[clip.typeId].name}.`, 'ok');
   }
 
   private handleWallClick(): void {

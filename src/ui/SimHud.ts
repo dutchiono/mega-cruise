@@ -84,6 +84,10 @@ export interface HudBridge {
   getOverlayData: () => DeckOverlayData;
   getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
   onResetShip: () => void;
+  /** Human-readable clipboard contents, or null when nothing is copied. */
+  getClipboardInfo: () => string | null;
+  onCopyRoom: () => void;
+  onPasteRoom: () => void;
 }
 
 export class SimHud {
@@ -97,6 +101,7 @@ export class SimHud {
   private lastLeftRailSig = '';
   private lastMinimapSig = '';
   private lastInspectorSig = '';
+  private lastVoyageMapSig = '';
   private lastModalKey = '';
   private lastTopLogId = -1;
   private lastAchievementSeq = 0;
@@ -208,6 +213,16 @@ export class SimHud {
       this.openTopMenu = null;
       this.openBottomMenu = null;
       this.bridge.onSelectTool('demolish');
+      this.forceRefresh();
+    }, { signal });
+
+    document.getElementById('dock-tool-copy')?.addEventListener('click', () => {
+      this.bridge.onCopyRoom();
+      this.forceRefresh();
+    }, { signal });
+
+    document.getElementById('dock-tool-paste')?.addEventListener('click', () => {
+      this.bridge.onPasteRoom();
       this.forceRefresh();
     }, { signal });
 
@@ -360,13 +375,28 @@ export class SimHud {
   private renderTopBar(snap: SimSnapshot): void {
     this.setTextCached('top-ship-class', `🔧 Upgrades (${'★'.repeat(snap.stars)})`);
     this.setTextCached('top-funds', `$${snap.funds.toLocaleString()}`);
-    this.setTextCached(
-      'top-passengers',
+    const guestsText =
       snap.phase === 'sailing'
-        ? `${snap.passengers}/${snap.capacity} aboard`
-        : `${snap.capacity}/${snap.maxCapacity} pax`
-    );
-    this.setTextCached('top-rep', `· ${snap.stars}★`);
+        ? `${snap.passengers}/${snap.capacity}`
+        : `0/${snap.capacity}`;
+    this.setTextCached('top-passengers', guestsText);
+    this.setTextCached('top-rep', `⭐ ${snap.stars}★`);
+    const guestFill = document.getElementById('stat-guests-fill');
+    if (guestFill) {
+      const pct = snap.capacity > 0 ? Math.round((snap.passengers / snap.capacity) * 100) : 0;
+      const w = `${Math.max(0, Math.min(100, pct))}%`;
+      if (guestFill.style.width !== w) guestFill.style.width = w;
+      // Occupancy only turns red/green while sailing; an empty drydock bar is neutral.
+      const cls =
+        snap.phase !== 'sailing'
+          ? 'need-fill'
+          : pct < 35
+            ? 'need-fill crit'
+            : pct < 60
+              ? 'need-fill warn'
+              : 'need-fill good';
+      if (guestFill.className !== cls) guestFill.className = cls;
+    }
     this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
     const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
     this.setTextCached(
@@ -480,6 +510,19 @@ export class SimHud {
       demBtn.disabled = false;
     }
 
+    const clipInfo = this.bridge.getClipboardInfo();
+    const copyBtn = document.getElementById('dock-tool-copy') as HTMLButtonElement | null;
+    if (copyBtn) {
+      copyBtn.title = 'Copy the selected room + its walls/doors (Ctrl+C)';
+    }
+    const pasteBtn = document.getElementById('dock-tool-paste') as HTMLButtonElement | null;
+    if (pasteBtn) {
+      pasteBtn.disabled = !clipInfo;
+      pasteBtn.title = clipInfo
+        ? `Paste ${clipInfo} at the hovered tile (Ctrl+V)`
+        : 'Paste — copy a room first (Ctrl+C)';
+    }
+
     document.querySelectorAll<HTMLElement>('[data-bottom-menu]').forEach((btn) => {
       const id = btn.dataset.bottomMenu as BottomMenuId;
       btn.classList.toggle('open', this.openBottomMenu === id);
@@ -539,7 +582,6 @@ export class SimHud {
   }
 
   private renderVoyageTracker(snap: SimSnapshot): void {
-    const marker = document.getElementById('vt-ship-marker');
     const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
     const destName = destPort?.name ?? 'Bait Bay';
     const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
@@ -547,35 +589,97 @@ export class SimHud {
     if (snap.phase === 'drydock') {
       this.setTextCached('vt-status', '⚓ Moored at Pier 9 Drydock');
       this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
-      if (marker) marker.style.left = '3%';
-      return;
-    }
-
-    if (snap.phase === 'docked') {
+    } else if (snap.phase === 'docked') {
       this.setTextCached('vt-status', `🏁 Returned to Pier 9 · Voyage #${snap.voyageNumber}`);
       this.setTextCached('vt-dest', 'Review Debrief');
-      if (marker) marker.style.left = '97%';
-      return;
-    }
-
-    // Actively sailing!
-    const pct = Math.round(snap.legProgress * 100);
-    const leftPct = Math.max(4, Math.min(96, 4 + snap.legProgress * 92));
-    if (marker) marker.style.left = `${leftPct.toFixed(1)}%`;
-
-    if (snap.isPerpetualVoyage) {
-      this.setTextCached('vt-status', `🌊 OPEN SEA · ∞ Perpetual Casino (Day ${snap.cruiseDay})`);
-      this.setTextCached('vt-dest', `${snap.passengers} trapped guests · ${pct}%`);
-    } else if (snap.inInternationalWaters) {
-      this.setTextCached('vt-status', `🌊 International Waters (12nm+) · Day ${snap.cruiseDay}`);
-      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
-    } else if (snap.legProgress < 0.22) {
-      this.setTextCached('vt-status', `⛵ Departing Pier 9 · Day ${snap.cruiseDay}`);
-      this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
     } else {
-      this.setTextCached('vt-status', `⚓ Approaching ${destName} · Day ${snap.cruiseDay}`);
-      this.setTextCached('vt-dest', `${pct}% complete`);
+      const pct = Math.round(snap.legProgress * 100);
+      if (snap.isPerpetualVoyage) {
+        this.setTextCached('vt-status', `🌊 OPEN SEA · ∞ Perpetual Casino (Day ${snap.cruiseDay})`);
+        this.setTextCached('vt-dest', `${snap.passengers} trapped guests · ${pct}%`);
+      } else if (snap.inInternationalWaters) {
+        this.setTextCached('vt-status', `🌊 International Waters (12nm+) · Day ${snap.cruiseDay}`);
+        this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+      } else if (snap.legProgress < 0.22) {
+        this.setTextCached('vt-status', `⛵ Departing Pier 9 · Day ${snap.cruiseDay}`);
+        this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+      } else {
+        this.setTextCached('vt-status', `⚓ Approaching ${destName} · Day ${snap.cruiseDay}`);
+        this.setTextCached('vt-dest', `${pct}% complete`);
+      }
     }
+
+    this.renderVoyageMap(snap);
+  }
+
+  /** Compact route map in the always-on voyage tracker (not just the Voyage drawer). */
+  private renderVoyageMap(snap: SimSnapshot): void {
+    const svg = document.getElementById('vt-map');
+    if (!svg) return;
+
+    // Wide, short projection so the map fills the tracker strip without
+    // squeezing labels into a postage stamp.
+    const mapX = (v: number) => 5 + (v / 100) * 90;
+    const mapY = (v: number) => 3 + (v / 90) * 14;
+    const points = [
+      { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
+      ...snap.selectedRoute
+        .map((id) => getPortById(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+        .map((p) => ({ x: p.mapX, y: p.mapY })),
+    ];
+
+    const sig = `${snap.selectedRoute.join(',')}|${snap.stars}|${snap.voyageNumber}|${snap.phase}`;
+    if (sig !== this.lastVoyageMapSig) {
+      this.lastVoyageMapSig = sig;
+      const poly = points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(' ');
+      const portNodes = PORT_CATALOG.map((p) => {
+        const unlocked = snap.stars >= p.minStars && snap.voyageNumber >= p.minVoyages;
+        const stopIdx = snap.selectedRoute.indexOf(p.id);
+        const selected = stopIdx >= 0;
+        const fill = !unlocked ? '#405064' : selected ? '#ffd54f' : '#4fc3f7';
+        const cx = mapX(p.mapX).toFixed(1);
+        const cy = mapY(p.mapY).toFixed(1);
+        return `
+          <g class="vt-map-node ${unlocked ? 'unlocked' : 'locked'} ${selected ? 'selected' : ''}">
+            <circle cx="${cx}" cy="${cy}" r="${selected ? 1.9 : 1.35}" fill="${fill}" stroke="#0b1420" stroke-width="0.45" />
+            ${selected ? `<text x="${cx}" y="${(Number(cy) + 0.6).toFixed(1)}" text-anchor="middle" font-size="1.5" font-weight="700" fill="#0b1420">${stopIdx + 1}</text>` : ''}
+            <text x="${cx}" y="${(Number(cy) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="${unlocked ? '#d7e6f5' : '#667a90'}">${p.name.split(' ')[0]}</text>
+          </g>`;
+      }).join('');
+
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="vt-ocean" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#0d2136" />
+            <stop offset="100%" stop-color="#071522" />
+          </linearGradient>
+        </defs>
+        <rect width="100" height="20" fill="url(#vt-ocean)" />
+        <path d="M0,16 Q10,11 18,14 T34,12 T50,17 L50,20 L0,20 Z" fill="#14312a" opacity="0.65" />
+        <circle cx="66" cy="7" r="2.6" fill="#1c3b33" opacity="0.6" />
+        <circle cx="84" cy="15" r="1.9" fill="#1c3b33" opacity="0.6" />
+        <polyline points="${poly}" fill="none" stroke="#ffd54f" stroke-width="0.8" stroke-dasharray="1.8 1.4" opacity="0.9" />
+        <circle cx="${mapX(HOME_PORT.mapX).toFixed(1)}" cy="${mapY(HOME_PORT.mapY).toFixed(1)}" r="1.7" fill="#6bcf8e" stroke="#0b1420" stroke-width="0.45" />
+        <text x="${mapX(HOME_PORT.mapX).toFixed(1)}" y="${(mapY(HOME_PORT.mapY) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="#6bcf8e">Home</text>
+        ${portNodes}
+        <g id="vt-ship">
+          <path d="M-2,0.7 L2,0.7 L1.4,2 L-1.4,2 Z" fill="#ffd54f" stroke="#0b1420" stroke-width="0.4" />
+          <path d="M0,0.3 L0,-2.3 L1.4,-0.2 Z" fill="#ffffff" opacity="0.95" />
+        </g>`;
+    }
+
+    // Move the little ship along the current leg without rebuilding the map.
+    let pos = { x: HOME_PORT.mapX, y: HOME_PORT.mapY };
+    if (snap.phase === 'sailing') {
+      const from = points[snap.currentLegIndex] ?? points[0];
+      const to = points[snap.currentLegIndex + 1] ?? from;
+      const t = Math.max(0, Math.min(1, snap.legProgress));
+      pos = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    }
+    document
+      .getElementById('vt-ship')
+      ?.setAttribute('transform', `translate(${mapX(pos.x).toFixed(2)} ${mapY(pos.y).toFixed(2)})`);
   }
 
   private renderAchievementBanner(snap: SimSnapshot): void {
@@ -683,6 +787,7 @@ export class SimHud {
 
     const hullPct = Math.round(((snap.hullWidth * snap.hullHeight) / (v.maxWidth * v.maxHeight)) * 100);
     const berthPct = Math.round((snap.capacity / Math.max(1, v.maxCapacity)) * 100);
+    const starPips = `${'★'.repeat(Math.max(0, Math.min(5, snap.stars)))}${'☆'.repeat(Math.max(0, 5 - snap.stars))}`;
 
     const nextVesselHint = nextV
       ? (() => {
@@ -706,22 +811,41 @@ export class SimHud {
     body.innerHTML = `
       ${forecastHtml}
 
-      <div class="rail-block gold-edge">
-        <div class="rail-title">
-          <span>🔧 Progress</span>
-          <button type="button" class="mini-act" data-open-top="shipyard">Ship Upgrades</button>
+      <div class="rail-block gold-edge progress-card">
+        <div class="progress-hero">
+          <div class="progress-hero-main">
+            <span class="progress-kicker">FLAGSHIP · TIER ${snap.progressionTier}</span>
+            <strong class="progress-vessel">${v.name}</strong>
+            <span class="star-pips" title="${snap.stars} of 5 stars">${starPips}</span>
+          </div>
+          <button type="button" class="mini-act progress-cta" data-open-top="shipyard">⚙ Upgrades</button>
         </div>
-        <div class="mini-bar-row">
-          <span><strong>${v.name}</strong> (${'★'.repeat(snap.stars)})</span>
-          <strong>${snap.nextStarRep !== null ? `${snap.stars + 1}★: ${snap.reputation}/${snap.nextStarRep}` : 'MAX ★'}</strong>
+
+        <div class="progress-stats">
+          <div class="progress-stat"><span>Guests</span><strong>${snap.capacity}<em>/${v.maxCapacity}</em></strong></div>
+          <div class="progress-stat"><span>Tier</span><strong>${snap.progressionTier}<em>/4</em></strong></div>
+          <div class="progress-stat"><span>Rep</span><strong>${snap.reputation}<em>${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''}</em></strong></div>
         </div>
-        <div class="mini-progress"><div style="width:${starPct}%"></div></div>
+
+        <div class="progress-meter">
+          <div class="meter-head">
+            <span>${snap.nextStarRep !== null ? `Next star · ${snap.stars + 1}★` : 'Star rating · MAX'}</span>
+            <span>${snap.nextStarRep !== null ? `${snap.reputation}/${snap.nextStarRep} rep` : 'MAX'}</span>
+          </div>
+          <div class="mini-progress"><div style="width:${starPct}%"></div></div>
+        </div>
+
+        <div class="progress-meter">
+          <div class="meter-head">
+            <span>Hull &amp; berths</span>
+            <span>${snap.hullWidth}×${snap.hullHeight} · ${snap.deckCount}d</span>
+          </div>
+          <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
+        </div>
+
         <div class="tier-ladder">${ladderHtml}</div>
-        <div class="mini-bar-row"><span>Size · Max Guests</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}</strong></div>
-        <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
         ${nextVesselHint}
-        ${nextTier ? `<div class="card-sub">Next unlock: <strong>${nextTier.name}</strong> (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
-        <div class="card-sub">Hull, decks, vessels &amp; tech live in <strong>Ship Upgrades</strong>. Loans live in <strong>Finance</strong>.</div>
+        ${nextTier ? `<div class="card-sub progress-next">Next unlock: <strong>${nextTier.name}</strong></div>` : ''}
       </div>
 
       <div class="rail-block">
@@ -1428,18 +1552,21 @@ export class SimHud {
                           .join('')}
                       </div>`;
                 return `
-                  <div class="card">
-                    <div class="card-head">
-                      <strong>${m.name}</strong>
-                      <span class="card-meta">${STAFF_ROLE_INFO[m.role].label} · $${m.wagePerLeg}/leg</span>
-                    </div>
-                    <div class="row space-between">
+                  <div class="crew-row">
+                    <div class="crew-name">${m.name}<small>${
+                      assignedIds.length > 0
+                        ? 'Stationed'
+                        : snap.smartManagerEnabled
+                          ? 'Auto-dispatch'
+                          : 'Roaming'
+                    }</small></div>
+                    <div class="crew-role">${STAFF_ROLE_INFO[m.role].label}<span>$${m.wagePerLeg}/leg</span></div>
+                    <div class="crew-station">${chips}</div>
+                    <div class="crew-status">
                       ${badge}
                       ${m.tipsEarned > 0 ? `<span class="tip-badge">Tips: $${m.tipsEarned}</span>` : ''}
                     </div>
-                    <div class="assign-label">Station (eligible rooms only):</div>
-                    ${chips}
-                    <button type="button" class="danger-link" data-fire-staff="${m.id}">Release</button>
+                    <button type="button" class="crew-release" data-fire-staff="${m.id}" title="Release ${m.name}">✕</button>
                   </div>`;
               })
               .join('');
@@ -1462,16 +1589,17 @@ export class SimHud {
           const canHire = unlocked && hasBunk && snap.funds >= info.hireCost;
           const eligibleN = getEligibleRoomsForRole(role, snap.rooms).length;
           return `
-            <div class="card ${!unlocked ? 'locked' : ''}">
-              <div class="card-head">
-                <strong>${info.label}</strong>
-                <span class="price">$${info.hireCost}</span>
+            <div class="crew-row ${!unlocked ? 'locked' : ''}">
+              <div class="crew-name">${info.label}<small>${info.perkSummary}</small></div>
+              <div class="crew-role">$${info.hireCost} hire<span>$${info.wagePerLeg}/leg</span></div>
+              <div class="crew-station"><div class="assign-hint">${eligibleAssignmentHint(role, eligibleN)}</div></div>
+              <div class="crew-status">
+                <span class="pill ${!unlocked ? 'locked-pill' : hasBunk ? 'ok-pill' : 'warn-pill'}">${
+                  !unlocked ? `Tier ${info.requiredTier}` : hasBunk ? 'Ready' : 'No bunk'
+                }</span>
               </div>
-              <div class="card-meta">$${info.wagePerLeg}/leg</div>
-              <div class="card-sub">${info.perkSummary}</div>
-              <div class="assign-hint">${eligibleAssignmentHint(role, eligibleN)}</div>
-              <button type="button" class="primary-btn" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
-                ${!unlocked ? `Unlocks at Tier ${info.requiredTier}` : !hasBunk ? 'Need Crew Cabin' : `Hire ($${info.hireCost})`}
+              <button type="button" class="primary-btn crew-hire" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
+                ${!unlocked ? `Tier ${info.requiredTier}` : !hasBunk ? 'No Bunk' : 'Hire'}
               </button>
             </div>`;
         })
@@ -1487,9 +1615,23 @@ export class SimHud {
         </div>
         ${smBanner}
         <div class="sub-section-title">Active Roster</div>
-        <div class="submenu-grid">${roster}</div>
+        ${
+          snap.staff.length === 0
+            ? `<div class="hint">No crew hired yet.</div>`
+            : `<div class="crew-board">
+                <div class="crew-row crew-head">
+                  <span>Crew</span><span>Role / Wage</span><span>Station</span><span>Status</span><span></span>
+                </div>
+                ${roster}
+              </div>`
+        }
         <div class="sub-section-title">Recruit Crew</div>
-        <div class="submenu-grid">${recruitCards}</div>`;
+        <div class="crew-board">
+          <div class="crew-row crew-head">
+            <span>Recruit</span><span>Cost</span><span>Eligible Rooms</span><span>State</span><span></span>
+          </div>
+          ${recruitCards}
+        </div>`;
     }
 
     if (menu === 'voyage') {

@@ -2275,6 +2275,7 @@ export class GameSim {
     let funServe = 0;
     let utilServe = 0;
     let medServe = 0;
+    let openPlanPenalty = 0;
 
     const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
@@ -2291,8 +2292,14 @@ export class GameSim {
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
-      // Extra cells in a Cabin grant a comfort bonus (even though headcount stays fixed per room!)
-      const comfortExtra = def.countMode === 'per_room' && room.cells.length >= def.minCells ? 0.35 : 0;
+      // Extra cells in a Cabin grant a comfort bonus when the footprint matches
+      // the catalog ideal. Oversized "open-plan" cabins start to feel like a
+      // hostel: a small happiness drag per extra cell (hint only before this).
+      const sizeFit = getCabinSizeFit(room);
+      const comfortExtra = sizeFit?.fit === 'ideal' ? 0.35 : 0;
+      if (sizeFit && sizeFit.fit === 'off' && sizeFit.cells > sizeFit.ideal) {
+        openPlanPenalty += Math.min(5, (sizeFit.cells - sizeFit.ideal) * 0.75);
+      }
       happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
     }
 
@@ -2333,7 +2340,8 @@ export class GameSim {
         happyBonus * 3.2 -
         brokenCount * 12 -
         noisyCabins * 5.5 -
-        smellyRooms * 3.5,
+        smellyRooms * 3.5 -
+        Math.min(12, openPlanPenalty),
       5,
       100
     );
