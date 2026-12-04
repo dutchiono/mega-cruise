@@ -125,6 +125,21 @@ export class ShipDeckScene extends Phaser.Scene {
       evaluateHallwayConnectivity: (roomsOnDeck, z) =>
         this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
       onSaveRequested: () => this.scheduleSave(),
+      onClearLayout: () => {
+        // Full redesign wipe: player walls/doors gone, then fresh exterior hull + gangway gap.
+        this.deckManager.clearAllWallsAndDoors();
+        this.deckManager.clearAllRoomCellTags();
+        for (let z = 0; z < this.deckManager.getDeckCount(); z++) {
+          this.seedDeckBulkheads(z);
+        }
+        this.deckManager.setActiveDeck(0);
+        this.updateActiveDeckOffset();
+        this.targetCamElevationY = 0;
+        this.clearSelectionHover();
+        this.lifeRenderer?.resetAgents();
+        this.redraw();
+        this.hud.forceRefresh();
+      },
     });
 
     this.tryLoadSavedShip();

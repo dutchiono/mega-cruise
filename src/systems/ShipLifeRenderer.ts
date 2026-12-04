@@ -172,6 +172,13 @@ export class ShipLifeRenderer {
     this.lastHullKey = '';
   }
 
+  /** Drop walking agents after a full layout wipe (e.g. new vessel). */
+  resetAgents(): void {
+    this.crewById.clear();
+    this.passengers.length = 0;
+    this.invalidateHull();
+  }
+
   update(
     rawDtSec: number,
     snap: SimSnapshot,
