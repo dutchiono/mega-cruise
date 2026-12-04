@@ -565,6 +565,27 @@ export class DeckManager {
     return out;
   }
 
+  /** Wipe every wall and door on every deck (fresh redesign after buying a new vessel). */
+  clearAllWallsAndDoors(): void {
+    for (let z = 0; z < this.walls.length; z++) {
+      this.walls[z].clear();
+      this.doors[z].clear();
+    }
+  }
+
+  /** Clear roomType tags from every cell (sim rooms are the source of truth). */
+  clearAllRoomCellTags(): void {
+    for (let z = 0; z < this.decks.length; z++) {
+      for (const [key, cell] of this.decks[z]) {
+        if (cell.roomType !== undefined) {
+          const { roomType: _rt, ...rest } = cell;
+          void _rt;
+          this.decks[z].set(key, rest);
+        }
+      }
+    }
+  }
+
   importAllWalls(
     width: number,
     height: number,
