@@ -686,7 +686,7 @@ export class ShipDeckScene extends Phaser.Scene {
             : `${stInfo?.effectiveCapacity ?? room.cells.length * def.servePerCell}cap`;
       const closedTag =
         stInfo?.status === 'closed'
-          ? `⛔ NO ${(stInfo.primaryRole ?? 'STAFF').toUpperCase()}`
+          ? `⛔ NO ${(stInfo.primaryRole ?? 'CREW').toUpperCase()}`
           : null;
       const line2 = isDisconnected
         ? '⚠ NO HALL'

@@ -326,7 +326,7 @@ export class GameSim {
       const unstaffedMult = def.unstaffedMultiplier ?? 1;
 
       if (!roles || roles.length === 0) {
-        // Self-serve rooms (Cabins, Staff Cabins, Heads)
+        // Self-serve rooms (Cabins, Crew Cabins, Heads)
         const manualHere = this.staff.some((s) => isStaffAssignedToRoom(s, r.id));
         const hkCovered =
           isPassengerCabin(r.typeId) &&
@@ -411,11 +411,11 @@ export class GameSim {
           ? `CLOSED · Needs ${roleLabel}`
           : status === 'understaffed'
             ? coveringStaffCount <= 0.01
-              ? `Unstaffed (${pct}%) · Hire ${roleLabel}`
-              : `Understaffed (${pct}%) · Need ${requiredStaffCount} ${roleLabel}`
+              ? `No crew (${pct}%) · Hire ${roleLabel}`
+              : `Under-crewed (${pct}%) · Need ${requiredStaffCount} ${roleLabel}`
             : status === 'boosted'
               ? `★ Boosted (${pct}%)`
-              : `Staffed (${pct}%)`;
+              : `Crewed (${pct}%)`;
 
       result[r.id] = {
         roomId: r.id,
@@ -651,7 +651,7 @@ export class GameSim {
     if (cap > 0 && sc.food < estPassengers) {
       warnings.push(
         sc.food === 0
-          ? 'No open Food Area — zone or staff Food so guests don’t starve!'
+          ? 'No open Food Area — zone or crew Food so guests don’t starve!'
           : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Short Order Cook/Chef.`
       );
     }
@@ -1435,7 +1435,7 @@ export class GameSim {
     if (techId === 'smart_manager') {
       this.smartManagerEnabled = true;
       this.pushLog(
-        'Smart Manager (Chief Purser AI) unlocked & active! Unassigned staff now auto-dispatch.',
+        'Smart Manager (Chief Purser AI) unlocked & active! Unassigned crew now auto-dispatch.',
         'good'
       );
     } else {
@@ -1620,7 +1620,7 @@ export class GameSim {
     if (this.staff.length >= staffCap) {
       return {
         ok: false,
-        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Staff Cabin (1 bunk per 2 cells) first.`,
+        message: `Crew quarters full (${this.staff.length}/${staffCap})! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) first.`,
       };
     }
     const info = STAFF_ROLE_INFO[role];
@@ -2439,19 +2439,19 @@ export class GameSim {
       const r0 = understaffedRooms[0];
       const st = staffing[r0.id];
       const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'short_order_cook'].label;
-      diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% unstaffed — hire a ${roleName} for full capacity & spend!`);
+      diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% without full crew — hire a ${roleName} for full capacity & spend!`);
     }
     if (sc.food === 0) {
-      diagnosis.push('⚠ No open Food Area onboard — zone & staff Food to feed guests & boost onboard spend.');
+      diagnosis.push('⚠ No open Food Area onboard — zone & crew Food to feed guests & boost onboard spend.');
     } else if (sc.food < this.passengers) {
-      diagnosis.push(`⚠ Staffed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Short Order Cook/Chef.`);
+      diagnosis.push(`⚠ Crewed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Short Order Cook/Chef.`);
     } else {
-      diagnosis.push(`✅ Staffed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
+      diagnosis.push(`✅ Crewed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
     }
     if (sc.utility === 0) {
       diagnosis.push('⚠ No Ship Head (Toilet) — health dropped! Zone a Restroom before your next voyage.');
     } else if (this.voyageClogsCount > 0) {
-      diagnosis.push(`⚠ ${this.voyageClogsCount} room clog(s) occurred — zone a Staff Cabin & hire a Janitor!`);
+      diagnosis.push(`⚠ ${this.voyageClogsCount} room clog(s) occurred — zone a Crew Cabin & hire a Janitor!`);
     }
     if (sc.fun === 0) {
       diagnosis.push('💡 Tip: Add an Entertainment zone (Slot Floor) for high-margin onboard gambling spend.');

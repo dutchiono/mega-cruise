@@ -929,7 +929,7 @@ export class SimHud {
     const staffingBadgeHtml =
       stInfo && stInfo.requiredStaffCount > 0
         ? stInfo.status === 'closed'
-          ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until staffed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
+          ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until crewed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
           : stInfo.status === 'understaffed'
             ? `<div class="guide-warn">⚠ ${stInfo.label} <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
             : `<div class="pill ok-pill" style="align-self:flex-start;">${stInfo.label}</div>`
@@ -1471,7 +1471,7 @@ export class SimHud {
               <div class="card-sub">${info.perkSummary}</div>
               <div class="assign-hint">${eligibleAssignmentHint(role, eligibleN)}</div>
               <button type="button" class="primary-btn" data-hire-role="${role}" ${!canHire ? 'disabled' : ''}>
-                ${!unlocked ? `Unlocks at Tier ${info.requiredTier}` : !hasBunk ? 'Need Staff Cabin' : `Hire ($${info.hireCost})`}
+                ${!unlocked ? `Unlocks at Tier ${info.requiredTier}` : !hasBunk ? 'Need Crew Cabin' : `Hire ($${info.hireCost})`}
               </button>
             </div>`;
         })
@@ -1480,8 +1480,8 @@ export class SimHud {
       return `
         <div class="drawer-header">
           <div>
-            <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Staff Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Staff Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Tap eligible room chips to station crew (+30%). Housekeeping multi-selects cabins until weight is spent.'}</p>
+            <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Crew Cabin Bunks)</h3>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Tap eligible room chips to station crew (+30%). Housekeeping multi-selects cabins until weight is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>

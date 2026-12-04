@@ -22,7 +22,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     vesselClassId: 'coastal_bucket',
     summary: 'Build your first deck: leave a hallway from the Gangway, add Cabins, Food, Toilets & Slots, and profit on Voyage #1.',
     unlocks: [
-      'Passenger Cabin (Lv 1: Single) & Staff Cabin',
+      'Passenger Cabin (Lv 1: Single) & Crew Cabin',
       'Food Area (Lv 1: Snack Bar → Cocktail Bar) & Restroom (Toilet)',
       'Entertainment (Lv 1: Slot Floor)',
       'Starter Crew: Janitor, Short Order Cook & Bartender',
@@ -169,7 +169,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
   },
   staff_cabin: {
     id: 'staff_cabin',
-    name: 'Staff Cabin',
+    name: 'Crew Cabin',
     shortLabel: 'CREW',
     category: 'ops',
     cost: 500,
@@ -190,7 +190,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 1.0,
     requiredTier: 1,
     preferredRole: 'janitor',
-    description: 'Crew housing: 1 bunk per 2 cells (round up — 1×1 → 1, 3 cells → 2). Bigger Staff Cabins = more hires!',
+    description:
+      'Crew housing: 1 bunk per 2 cells (floor — 1×1 → 1, 2 cells → 1, 3 → 1, 4 → 2). Bigger Crew Cabins = more hires!',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
@@ -221,7 +222,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     operatingRoles: ['short_order_cook'],
     unstaffedMultiplier: 0.65,
     cellsPerStaff: 4,
-    description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% unstaffed — hire a Short Order Cook for 100%+ throughput!',
+    description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% without crew — hire a Short Order Cook for 100%+ throughput!',
     chaosHint: 'Starts as Snack Bar; upgrades in-place → Cocktail Bar → Buffet → Michelin.',
   },
   cocktail_bar: {
@@ -255,7 +256,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     cellsPerStaff: 4,
     description:
       'Upgraded Snack Bar: drinks & light bites ($95/guest). Runs at 40% without a Bartender — station one for full pours & tips!',
-    chaosHint: 'Bartender-staffed bar lounge; upgrades onward into Seafood Buffet.',
+    chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
     id: 'toilet',
@@ -311,7 +312,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     operatingRoles: ['dealer'],
     unstaffedMultiplier: 0.8,
     cellsPerStaff: 5,
-    description: 'Serves 2 gamblers/cell ($110/guest). Automated at 80% unstaffed; station a Casino Dealer for 100%+ payout!',
+    description: 'Serves 2 gamblers/cell ($110/guest). Automated at 80% without crew; station a Casino Dealer for 100%+ payout!',
     chaosHint: 'Unlocks Grandma on Machine #4 & upgrades into Blackjack + Theater.',
   },
   cabin: {
@@ -374,7 +375,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     operatingRoles: ['short_order_cook'],
     unstaffedMultiplier: 0.35,
     cellsPerStaff: 4,
-    description: 'Upgraded Food (Tier 2): 3 guests/cell ($120/guest)! Drops to 35% unstaffed — hire 1 Short Order Cook per 4 cells!',
+    description: 'Upgraded Food (Tier 2): 3 guests/cell ($120/guest)! Drops to 35% without crew — hire 1 Short Order Cook per 4 cells!',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
@@ -615,7 +616,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 700,
     minVoyages: 1,
     minStars: 1,
-    description: 'Early automation! Auto-dispatches unassigned staff to urgent rooms so you can focus on voyages & story events.',
+    description: 'Early automation! Auto-dispatches unassigned crew to urgent rooms so you can focus on voyages & story events.',
     unlocksText: 'Toggleable AI Auto-Dispatch (manual room assignment still gives +30% Hands-On perk!)',
   },
   {
@@ -660,7 +661,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 850,
     minVoyages: 1,
     minStars: 1,
-    description: 'Upgrade a Cocktail Bar onward into a bulk shrimp buffet + Short Order Cook staffing.',
+    description: 'Upgrade a Cocktail Bar onward into a bulk shrimp buffet + Short Order Cook coverage.',
     unlocksText: 'Room: Seafood Buffet + Short Order Cook Crew + Poop Cruise / Norovirus Chains',
   },
   {
@@ -669,7 +670,7 @@ export const TECH_CATALOG: TechDef[] = [
     cost: 1550,
     minVoyages: 2,
     minStars: 2,
-    description: 'Evolve shipboard dining into a full restaurant staffed by Executive Chefs & Waiters.',
+    description: 'Evolve shipboard dining into a full restaurant crewed by Executive Chefs & Waiters.',
     unlocksText: 'Room: Fine Dining Restaurant + Chef & Waiter Crew + Michelin Chaos',
   },
   {
@@ -679,7 +680,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 1,
     minStars: 2,
     description: 'Equip a proper clinic and hire Ship Medics.',
-    unlocksText: 'Room: Medical Bay + Medic Staff + Outbreak Cures',
+    unlocksText: 'Room: Medical Bay + Medic Crew + Outbreak Cures',
   },
   {
     id: 'unlock_blackjack',
@@ -688,7 +689,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 2,
     minStars: 2,
     description: 'Move beyond slots: live Blackjack tables & trained Dealers.',
-    unlocksText: 'Room: Blackjack Tables + Dealer Staff + Card Counter Events',
+    unlocksText: 'Room: Blackjack Tables + Dealer Crew + Card Counter Events',
   },
   {
     id: 'unlock_brig',
@@ -787,17 +788,21 @@ export const HULL_REFITS: HullRefitDef[] = [
   },
 ];
 
-/** Crew bunks scale with Staff Cabin footprint: 1 bunk per this many cells (ceil). */
+/** Crew bunks scale with Crew Cabin footprint: 1 bunk per this many cells (floor). */
 export const STAFF_CELLS_PER_BUNK = 2;
 
-/** Actual crew bunks for a room instance (0 if the type does not house crew). */
+/**
+ * Actual crew bunks for a room instance (0 if the type does not house crew).
+ * Rule: max(1, floor(cells / 2)) when cells >= 1 — so 1→1, 2→1, 3→1, 4→2.
+ */
 export function staffBunksForRoom(typeId: RoomTypeId, cellCount: number): number {
   if (ROOM_CATALOG[typeId].staffCapacity <= 0) return 0;
-  return Math.ceil(Math.max(0, cellCount) / STAFF_CELLS_PER_BUNK);
+  if (cellCount < 1) return 0;
+  return Math.max(1, Math.floor(cellCount / STAFF_CELLS_PER_BUNK));
 }
 
-/** Build-menu / catalog blurb for staff-housing rooms. */
-export const STAFF_BUNK_RULE_LABEL = '1 bunk / 2 cells (round up)';
+/** Build-menu / catalog blurb for crew-housing rooms. */
+export const STAFF_BUNK_RULE_LABEL = '1 bunk / 2 cells (1×1 still gets 1)';
 
 /** Housekeeping weight budget per hire (~10). Tunable cabin costs below. */
 export const HOUSEKEEPING_BUDGET = 10;

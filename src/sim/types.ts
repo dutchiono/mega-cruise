@@ -220,7 +220,7 @@ export interface RoomDef {
   capacity: number;
   /**
    * If > 0, this room type provides crew housing.
-   * Actual bunks = ceil(cells / 2) — see `staffBunksForRoom`.
+   * Actual bunks = max(1, floor(cells / 2)) — see `staffBunksForRoom`.
    */
   staffCapacity: number;
   /** Guests served per cell of zone area (for 'per_cell' service zones). */
@@ -250,7 +250,7 @@ export interface RoomDef {
   preferredRole?: StaffRole;
   /** Roles able to staff/operate this zone. */
   operatingRoles?: StaffRole[];
-  /** Throughput & revenue multiplier when unstaffed (0 = CLOSED until staffed!). */
+  /** Throughput & revenue multiplier when uncrewed (0 = CLOSED until crewed!). */
   unstaffedMultiplier?: number;
   /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
   cellsPerStaff?: number;
