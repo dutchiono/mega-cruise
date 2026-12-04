@@ -1497,13 +1497,11 @@ export class GameSim {
     this.hullWidth = Math.max(this.hullWidth, target.baseWidth);
     this.hullHeight = Math.max(this.hullHeight, target.baseHeight);
 
-    // New boat = empty decks. Old rooms/walls would leave the gangway under a cabin.
+    // New boat = empty decks + no crew. Staff cabins (hiring capacity) are wiped with rooms.
     const clearedRooms = this.rooms.length;
+    const clearedCrew = this.staff.length;
     this.rooms = [];
-    for (const s of this.staff) {
-      s.assignedRoomId = null;
-      s.activeRoomId = null;
-    }
+    this.staff = [];
 
     this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
     while (this.deckCount < target.baseDecks) {
@@ -1514,7 +1512,7 @@ export class GameSim {
     this.deckCallbacks.onRoomsChanged?.();
 
     this.pushLog(
-      `COMMISSIONED ${target.name}! Traded in ${current.name} for $${current.tradeInValue.toLocaleString()} (net -$${netCost.toLocaleString()}). Hull now ${this.hullWidth}×${this.hullHeight}, ${this.deckCount} decks — cleared ${clearedRooms} room${clearedRooms === 1 ? '' : 's'} for a fresh redesign.`,
+      `COMMISSIONED ${target.name}! Traded in ${current.name} for $${current.tradeInValue.toLocaleString()} (net -$${netCost.toLocaleString()}). Hull now ${this.hullWidth}×${this.hullHeight}, ${this.deckCount} decks — cleared ${clearedRooms} room${clearedRooms === 1 ? '' : 's'} and ${clearedCrew} crew for a fresh redesign.`,
       'good'
     );
     const tierBefore = current.tier;
