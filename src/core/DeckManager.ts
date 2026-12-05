@@ -83,7 +83,7 @@ export class DeckManager {
    * Returns the new active deck index.
    */
   setActiveDeck(z: number): number {
-    this.activeDeck = PhaserMathClamp(z, 0, this.decks.length - 1);
+    this.activeDeck = clamp(z, 0, this.decks.length - 1);
     return this.activeDeck;
   }
 
@@ -499,10 +499,10 @@ export class DeckManager {
     z = this.activeDeck
   ): { x: number; y: number }[] {
     const { width, height } = this.footprint;
-    const startX = PhaserMathClamp(Math.round(sx), 0, width - 1);
-    const startY = PhaserMathClamp(Math.round(sy), 0, height - 1);
-    const goalX = PhaserMathClamp(Math.round(tx), 0, width - 1);
-    const goalY = PhaserMathClamp(Math.round(ty), 0, height - 1);
+    const startX = clamp(Math.round(sx), 0, width - 1);
+    const startY = clamp(Math.round(sy), 0, height - 1);
+    const goalX = clamp(Math.round(tx), 0, width - 1);
+    const goalY = clamp(Math.round(ty), 0, height - 1);
     if (startX === goalX && startY === goalY) return [{ x: goalX, y: goalY }];
 
     const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
@@ -632,6 +632,6 @@ export class DeckManager {
   }
 }
 
-function PhaserMathClamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

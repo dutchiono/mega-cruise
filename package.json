@@ -1,25 +1,28 @@
 {
   "name": "mega-cruise",
   "version": "0.1.0",
-  "description": "Isometric cruise-ship SimTower game (Next.js + Phaser 3)",
+  "description": "3D cruise-ship management game (Next.js + Three.js)",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
   },
   "license": "MIT",
   "dependencies": {
     "next": "^15.2.0",
-    "phaser": "^3.70.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
     "typescript": "^5.7.0"
   }
 }
