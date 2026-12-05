@@ -229,7 +229,7 @@ export class ShipLifeRenderer {
     this.oceanGraphics.setVisible(!inDrydock);
     if (inDrydock) {
       this.drydockRenderer.update(width, height, activeDeck, offsetX, activeOffsetY,
-        this.hullRenderer.getWaterline());
+        this.hullRenderer.getWaterline(), dt);
     } else if (this.oceanRenderer) {
       this.oceanRenderer.update(dt, snap, offsetX, activeOffsetY, this.hullRenderer.getWaterline());
     } else {

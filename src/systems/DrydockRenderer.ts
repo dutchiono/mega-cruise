@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX, GAME_CONFIG } from '@/config/game.config';
 import { IsometricProjection, Point2D } from '@/utils/isometric';
+import { DrydockWaterRenderer } from '@/systems/DrydockWaterRenderer';
 
 export const DRYDOCK_ARTWORK_KEY = 'pier-9-drydock-outpaint';
 export const DRYDOCK_CORE_KEY = 'pier-9-drydock-wide';
@@ -19,6 +20,7 @@ export class DrydockRenderer {
   private readonly artwork: Phaser.GameObjects.Image;
   private readonly core: Phaser.GameObjects.Image;
   private readonly cradle: Phaser.GameObjects.Graphics;
+  private readonly water: DrydockWaterRenderer;
   private lastLayout = '';
   private lastBounds = '';
   private visible = false;
@@ -37,6 +39,7 @@ export class DrydockRenderer {
     this.prepareTextures();
     this.artwork = scene.add.image(0, 0, DRYDOCK_ARTWORK_KEY).setOrigin(0, 0).setDepth(-2);
     this.core = scene.add.image(0, 0, FORWARD_KEY).setOrigin(0, 0).setDepth(-1.9);
+    this.water = new DrydockWaterRenderer(scene, [this.artwork, this.core]);
     this.cradle = scene.add.graphics().setDepth(-1.1);
     this.setVisible(false);
   }
@@ -53,7 +56,7 @@ export class DrydockRenderer {
   }
 
   update(width: number, height: number, activeDeck: number, offsetX: number,
-    activeOffsetY: number, contour: Point2D[]): void {
+    activeOffsetY: number, contour: Point2D[], dt: number): void {
     if (!this.visible) return;
     const camera = this.scene.cameras.main;
 
@@ -91,6 +94,8 @@ export class DrydockRenderer {
       camera.setBounds(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2);
     }
 
+    this.water.update(dt);
+
     const layout = `${width}/${height}/${activeDeck}/${offsetX}/${activeOffsetY}/${left}`;
     if (layout === this.lastLayout) return;
     this.lastLayout = layout;
@@ -100,6 +105,7 @@ export class DrydockRenderer {
 
   destroy(): void {
     if (this.visible) this.scene.cameras.main.removeBounds();
+    this.water.destroy();
     this.core.destroy();
     this.artwork.destroy();
     this.cradle.destroy();
