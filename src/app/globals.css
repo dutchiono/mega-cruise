@@ -42,30 +42,6 @@ html, body {
 
 #game-container canvas { display: block; }
 
-.camera-tools {
-  position: fixed;
-  left: 50%;
-  bottom: 112px;
-  transform: translateX(-50%);
-  z-index: 12;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 7px 9px 7px 14px;
-  border: 1px solid rgba(191, 215, 205, 0.16);
-  border-radius: 9px;
-  background: rgba(10, 27, 34, 0.78);
-  backdrop-filter: blur(12px);
-  color: #92aaa9;
-  font-size: 10px;
-  white-space: nowrap;
-  pointer-events: auto;
-}
-.camera-tools span { display: flex; align-items: center; gap: 5px; }
-.camera-tools b { color: #d4ded0; font-weight: 500; }
-.camera-tools i { width: 1px; height: 10px; background: #426065; margin: 0 6px; }
-.camera-tools button { padding: 5px 8px; font-size: 10px; background: #1c393e; border-color: #416063; }
-.camera-tools kbd { margin-left: 5px; color: #d6bd83; font-size: 9px; }
 .viewport-error {
   position: absolute;
   inset: 35% 20% auto;
@@ -77,11 +53,6 @@ html, body {
   text-align: center;
   z-index: 5;
 }
-@media (max-width: 1100px) {
-  .camera-tools { bottom: 123px; }
-  .camera-tools > span { display: none; }
-}
-
 button {
   appearance: none;
   border: 1px solid var(--border);

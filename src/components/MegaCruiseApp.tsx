@@ -47,11 +47,6 @@ export function MegaCruiseApp() {
         {bootError && <div className="viewport-error" role="alert">The 3D view could not start. Enable hardware acceleration in your browser, then reload the game.</div>}
       </main>
 
-      <div className="camera-tools" aria-label="Camera controls">
-        <span>Right drag <b>Pan</b><i />Alt + drag <b>Orbit</b><i />Scroll <b>Zoom</b></span>
-        <button type="button" id="btn-view-home" title="Reset camera (R)">Reset view <kbd>R</kbd></button>
-      </div>
-
       {/* FLOATING TOP TELEMETRY BAR */}
       <header id="topbar">
         <div className="top-cluster">
@@ -199,11 +194,12 @@ export function MegaCruiseApp() {
         </button>
       </section>
 
-      {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
+      {/* Voyage tracker can be dismissed during refits and always returns at sea. */}
       <div id="voyage-tracker" className="voyage-tracker">
         <div className="vt-head">
           <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
           <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
+          <button type="button" id="btn-dismiss-voyage-tracker" className="vt-dismiss" aria-label="Dismiss voyage tracker" aria-controls="voyage-tracker" title="Hide while in drydock">×</button>
         </div>
         <div className="vt-map-wrap">
           <svg

@@ -105,6 +105,7 @@ export class SimHud {
   private lastMinimapSig = '';
   private lastInspectorSig = '';
   private lastVoyageMapSig = '';
+  private voyageTrackerDismissed = false;
   private lastModalKey = '';
   private lastTopLogId = -1;
   private lastAchievementSeq = 0;
@@ -181,6 +182,11 @@ export class SimHud {
 
   private wireStaticControls(): void {
     const { signal } = this.abort;
+    document.getElementById('btn-dismiss-voyage-tracker')?.addEventListener('click', () => {
+      if (this.lastSnap?.phase !== 'drydock') return;
+      this.voyageTrackerDismissed = true;
+      this.renderVoyageTracker(this.lastSnap);
+    }, { signal });
     const soundButton = document.getElementById('btn-mute');
     if (soundButton) this.renderSoundButton(soundButton, soundFx.isMuted());
 
@@ -586,7 +592,7 @@ export class SimHud {
     if (pasteBtn) {
       pasteBtn.disabled = !clipInfo;
       pasteBtn.title = clipInfo
-        ? `Paste ${clipInfo} at the hovered tile (Ctrl+V)`
+        ? `Paste ${clipInfo} at the hovered tile (Ctrl+V · R to rotate)`
         : 'Paste — copy a zone first (Ctrl+C)';
     }
 
@@ -631,7 +637,7 @@ export class SimHud {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-text',
-          `Zoning: ${def.name} (${def.cost > 0 ? `$${def.cost} · ` : ''}${rule}) — click or drag rectangle · drag from inside a zone to extend it · Esc to finish`
+          `Zoning: ${def.name} (${def.cost > 0 ? `$${def.cost} · ` : ''}${rule}) — click or drag rectangle · R: rotate · drag from inside a zone to extend it · Esc to finish`
         );
       } else if (this.toolMode === 'copy') {
         pill.className = 'active-tool-pill visible';
@@ -661,6 +667,16 @@ export class SimHud {
   }
 
   private renderVoyageTracker(snap: SimSnapshot): void {
+    const inDrydock = snap.phase === 'drydock';
+    if (!inDrydock) this.voyageTrackerDismissed = false;
+    const tracker = document.getElementById('voyage-tracker');
+    if (tracker) {
+      tracker.hidden = inDrydock && this.voyageTrackerDismissed;
+      tracker.classList.toggle('is-dismissible', inDrydock);
+    }
+    const dismiss = document.getElementById('btn-dismiss-voyage-tracker');
+    if (dismiss) dismiss.hidden = !inDrydock;
+    if (tracker?.hidden) return;
     const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
     const destName = destPort?.name ?? 'Bait Bay';
     const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
@@ -1317,7 +1333,7 @@ export class SimHud {
         <div class="settings-options">
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
         </div>
-        <p class="hint">Right-drag to pan · Scroll to zoom<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+        <p class="hint">Right-drag to pan · Alt-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate rooms and furniture in drydock<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);

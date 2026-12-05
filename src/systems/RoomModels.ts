@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { RoomTypeId } from '@/sim/types';
+import { PlacementRotation, RoomTypeId } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
   constructor(private readonly a: ThreeAssets) {}
 
-  build(type: RoomTypeId, parent: THREE.Group, x: number, z: number): void {
+  build(type: RoomTypeId, parent: THREE.Group, x: number, z: number, rotation: PlacementRotation = 0): void {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
+    g.rotation.y = -rotation * Math.PI / 2;
     parent.add(g);
     const a = this.a;
     const box = (px: number, py: number, pz: number, w: number, h: number, d: number, c: number, metal = 0) =>

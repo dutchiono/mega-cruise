@@ -1,4 +1,5 @@
 export type VoyagePhase = 'drydock' | 'sailing' | 'docked';
+export type PlacementRotation = 0 | 1 | 2 | 3;
 
 export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops' | 'hallway';
 
@@ -275,12 +276,14 @@ export interface RoomInstance {
   /** Human-readable SimTower-style code like "1A", "2B". */
   code: string;
   typeId: RoomTypeId;
+  /** Clockwise quarter turns for this room's furnishings; omitted means zero. */
+  rotation?: PlacementRotation;
   /** Anchor cell (first tile placed). */
   x: number;
   y: number;
   z: number;
   /** All grid tiles belonging to this room zone on deck z. */
-  cells: { x: number; y: number }[];
+  cells: { x: number; y: number; rotation?: PlacementRotation }[];
   /** 0 (filthy / biohazard) to 100 (sparkling). */
   cleanliness: number;
   /** True if clogged/broken and needs staff attention. */

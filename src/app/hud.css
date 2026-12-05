@@ -117,6 +117,9 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .ops-metric { flex: 0 0 auto; }
 .voyage-tracker { top: calc(var(--hud-top) + 64px); width: 529px; min-width: 0; height: auto; padding: 7px 20px 12px; border-radius: 15px; }
 .vt-head { margin-bottom: 6px; font-size: 14px; line-height: 20px; color: #fff; gap: 8px; }
+.voyage-tracker[hidden], .vt-dismiss[hidden] { display: none; }
+.voyage-tracker.is-dismissible .vt-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 14px; align-items: center; }
+.vt-dismiss { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; font-size: 21px; line-height: 1; border-radius: 8px; color: #e4f6ff; border-color: #3a7188; pointer-events: auto; touch-action: manipulation; cursor: pointer; }
 .vt-status { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
 .vt-status .hud-icon { width: 20px; height: 20px; }
 .vt-status #vt-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

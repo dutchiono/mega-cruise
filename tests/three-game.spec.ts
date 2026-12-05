@@ -1,20 +1,23 @@
 import { test, expect, Page } from '@playwright/test';
 import * as THREE from 'three';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
+import { VESSEL_CLASSES } from '@/sim/data/vessels';
+import { createDrydockLayout } from '@/systems/DrydockLayout';
 
 const STORAGE_KEY = 'mega_cruise_save_v2';
-type Cell = { x: number; y: number };
-type SavedRoom = { id: string; code: string; typeId: string; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
+type Cell = { x: number; y: number; rotation?: number };
+type SavedRoom = { id: string; code: string; typeId: string; rotation?: number; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
 type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number }[]; doors: { x: number; y: number; z: number; edge: number }[] };
 
 /** World-space fixtures are projected independently of the input implementation. */
-function project(page: Page, x: number, y: number, w = 10, h = 6, deck = 0, azimuth = Math.PI / 4, zoom = 1): Cell {
+function project(page: Page, x: number, y: number, w = 10, h = 6, deck = 0, azimuth = Math.PI * 3 / 4, zoom = 1.35): Cell {
   const viewport = page.viewportSize()!;
-  const span = Math.max(11, (w + h) * 0.72);
+  const span = Math.max(22, (w + h) * 1.3);
   const aspect = viewport.width / viewport.height;
   const camera = new THREE.OrthographicCamera(-span * aspect / 2, span * aspect / 2, span / 2, -span / 2, 0.1, 180);
-  const target = new THREE.Vector3((w - 1) / 2, 0.9 + deck * 1.35 * 0.75, (h - 1) / 2);
-  camera.position.set(target.x + 40 * Math.sin(Math.PI / 3) * Math.sin(azimuth), target.y + 20, target.z + 40 * Math.sin(Math.PI / 3) * Math.cos(azimuth));
+  const target = new THREE.Vector3((w - 1) / 2, deck * 1.35 * 0.75, (h - 1) / 2);
+  const polar = 68 * Math.PI / 180;
+  camera.position.set(target.x + 40 * Math.sin(polar) * Math.sin(azimuth), target.y + 40 * Math.cos(polar), target.z + 40 * Math.sin(polar) * Math.cos(azimuth));
   camera.zoom = zoom;
   camera.updateProjectionMatrix();
   camera.lookAt(target);
@@ -129,16 +132,28 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await page.locator('[data-hire-role="housekeeping"]').click();
   await expect(page.locator('#top-crew-pill')).toContainText('1/2');
   await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 4, y: 4 } });
+  await expect(page.locator('#voyage-tracker')).toBeHidden();
   await page.locator('#btn-sail').click();
   await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+  await expect(page.locator('#voyage-tracker')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dismiss voyage tracker' })).toBeHidden();
   await expect(page.locator('#top-passengers')).toContainText('1/');
   await page.keyboard.press('Space');
   await expect(page.locator('#btn-speed-0')).toHaveClass(/active/);
+  await expect(page.locator('#voyage-tracker')).toBeVisible();
   await page.keyboard.press('2');
   await expect(page.locator('#btn-speed-2')).toHaveClass(/active/);
   await page.locator('#btn-return-now').click();
   await expect(page.locator('#top-phase-pill')).not.toHaveClass(/sailing/);
   await expect.poll(async () => (await saved(page))?.sim.staff?.length).toBe(1);
+  await page.locator('#btn-return-drydock').click();
+  await expect(page.locator('#voyage-tracker')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 28, y: 28 } });
+  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  await page.locator('#btn-sail').click();
+  await expect(page.locator('#voyage-tracker')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dismiss voyage tracker' })).toBeHidden();
 });
 
 test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a single usable canvas', async ({ page }) => {
@@ -166,7 +181,7 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
     await expect(page.locator('canvas')).toHaveJSProperty('clientWidth', width);
     await expect(page.locator('canvas')).toHaveJSProperty('clientHeight', height);
   }
-  await page.locator('#btn-view-home').click();
+  await page.keyboard.press('v');
   await expect(page.locator('canvas')).toHaveCount(1);
   await expect.poll(async () => (await saved(page))?.sim.deckCount).toBe(2);
   await page.reload();
@@ -212,7 +227,7 @@ test('ray picking still builds and selects the correct cells on an elevated, rot
   await page.locator('[data-stamp-deck]').click();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
   await page.keyboard.press('Escape');
-  await page.locator('#btn-view-home').click();
+  await page.keyboard.press('v');
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
   await drag(page, project(page, 4, 2, 10, 6, 1), project(page, 5, 3, 10, 6, 1));
@@ -220,7 +235,7 @@ test('ray picking still builds and selects the correct cells on an elevated, rot
   await page.keyboard.down('Alt');
   await drag(page, { x: 800, y: 500 }, { x: 900, y: 500 });
   await page.keyboard.up('Alt');
-  const azimuth = Math.PI / 4 - 0.6;
+  const azimuth = Math.PI * 3 / 4 - 0.6;
   await drag(page, project(page, 7, 2, 10, 6, 1, azimuth), project(page, 8, 3, 10, 6, 1, azimuth));
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(2);
   const upperRooms = (await saved(page))!.sim.rooms.filter((room) => room.z === 1);
@@ -228,7 +243,7 @@ test('ray picking still builds and selects the correct cells on an elevated, rot
   await page.mouse.wheel(0, -150);
   await page.waitForTimeout(100);
   await page.locator('#dock-tool-select').click();
-  const point = project(page, 7, 2, 10, 6, 1, azimuth, Math.exp(0.15));
+  const point = project(page, 7, 2, 10, 6, 1, azimuth, 1.35 * Math.exp(0.15));
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText(`Room ${upperRooms[1].code}`);
 });
@@ -295,6 +310,102 @@ test('box copy and paste retain complete room footprints, bulkheads, and doors',
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
 });
 
+test('R rotates new furniture without resetting the camera and saves its orientation', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await expect(page.locator('.camera-tools')).toHaveCount(0);
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 900, y: 500 });
+  await page.keyboard.up('Alt');
+  const azimuth = Math.PI * 3 / 4 - 0.6;
+  const point = project(page, 7, 3, 10, 6, 0, azimuth);
+  await page.mouse.move(point.x, point.y);
+  await page.screenshot({ path: 'test-results/furniture-preview-before-rotation.png' });
+  await page.keyboard.press('r');
+  await page.screenshot({ path: 'test-results/furniture-preview-after-rotation.png' });
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.find((room) => room.x === 7 && room.y === 3)?.rotation).toBe(1);
+  await page.locator('[data-bottom-menu="ops"]').click();
+  await page.locator('[data-build-room="toilet"]').click();
+  const extension = project(page, 8, 3, 10, 6, 0, azimuth);
+  await page.mouse.move(extension.x, extension.y);
+  await page.keyboard.press('r');
+  await page.keyboard.press('r');
+  await page.mouse.click(extension.x, extension.y);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.find((room) => room.id === 'room-4')?.cells.find((cell) => cell.x === 8 && cell.y === 3)?.rotation).toBe(2);
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))?.sim.rooms.find((room) => room.x === 7 && room.y === 3)?.rotation).toBe(1);
+  expect((await saved(page))?.sim.rooms.find((room) => room.id === 'room-4')?.cells.find((cell) => cell.x === 8 && cell.y === 3)?.rotation).toBe(2);
+});
+
+test('R rotates a room footprint before release and rejects a rotated footprint outside the deck', async ({ page }) => {
+  const save = starterSave(); save.sim.rooms = [];
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  const start = project(page, 2, 1), end = project(page, 4, 2);
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.keyboard.press('r'); await page.mouse.up();
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
+  const placed = (await saved(page))!.sim.rooms[0];
+  expect(placed.rotation).toBe(1);
+  expect(placed.cells).toHaveLength(6);
+  expect(placed.cells).toEqual(expect.arrayContaining([{ x: 2, y: 1 }, { x: 2, y: 2 }, { x: 2, y: 3 }, { x: 3, y: 1 }, { x: 3, y: 2 }, { x: 3, y: 3 }]));
+  const funds = (await saved(page))!.sim.funds;
+  const edgeStart = project(page, 7, 5), edgeEnd = project(page, 9, 5);
+  await page.mouse.move(edgeStart.x, edgeStart.y); await page.mouse.down();
+  await page.mouse.move(edgeEnd.x, edgeEnd.y, { steps: 6 });
+  await page.keyboard.press('r'); await page.mouse.up();
+  await expect(page.locator('#hud-toast')).toContainText('fit entirely on the deck');
+  expect((await saved(page))!.sim.rooms).toHaveLength(1);
+  expect((await saved(page))!.sim.funds).toBe(funds);
+});
+
+test('R rotates copied rooms with their doors and walls and stays inactive outside drydock', async ({ page }) => {
+  const save = starterSave();
+  save.sim.rooms = [room(1, 'bunk', 0, 1, 0, 3, 2)];
+  save.walls = [{ x: 0, y: 1, edge: 0, z: 0 }];
+  save.doors = [{ x: 2, y: 1, edge: 0, z: 0 }];
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-copy').click();
+  await drag(page, project(page, 0, 1), project(page, 1, 1));
+  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /3×2/);
+  const point = project(page, 6, 2);
+  await page.mouse.move(point.x, point.y);
+  for (let i = 0; i < 4; i++) await page.keyboard.press('r');
+  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /3×2/);
+  await page.keyboard.press('r');
+  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /2×3/);
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(2);
+  const result = (await saved(page))!;
+  const copy = result.sim.rooms.find((room) => room.id !== 'room-1')!;
+  expect(copy.rotation).toBe(1);
+  expect(copy.cells).toEqual(expect.arrayContaining([{ x: 6, y: 2 }, { x: 7, y: 2 }, { x: 6, y: 3 }, { x: 7, y: 3 }, { x: 6, y: 4 }, { x: 7, y: 4 }]));
+  expect(result.walls).toEqual(expect.arrayContaining([{ x: 7, y: 2, edge: 1, z: 0 }]));
+  expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 4, edge: 1, z: 0 }]));
+  expect(result.sim.rooms.find((room) => room.id === 'room-1')!.cells).toEqual(save.sim.rooms[0].cells);
+  const offDeck = project(page, 9, 5);
+  await page.mouse.move(offDeck.x, offDeck.y);
+  await page.keyboard.press('Control+v');
+  await expect(page.locator('#hud-toast')).toContainText('so they fit on this deck');
+  expect((await saved(page))!.sim.rooms).toHaveLength(2);
+  expect((await saved(page))!.sim.funds).toBe(result.sim.funds);
+  await page.locator('#btn-sail').click();
+  await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+  await page.keyboard.press('r');
+  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /2×3/);
+});
+
 for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const) {
   test(`branching snack upgrade to ${target} keeps the room and charges its own price`, async ({ page }) => {
     const save = starterSave();
@@ -317,17 +428,103 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
   });
 }
 
-test('saved camera facing preserves picking after reload', async ({ page }) => {
+test('reference home view overrides the retired flip setting and preserves picking after reload', async ({ page }) => {
   await seed(page, starterSave());
   await page.addInitScript(() => localStorage.setItem('mega_cruise_view_facing_left', 'true'));
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  const point = project(page, 0, 1, 10, 6, 0, Math.PI / 4 + Math.PI);
+  const point = project(page, 0, 1);
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 910, y: 540 });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, 300);
+  await page.mouse.move(1100, 650);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(1180, 690, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.press('v');
+  const crewCabin = project(page, 3, 4);
+  await page.mouse.click(crewCabin.x, crewCabin.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1B');
+  await page.mouse.wheel(0, -250);
+  await page.keyboard.press('v');
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
   await expect(page.locator('canvas')).toHaveCount(1);
+});
+
+test('Pier 9 basin stays dry during refits and restores the ocean for sailing', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  // Sample open repair floor, below the ship and clear of the HUD. This catches
+  // water drawn over the lowered concrete even when all gameplay controls work.
+  const floorColor = async () => {
+    const png = (await page.screenshot()).toString('base64');
+    return page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const surface = document.createElement('canvas');
+      surface.width = image.width; surface.height = image.height;
+      const context = surface.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      return Array.from(context.getImageData(900, 790, 1, 1).data);
+    }, png);
+  };
+  const isConcrete = async () => {
+    const [r, , b] = await floorColor();
+    return r > 25 && r > b * 0.95;
+  };
+  await expect.poll(isConcrete).toBe(true);
+  await page.locator('#btn-sail').click();
+  await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+  await expect.poll(async () => {
+    const [r, , b] = await floorColor();
+    return b > r * 1.5;
+  }).toBe(true);
+  await page.locator('#btn-return-now').click();
+  await page.locator('#btn-return-drydock').click();
+  await expect(page.locator('#vt-status')).toHaveText('In Drydock at Pier 9');
+  await expect.poll(isConcrete).toBe(true);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  // A low, wide camera used to clip away the entire foreground land.
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 1100, y: 500 }, { x: 1100, y: 600 });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, 1200);
+  await expect.poll(isConcrete).toBe(true);
+});
+
+test('drydock land leaves both basins and full-length lock channels clear for every vessel', () => {
+  for (const vessel of Object.values(VESSEL_CLASSES)) {
+    for (const [width, height] of [[vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight]]) {
+      const layout = createDrydockLayout(width, height);
+      const waterChannels = layout.locks.map((lock) => ({
+        minX: lock.outerX, maxX: lock.innerX,
+        minZ: lock.centerZ - lock.width / 2, maxZ: lock.centerZ + lock.width / 2,
+      }));
+      for (const [index, lock] of layout.locks.entries()) {
+        expect(lock.innerX - lock.outerX).toBeGreaterThanOrEqual(width + 4);
+        expect(lock.width).toBeGreaterThanOrEqual(height + 2);
+        expect(waterChannels[index].minZ).toBeGreaterThan(layout.basins[index].minZ + 1);
+        expect(waterChannels[index].maxZ).toBeLessThan(layout.basins[index].maxZ - 1);
+      }
+      for (const land of layout.land) {
+        expect(land.maxX).toBeGreaterThan(land.minX);
+        expect(land.maxZ).toBeGreaterThan(land.minZ);
+        for (const clear of [...layout.basins, ...waterChannels]) {
+          const overlapX = Math.max(0, Math.min(land.maxX, clear.maxX) - Math.max(land.minX, clear.minX));
+          const overlapZ = Math.max(0, Math.min(land.maxZ, clear.maxZ) - Math.max(land.minZ, clear.minZ));
+          expect(overlapX * overlapZ).toBe(0);
+        }
+      }
+    }
+  }
 });
