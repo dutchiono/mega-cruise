@@ -42,6 +42,8 @@ html, body {
 
 #game-container canvas { display: block; }
 
+.mobile-rotate-card { display: none; }
+
 button {
   appearance: none;
   border: 1px solid var(--border);
@@ -208,6 +210,84 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .need-chip.guest-chip .need-bar {
   border-color: #2b4a67;
 }
+
+#operations-hud {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #314b66;
+  border-radius: 10px;
+  background: rgba(10, 18, 27, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  pointer-events: auto;
+}
+.ops-metric {
+  min-width: 128px;
+  padding: 5px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  border: 1px solid #294158;
+  border-radius: 7px;
+  background: #142334;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ops-metric span {
+  color: #8fa9bf;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ops-metric strong { font-size: 0.76rem; white-space: nowrap; }
+.ops-metric.primary { border-color: #3f7397; background: #173149; }
+.ops-metric.ready { border-color: #347858; }
+.ops-metric.ready strong { color: var(--ok); }
+.ops-metric.short { border-color: #956322; background: #332716; }
+.ops-metric.short strong { color: var(--warn); }
+.ops-metric.critical { border-color: #963f4c; background: #351b22; }
+.ops-metric.critical strong { color: #ff8b98; }
+
+.staffing-plan { margin-bottom: 10px; }
+.staffing-steps {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 7px 0;
+  color: #c9d9e7;
+  font-size: 0.75rem;
+}
+.staffing-steps b {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #285474;
+  color: #fff;
+}
+.staffing-queue { display: grid; gap: 4px; margin-top: 8px; }
+.staffing-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.1fr) minmax(130px, 1fr) minmax(110px, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-left: 3px solid #347858;
+  background: rgba(28, 51, 62, 0.65);
+  font-size: 0.72rem;
+}
+.staffing-row.short { border-left-color: #d88b2f; background: rgba(75, 48, 20, 0.52); }
+.staffing-row em { color: #9fb4c5; font-style: normal; }
+.upgrade-choice { display: grid; gap: 5px; }
 #voyage-progress-fill {
   height: 100%;
   width: 0%;
@@ -427,7 +507,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* ── LIVE VOYAGE TRACKER (WHERE IS MY BOAT?) ── */
 .voyage-tracker {
   position: fixed;
-  top: 60px;
+  top: 112px;
   left: 50%;
   transform: translateX(-50%);
   width: min(440px, calc(100vw - 540px));
@@ -1682,7 +1762,11 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
   .left-rail { width: 212px; top: 54px; bottom: 68px; }
   .minimap-panel { width: 196px; top: 54px; right: 8px; }
   .room-inspector { width: 196px; top: 274px; right: 8px; }
-  .voyage-tracker { top: 54px; min-width: 220px; }
+  .voyage-tracker { top: 98px; min-width: 220px; }
+  #operations-hud { top: 53px; gap: 3px; padding: 3px; }
+  .ops-metric { min-width: 104px; padding: 4px 6px; }
+  .ops-metric span { font-size: 0.55rem; }
+  .ops-metric strong { font-size: 0.67rem; }
   #bottom-dock { height: 52px; gap: 4px; padding: 4px 6px; }
   .dock-btn { min-width: 44px; height: 42px; padding: 2px 4px; }
   .dock-lbl { font-size: 0.6rem; }
@@ -1691,5 +1775,157 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
 }
 
 @media (max-width: 860px) {
+  #operations-hud { max-width: calc(100vw - 12px); overflow-x: auto; }
+  .ops-metric { min-width: 104px; }
   .pos-grid { grid-template-columns: 1fr; }
+}
+
+/* Phone UI is deliberately isolated from the desktop layout. */
+@media (max-width: 900px) and (pointer: coarse) and (orientation: landscape) {
+  html,
+  body,
+  #game-container canvas {
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  button {
+    min-height: 42px;
+    font-size: 0.76rem;
+  }
+
+  #topbar {
+    top: env(safe-area-inset-top);
+    height: 48px;
+    padding: 3px max(8px, env(safe-area-inset-right)) 3px max(8px, env(safe-area-inset-left));
+    gap: 5px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    justify-content: flex-start;
+    backdrop-filter: none;
+  }
+
+  .brand-title,
+  .needs-cluster,
+  #top-phase-pill,
+  #btn-reset-ship {
+    display: none !important;
+  }
+
+  .top-cluster,
+  .voyage-cluster {
+    flex: 0 0 auto;
+  }
+
+  .top-menu-btn,
+  #btn-sail,
+  #btn-return-now,
+  .icon-pill-btn,
+  #speed-controls button {
+    min-height: 40px;
+    padding: 5px 9px;
+  }
+
+  .voyage-tracker {
+    display: none;
+  }
+
+  #operations-hud {
+    top: calc(env(safe-area-inset-top) + 54px);
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    max-width: none;
+    transform: none;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #operations-hud::-webkit-scrollbar { display: none; }
+  .ops-metric { flex: 0 0 auto; min-height: 36px; }
+
+  .left-rail,
+  .rail-expand-fab,
+  .minimap-panel,
+  .live-ticker { display: none !important; }
+
+  #bottom-dock {
+    bottom: max(4px, env(safe-area-inset-bottom));
+    left: max(4px, env(safe-area-inset-left));
+    right: max(4px, env(safe-area-inset-right));
+    transform: none;
+    width: auto;
+    max-width: none;
+    height: 58px;
+    padding: 4px 6px;
+    border-radius: 12px;
+    gap: 4px;
+    justify-content: flex-start;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    backdrop-filter: none;
+  }
+
+  .dock-group { gap: 3px; }
+  .dock-btn {
+    min-width: 48px;
+    height: 46px;
+    padding: 2px 5px;
+    scroll-snap-align: start;
+  }
+  .dock-lbl { font-size: 0.58rem; }
+  .deck-step-btn { min-width: 42px; height: 44px; }
+
+  .floating-drawer {
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    width: auto;
+    max-height: calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 10px;
+    backdrop-filter: none;
+  }
+  .top-drawer,
+  .top-drawer.align-right { top: calc(env(safe-area-inset-top) + 54px); }
+  .bottom-drawer {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    transform: none;
+  }
+  .submenu-grid,
+  .submenu-grid.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .room-inspector.open {
+    top: auto;
+    left: max(6px, env(safe-area-inset-left));
+    right: max(6px, env(safe-area-inset-right));
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: min(44dvh, 220px);
+    backdrop-filter: none;
+  }
+
+  .modal-overlay {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  .modal-card { max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .bs-columns { grid-template-columns: 1fr; }
+  .active-tool-pill { bottom: calc(70px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 900px) and (pointer: coarse) and (orientation: portrait) {
+  .mobile-rotate-card {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 32px;
+    text-align: center;
+    background: radial-gradient(circle at 50% 35%, #183049, #09131f 72%);
+    color: var(--text);
+  }
+  .mobile-rotate-card strong { font-size: 1.25rem; }
+  .mobile-rotate-card span { max-width: 290px; color: var(--muted); line-height: 1.45; }
+  .mobile-rotate-icon { font-size: 3rem; color: var(--accent); }
 }

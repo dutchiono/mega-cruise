@@ -132,7 +132,7 @@ export function MegaCruiseApp() {
           </div>
           <div className="need-chip guest-chip" title="Guests aboard / Passenger berths">
             <div className="need-head">
-              <span>Guests</span>
+              <span>Passengers</span>
               <span id="top-passengers">0/24</span>
             </div>
             <div className="need-bar">
@@ -162,6 +162,25 @@ export function MegaCruiseApp() {
           <button type="button" id="btn-reset-ship" className="icon-pill-btn" title="Start a Fresh Blank Ship (Clears Save)">🔄</button>
         </div>
       </header>
+
+      {/* ALWAYS-VISIBLE MANAGEMENT READOUT: provided capacity versus what this ship needs. */}
+      <section id="operations-hud" aria-label="Ship readiness">
+        <div className="ops-metric primary" title="Passengers aboard / available berths">
+          <span>Passengers</span><strong id="ops-passengers">0 / 0</strong>
+        </div>
+        <div className="ops-metric" id="ops-restrooms-card" title="Restroom service provided / required">
+          <span>Restrooms</span><strong id="ops-restrooms">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-food-card" title="Food service provided / required">
+          <span>Food service</span><strong id="ops-food">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment provided / required">
+          <span>Entertainment</span><strong id="ops-fun">0 / 0 required</strong>
+        </div>
+        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management">
+          <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
+        </button>
+      </section>
 
       {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
       <div id="voyage-tracker" className="voyage-tracker">
@@ -302,6 +321,12 @@ export function MegaCruiseApp() {
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}
       <div id="modal-overlay" className="modal-overlay" />
+
+      <div className="mobile-rotate-card" role="status">
+        <div className="mobile-rotate-icon" aria-hidden="true">↻</div>
+        <strong>Turn your phone sideways</strong>
+        <span>Mega Cruise plays in landscape so the ship and controls have room.</span>
+      </div>
     </>
   );
 }

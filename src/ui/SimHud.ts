@@ -57,7 +57,7 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   },
   food: {
     title: 'Food Areas (Drag Zone → Upgrade In-Place!)',
-    sub: 'Start with a Snack Bar (2 pax/cell), then click the zone to upgrade → Cocktail Bar (needs Bartender) → Seafood Buffet → Michelin!',
+    sub: 'Start with a Snack Bar (2 passengers/cell), then branch it into a Cocktail Bar or Seafood Buffet. Higher tiers lead to Michelin dining.',
     ids: ['snack'],
   },
   fun: {
@@ -182,6 +182,7 @@ export class SimHud {
     document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
     document.getElementById('top-btn-finance')?.addEventListener('click', () => this.toggleTopMenu('finance'), { signal });
     document.getElementById('top-btn-crew')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
+    document.getElementById('ops-crew-card')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
     document.getElementById('top-btn-voyage')?.addEventListener('click', () => this.toggleTopMenu('voyage'), { signal });
     document.getElementById('top-btn-flags')?.addEventListener('click', () => this.toggleTopMenu('flags'), { signal });
     // Bottom-right clickable Captain's Log ticker
@@ -336,6 +337,7 @@ export class SimHud {
 
     const railSig = JSON.stringify({
       phase: snap.phase,
+      speed: snap.speed,
       vessel: snap.vesselClassId,
       hull: `${snap.hullWidth}x${snap.hullHeight}x${snap.deckCount}`,
       cap: `${snap.capacity}/${snap.maxCapacity}`,
@@ -415,6 +417,30 @@ export class SimHud {
       if (guestFill.className !== cls) guestFill.className = cls;
     }
     this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
+
+    const demand = snap.phase === 'sailing' ? snap.passengers : snap.capacity;
+    const staffing = Object.values(snap.roomStaffing);
+    const requiredStaff = Math.ceil(staffing.reduce((sum, room) => sum + room.requiredStaffCount, 0));
+    const coveringStaff = Math.min(
+      requiredStaff,
+      Math.floor(staffing.reduce((sum, room) => sum + room.coveringStaffCount, 0))
+    );
+    this.setTextCached('ops-passengers', `${snap.passengers} aboard / ${snap.capacity} berths`);
+    this.setTextCached('ops-restrooms', `${snap.serviceCapacity.utility} / ${demand} required`);
+    this.setTextCached('ops-food', `${snap.serviceCapacity.food} / ${demand} required`);
+    this.setTextCached('ops-fun', `${snap.serviceCapacity.fun} / ${demand} required`);
+    this.setTextCached('ops-crew', `${coveringStaff} / ${requiredStaff} required`);
+    const setReadiness = (id: string, supplied: number, needed: number) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const state = needed <= 0 || supplied >= needed ? 'ready' : supplied <= 0 ? 'critical' : 'short';
+      el.classList.remove('ready', 'short', 'critical');
+      el.classList.add(state);
+    };
+    setReadiness('ops-restrooms-card', snap.serviceCapacity.utility, demand);
+    setReadiness('ops-food-card', snap.serviceCapacity.food, demand);
+    setReadiness('ops-fun-card', snap.serviceCapacity.fun, demand);
+    setReadiness('ops-crew-card', coveringStaff, requiredStaff);
     const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
     this.setTextCached(
       'top-route-pill',
@@ -580,8 +606,8 @@ export class SimHud {
             : def.staffCapacity > 0
               ? STAFF_BUNK_RULE_LABEL
               : def.countMode === 'per_room'
-                ? `+${def.capacity} pax/room`
-                : `${def.servePerCell} pax/cell`;
+                  ? `+${def.capacity} passengers/room`
+                  : `${def.servePerCell} passengers/cell`;
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-text',
@@ -794,7 +820,7 @@ export class SimHud {
           ${
             hasCabins
               ? `<div class="pl-mini-grid">
-                  <span>Est. Guests</span><strong>${pl.estPassengers} pax</strong>
+                  <span>Est. Passengers</span><strong>${pl.estPassengers}</strong>
                   <span>Est. Revenue</span><strong class="pos">+$${pl.estGrossRevenue.toLocaleString()}</strong>
                   <span>Est. Expenses</span><strong class="neg">-$${pl.estTotalExpenses.toLocaleString()}</strong>
                 </div>`
@@ -1072,10 +1098,10 @@ export class SimHud {
       bunks > 0
         ? `${room.cells.length} cell(s) · +${bunks} crew bunk${bunks === 1 ? '' : 's'} (${STAFF_BUNK_RULE_LABEL})`
         : def.countMode === 'per_room'
-          ? `${room.cells.length} cell(s) · Fixed +${def.capacity} pax/room`
+          ? `${room.cells.length} cell(s) · Fixed +${def.capacity} passengers/room`
           : stInfo
-            ? `${room.cells.length} cell(s) · Handles ${stInfo.effectiveCapacity}/${stInfo.rawCapacity} pax (${Math.round(stInfo.multiplier * 100)}%)`
-            : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} pax`;
+            ? `${room.cells.length} cell(s) · Handles ${stInfo.effectiveCapacity}/${stInfo.rawCapacity} passengers (${Math.round(stInfo.multiplier * 100)}%)`
+            : `${room.cells.length} cell(s) · Serves ${room.cells.length * def.servePerCell} passengers`;
 
     const sizeFit = getCabinSizeFit(room);
     const sizeFitHtml =
@@ -1094,29 +1120,23 @@ export class SimHud {
 
     // In-place Zone Upgrade section (tied cleanly to SimTower Progression Tier!)
     let upgradeHtml = '';
-    if (def.upgradesTo && def.upgradeCost) {
-      const nextDef = ROOM_CATALOG[def.upgradesTo];
-      const reqTier = nextDef.requiredTier ?? 1;
-      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
-      const unlocked = snap.progressionTier >= reqTier;
+    const upgradeChoices = def.upgradeOptions ?? (def.upgradesTo ? [def.upgradesTo] : []);
+    if (upgradeChoices.length > 0) {
       const inDrydock = snap.phase === 'drydock';
-      const canUpgrade = inDrydock && unlocked && snap.funds >= def.upgradeCost;
-      if (!unlocked) {
-        upgradeHtml = `
-          <div class="card locked" style="padding:6px 8px;">
-            <div class="card-head">
-              <strong>⬆ Next: ${nextDef.name}</strong>
-              <span class="pill locked-pill">Tier ${reqTier}</span>
-            </div>
-            <div class="card-sub">Auto-unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong></div>
-            <button type="button" class="rail-btn-sm" id="insp-open-unlocks">View ⭐ Tier Roadmap</button>
-          </div>`;
-      } else {
-        upgradeHtml = `
-          <button type="button" class="primary-btn" id="insp-upgrade-zone" ${!canUpgrade ? 'disabled' : ''}>
-            ${!inDrydock ? `Upgrade in Drydock → ${nextDef.shortLabel}` : `⬆ Upgrade → ${nextDef.name} ($${def.upgradeCost})`}
-          </button>`;
-      }
+      upgradeHtml = `<div class="upgrade-choice"><div class="assign-label">Choose this room's next specialty:</div>${upgradeChoices.map((targetId) => {
+        const nextDef = ROOM_CATALOG[targetId];
+        const reqTier = nextDef.requiredTier ?? 1;
+        const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+        const unlocked = snap.progressionTier >= reqTier;
+        const cost = def.upgradeCosts?.[targetId] ?? def.upgradeCost ?? 0;
+        const canUpgrade = inDrydock && unlocked && snap.funds >= cost;
+        const label = !unlocked
+          ? `${nextDef.shortLabel} · ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}`
+          : !inDrydock
+            ? `${nextDef.shortLabel} · upgrade in Drydock`
+            : `⬆ ${nextDef.name} · $${cost.toLocaleString()}`;
+        return `<button type="button" class="primary-btn" data-upgrade-zone="${targetId}" ${!canUpgrade ? 'disabled' : ''}>${label}</button>`;
+      }).join('')}</div>`;
     } else if (def.upgradeOnly) {
       upgradeHtml = `<div class="pill ok-pill" style="align-self:flex-start;">★ Max Tier Zone</div>`;
     }
@@ -1182,13 +1202,15 @@ export class SimHud {
       ${staffPicker}
     `;
 
-    el.querySelector('#insp-upgrade-zone')?.addEventListener('click', () => {
-      const res = this.sim.upgradeRoomZone(room.id);
-      if (!res.ok && res.message) this.showToast(res.message, 'err');
-      else {
-        this.showToast(`Room ${room.code} upgraded!`, 'ok');
-        soundFx.playUpgrade();
-      }
+    el.querySelectorAll<HTMLElement>('[data-upgrade-zone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sim.upgradeRoomZone(room.id, btn.dataset.upgradeZone as RoomTypeId);
+        if (!res.ok && res.message) this.showToast(res.message, 'err');
+        else {
+          this.showToast(`Room ${room.code} upgraded!`, 'ok');
+          soundFx.playUpgrade();
+        }
+      });
     });
     el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
       this.toggleTopMenu('shipyard');
@@ -1493,7 +1515,7 @@ export class SimHud {
               : def.staffCapacity > 0
                 ? STAFF_BUNK_RULE_LABEL
                 : def.countMode === 'per_room'
-                  ? `+${def.capacity} pax/room`
+                  ? `+${def.capacity} passengers/room`
                   : `Serves ${def.servePerCell}/cell (+$${def.costPerCell}/tile)`,
             def.spendPerGuest > 0 ? `$${def.spendPerGuest}/guest` : null,
           ].filter(Boolean).join(' · ');
@@ -1561,6 +1583,39 @@ export class SimHud {
         waiter: '🍽️',
         medic: '🩺',
       };
+
+      const staffingRows = snap.rooms
+        .map((room) => ({ room, staffing: snap.roomStaffing[room.id] }))
+        .filter(({ staffing }) => staffing?.requiredStaffCount > 0)
+        .sort((a, b) => {
+          const aShort = a.staffing.coveringStaffCount < a.staffing.requiredStaffCount ? 0 : 1;
+          const bShort = b.staffing.coveringStaffCount < b.staffing.requiredStaffCount ? 0 : 1;
+          return aShort - bShort || a.room.code.localeCompare(b.room.code);
+        })
+        .map(({ room, staffing }) => {
+          const role = staffing.primaryRole;
+          const supplied = Math.floor(staffing.coveringStaffCount);
+          const required = Math.ceil(staffing.requiredStaffCount);
+          const ready = supplied >= required;
+          const assigned = snap.staff
+            .filter((member) => isStaffAssignedToRoom(member, room.id))
+            .map((member) => member.name)
+            .join(', ');
+          return `<div class="staffing-row ${ready ? 'ready' : 'short'}">
+            <strong>${room.code} · ${ROOM_CATALOG[room.typeId].shortLabel}</strong>
+            <span>${supplied}/${required} ${role ? STAFF_ROLE_INFO[role].label : 'crew'}</span>
+            <em>${assigned || (snap.smartManagerEnabled ? 'Auto-dispatch' : 'Needs assignment')}</em>
+          </div>`;
+        })
+        .join('');
+
+      const staffingGuide = `
+        <div class="card staffing-plan">
+          <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
+          <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
+          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
+          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No staffed rooms built yet. Tier 1 Slot Floors still run unattended.</div>'}</div>
+        </div>`;
 
       const positionCards = roles
         .map((role) => {
@@ -1682,6 +1737,7 @@ export class SimHud {
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
         ${smBanner}
+        ${staffingGuide}
         <div class="sub-section-title">Crew Positions</div>
         <div class="pos-grid">${positionCards}</div>`;
     }
