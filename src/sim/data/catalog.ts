@@ -589,6 +589,32 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     description: 'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos.',
     chaosHint: 'Unlocks arrest/banish choices for PUAs, Pirates & Card Counters.',
   },
+  hallway: {
+    id: 'hallway',
+    name: 'Hallway',
+    shortLabel: 'HALL',
+    category: 'hallway',
+    cost: 0,
+    costPerCell: 0,
+    upkeepPerLeg: 0,
+    color: 0x7d8a99,
+    accentColor: 0xc3d0dd,
+    countMode: 'per_cell',
+    capacity: 0,
+    staffCapacity: 0,
+    servePerCell: 0,
+    minCells: 1,
+    hungerRelief: 0,
+    boredomRelief: 0,
+    healthRelief: 0,
+    happinessBonus: 0,
+    spendPerGuest: 0,
+    messRate: 0,
+    requiredTier: 1,
+    description:
+      'Free walkway zone. Paint visible corridors so passengers and crew have a clear route between rooms and the Gangway/Stairs.',
+    chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
+  },
 };
 
 export const ROOM_ORDER: RoomTypeId[] = [
@@ -607,6 +633,7 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'deluxe_cabin',
   'theater',
   'brig',
+  'hallway',
 ];
 
 export const TECH_CATALOG: TechDef[] = [

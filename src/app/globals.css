@@ -343,6 +343,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   backdrop-filter: blur(10px);
   z-index: 11;
   max-width: calc(100vw - 20px);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .dock-group {
@@ -955,6 +957,24 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 .active-tool-pill.visible { display: inline-flex; }
+
+.active-tool-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(255, 82, 82, 0.22);
+  color: #ffe1e1;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.active-tool-cancel:hover {
+  background: rgba(255, 82, 82, 0.42);
+  border-color: #ff8a80;
+}
 
 .live-ticker {
   position: fixed;

@@ -1,6 +1,6 @@
 export type VoyagePhase = 'drydock' | 'sailing' | 'docked';
 
-export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops';
+export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops' | 'hallway';
 
 /**
  * How a room zone scales with its footprint:
@@ -24,7 +24,8 @@ export type RoomTypeId =
   | 'deluxe_cabin'
   | 'pool'
   | 'theater'
-  | 'brig';
+  | 'brig'
+  | 'hallway';
 
 export type StaffRole =
   | 'janitor'

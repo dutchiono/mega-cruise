@@ -221,7 +221,12 @@ export function MegaCruiseApp() {
       <div id="hud-toast" className="toast" />
 
       {/* ACTIVE TOOL PILL */}
-      <div id="active-tool-pill" className="active-tool-pill" />
+      <div id="active-tool-pill" className="active-tool-pill">
+        <span id="active-tool-text" />
+        <button type="button" id="active-tool-cancel" className="active-tool-cancel" style={{ display: 'none' }} title="Cancel (Esc)">
+          ✕ Cancel
+        </button>
+      </div>
 
       {/* BOTTOM POP-UP SUBMENU */}
       <div id="bottom-drawer" className="floating-drawer bottom-drawer" aria-hidden="true" />
@@ -241,15 +246,19 @@ export function MegaCruiseApp() {
             <span className="dock-ico">🚪</span>
             <span className="dock-lbl">Doors</span>
           </button>
+          <button type="button" className="dock-btn" id="dock-tool-hallway" title="Hallway Zone — paint free walkways so guests and crew can route between rooms">
+            <span className="dock-ico">🚶</span>
+            <span className="dock-lbl">Hall</span>
+          </button>
           <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
             <span className="dock-ico">🗑</span>
             <span className="dock-lbl">Clear</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-copy" title="Copy the selected room + its walls/doors (Ctrl+C)">
+          <button type="button" className="dock-btn" id="dock-tool-copy" title="Copy zones — drag a box to grab whole zones + walls/doors (Ctrl+C)">
             <span className="dock-ico">📋</span>
             <span className="dock-lbl">Copy</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied room at the hovered tile (Ctrl+V)">
+          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied zones at the hovered tile (Ctrl+V)">
             <span className="dock-ico">📥</span>
             <span className="dock-lbl">Paste</span>
           </button>

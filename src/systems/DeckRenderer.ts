@@ -428,9 +428,13 @@ export class DeckRenderer {
         if (mode === 'flow') {
           const room = roomAtCell.get(`${x},${y}`);
           if (room) {
+            const isHallwayZone = ROOM_CATALOG[room.typeId].category === 'hallway';
             const disc = disconnectedRoomIds.has(room.id);
             const st = roomStaffing[room.id];
-            if (disc) {
+            if (isHallwayZone) {
+              color = 0x38bdf8;
+              alpha = 0.36;
+            } else if (disc) {
               color = 0xff3d5a;
               alpha = 0.62;
             } else if (st?.status === 'closed') {

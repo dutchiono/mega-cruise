@@ -36,7 +36,7 @@ import {
 } from '@/sim/types';
 import { soundFx } from '@/systems/SoundFx';
 
-export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish';
+export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
 type BottomMenuId =
   | 'cabins'
@@ -67,8 +67,8 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
-    sub: 'Keep plumbing, medical bays, and security scaled up as passenger count grows.',
-    ids: ['toilet', 'medbay', 'brig'],
+    sub: 'Keep plumbing, medical bays, and security scaled up as passenger count grows. Hallways are free walkway zones — paint them so guests and crew can find a route.',
+    ids: ['toilet', 'medbay', 'brig', 'hallway'],
   },
 };
 
@@ -87,6 +87,7 @@ export interface HudBridge {
   /** Human-readable clipboard contents, or null when nothing is copied. */
   getClipboardInfo: () => string | null;
   onCopyRoom: () => void;
+  onCancelCopy: () => void;
   onPasteRoom: () => void;
 }
 
@@ -217,8 +218,22 @@ export class SimHud {
       this.forceRefresh();
     }, { signal });
 
+    document.getElementById('dock-tool-hallway')?.addEventListener('click', () => {
+      this.toolMode = 'build';
+      this.selectedBuildRoom = 'hallway';
+      this.openTopMenu = null;
+      this.openBottomMenu = null;
+      this.bridge.onSelectTool('build', 'hallway');
+      this.forceRefresh();
+    }, { signal });
+
     document.getElementById('dock-tool-copy')?.addEventListener('click', () => {
       this.bridge.onCopyRoom();
+      this.forceRefresh();
+    }, { signal });
+
+    document.getElementById('active-tool-cancel')?.addEventListener('click', () => {
+      this.bridge.onCancelCopy();
       this.forceRefresh();
     }, { signal });
 
@@ -506,6 +521,9 @@ export class SimHud {
     document.getElementById('dock-tool-select')?.classList.toggle('active', this.toolMode === 'select');
     document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
     document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
+    document
+      .getElementById('dock-tool-hallway')
+      ?.classList.toggle('active', this.toolMode === 'build' && this.selectedBuildRoom === 'hallway');
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
     if (demBtn) {
       demBtn.classList.toggle('active', this.toolMode === 'demolish');
@@ -515,14 +533,15 @@ export class SimHud {
     const clipInfo = this.bridge.getClipboardInfo();
     const copyBtn = document.getElementById('dock-tool-copy') as HTMLButtonElement | null;
     if (copyBtn) {
-      copyBtn.title = 'Copy the selected room + its walls/doors (Ctrl+C)';
+      copyBtn.classList.toggle('active', this.toolMode === 'copy');
+      copyBtn.title = 'Copy zones — drag a box to grab whole zones + walls/doors (Ctrl+C)';
     }
     const pasteBtn = document.getElementById('dock-tool-paste') as HTMLButtonElement | null;
     if (pasteBtn) {
       pasteBtn.disabled = !clipInfo;
       pasteBtn.title = clipInfo
         ? `Paste ${clipInfo} at the hovered tile (Ctrl+V)`
-        : 'Paste — copy a room first (Ctrl+C)';
+        : 'Paste — copy a zone first (Ctrl+C)';
     }
 
     document.querySelectorAll<HTMLElement>('[data-bottom-menu]').forEach((btn) => {
@@ -551,34 +570,46 @@ export class SimHud {
 
     // Active tool floating indicator pill (shows when actively zoning, placing walls, or clearing)
     const pill = document.getElementById('active-tool-pill');
+    const cancelBtn = document.getElementById('active-tool-cancel') as HTMLButtonElement | null;
     if (pill) {
       if (this.toolMode === 'build') {
         const def = ROOM_CATALOG[this.selectedBuildRoom];
         const rule =
-          def.staffCapacity > 0
-            ? STAFF_BUNK_RULE_LABEL
-            : def.countMode === 'per_room'
-              ? `+${def.capacity} pax/room`
-              : `${def.servePerCell} pax/cell`;
+          def.id === 'hallway'
+            ? 'free walkway · keeps rooms connected'
+            : def.staffCapacity > 0
+              ? STAFF_BUNK_RULE_LABEL
+              : def.countMode === 'per_room'
+                ? `+${def.capacity} pax/room`
+                : `${def.servePerCell} pax/cell`;
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
-          'active-tool-pill',
-          `Zoning: ${def.name} ($${def.cost} · ${rule}) — click or drag rectangle · drag from inside a zone to extend it · Esc to finish`
+          'active-tool-text',
+          `Zoning: ${def.name} (${def.cost > 0 ? `$${def.cost} · ` : ''}${rule}) — click or drag rectangle · drag from inside a zone to extend it · Esc to finish`
+        );
+      } else if (this.toolMode === 'copy') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached(
+          'active-tool-text',
+          'Copy — drag a box to grab whole zones + walls/doors · click a zone to grab it · Esc cancels'
         );
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
+        this.setTextCached('active-tool-text', 'Wall Tool — click start & end for straight wall · Shift+click wall (or use Clear) to delete');
       } else if (this.toolMode === 'door') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
-          'active-tool-pill',
+          'active-tool-text',
           'Doors — click an edge to place a cabin door · rooms stay separate · crew can walk through · Clear removes doors'
         );
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-pill', 'Clear Tool — drag to clear walls, doors, and whole rooms · Esc to finish');
+        this.setTextCached('active-tool-text', 'Clear Tool — drag to clear walls, doors, and whole rooms · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
+      }
+      if (cancelBtn) {
+        cancelBtn.style.display = this.toolMode === 'copy' ? 'inline-flex' : 'none';
       }
     }
   }
@@ -1457,11 +1488,13 @@ export class SimHud {
           }
 
           const statLine = [
-            def.staffCapacity > 0
-              ? STAFF_BUNK_RULE_LABEL
-              : def.countMode === 'per_room'
-                ? `+${def.capacity} pax/room`
-                : `Serves ${def.servePerCell}/cell (+$${def.costPerCell}/tile)`,
+            typeId === 'hallway'
+              ? 'Free walkway · keeps rooms connected'
+              : def.staffCapacity > 0
+                ? STAFF_BUNK_RULE_LABEL
+                : def.countMode === 'per_room'
+                  ? `+${def.capacity} pax/room`
+                  : `Serves ${def.servePerCell}/cell (+$${def.costPerCell}/tile)`,
             def.spendPerGuest > 0 ? `$${def.spendPerGuest}/guest` : null,
           ].filter(Boolean).join(' · ');
 
@@ -1471,9 +1504,9 @@ export class SimHud {
               <div class="card-head">
                 <span class="swatch" style="background:#${def.color.toString(16).padStart(6, '0')}"></span>
                 <strong>${def.name}</strong>
-                <span class="price">$${def.cost}</span>
+                <span class="price">${def.cost > 0 ? `$${def.cost}` : 'FREE'}</span>
               </div>
-              <div class="card-meta">${statLine} · -$${def.upkeepPerLeg}/leg</div>
+              <div class="card-meta">${statLine}${def.upkeepPerLeg > 0 ? ` · -$${def.upkeepPerLeg}/leg` : ''}</div>
               <div class="card-sub">${def.description}</div>
             </button>`;
         })
