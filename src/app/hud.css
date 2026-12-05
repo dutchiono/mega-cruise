@@ -75,7 +75,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 #topbar.underway { gap: 12px; }
 .underway .pax-pill { display: none; }
 
-.left-rail, .minimap-panel, .voyage-tracker, #bottom-dock, .live-ticker, .floating-drawer {
+.left-rail, .minimap-panel, #operations-hud, .voyage-tracker, #bottom-dock, .live-ticker, .floating-drawer {
   background: linear-gradient(130deg, #062638 0, #00111b 12%, #000c14 65%, #001e2b);
   border: 1px solid #62cfea;
   box-shadow: var(--frame-shadow);
@@ -114,12 +114,15 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .ach-dot.earned { border-color: #00e38b; box-shadow: inset 0 0 6px #007d50, 0 0 4px #007d50; }
 .rail-expand-fab { top: var(--hud-top); left: 7px; }
 
-.voyage-tracker { top: var(--hud-top); width: 529px; min-width: 0; height: 59px; padding: 7px 20px 12px; border-radius: 15px; }
-.vt-head { margin-bottom: 10px; font-size: 18px; line-height: 20px; color: #fff; gap: 8px; }
+#operations-hud { top: var(--hud-top); max-width: calc(100vw - var(--rail-width) - var(--map-width) - 46px); overflow-x: auto; scrollbar-width: thin; }
+.ops-metric { flex: 0 0 auto; }
+.voyage-tracker { top: calc(var(--hud-top) + 64px); width: 529px; min-width: 0; height: auto; padding: 7px 20px 12px; border-radius: 15px; }
+.vt-head { margin-bottom: 6px; font-size: 14px; line-height: 20px; color: #fff; gap: 8px; }
 .vt-status { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
 .vt-status .hud-icon { width: 20px; height: 20px; }
 .vt-status #vt-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vt-dest { color: #f1f4fa; font-size: 14px; font-weight: 400; }
+.vt-dest { color: #f1f4fa; font-size: 12px; font-weight: 400; }
+.vt-map-wrap { border-color: #165d7a; }
 .vt-lane { height: 7px; border-color: #165d7a; background: #001824; box-shadow: 0 0 4px #003e61; }
 .vt-intl-zone { left: 23%; width: 60%; border: 0; background: linear-gradient(#f62bff, #c700dd); box-shadow: 0 0 4px #d200ed; }
 .vt-port-dot { width: 12px; height: 12px; background: #00efff; box-shadow: 0 0 3px #00f1ff; }
@@ -167,7 +170,17 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .settings-options { display: grid; gap: 12px; font-size: 14px; margin-bottom: 16px; }
 .settings-options button { min-width: 70px; }
 .bottom-drawer { bottom: 84px; }
-.active-tool-pill { top: calc(var(--hud-top) + 68px); }
+.active-tool-pill { top: calc(var(--hud-top) + 184px); }
+
+@media (max-width: 1699px) {
+  #topbar.underway { grid-template-columns: minmax(0, 1fr) auto; }
+  #topbar.underway .needs-cluster { display: none; }
+}
+
+@media (max-width: 1499px) {
+  #topbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .needs-cluster { display: none; }
+}
 
 @media (max-width: 1439px) {
   :root { --rail-width: 242px; --map-width: 248px; }
@@ -185,7 +198,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   #btn-sail { font-size: 13px; padding-inline: 9px; }
   #btn-flip-view { width: 85px; font-size: 12px; }
   .voyage-tracker { width: min(529px, calc(100vw - 530px)); }
-  .vt-head { font-size: 16px; }
+  .vt-head { font-size: 13px; }
   .vt-dest { font-size: 12px; }
   .rail-title { font-size: 12px; }
   .rail-block .card-sub { font-size: 13px; line-height: 16px; }
@@ -204,7 +217,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .brand { width: 150px; }
   .top-menu-btn { padding-inline: 8px; }
   .voyage-tracker { width: calc(100vw - 490px); padding-inline: 15px; }
-  .vt-head { font-size: 14px; }
+  .vt-head { font-size: 12px; }
   .vt-dest { font-size: 11px; }
   .vt-status { gap: 4px; }
   .rail-block { padding-inline: 7px; }
@@ -254,10 +267,11 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .top-menu-btn.cash-tint { font-size: 12px; padding-inline: 6px; }
   #top-btn-voyage { margin-left: auto; }
   .voyage-cluster { gap: 5px; }
-  .voyage-tracker { width: calc(100vw - 16px); height: 57px; }
+  #operations-hud { max-width: calc(100vw - 16px); }
+  .voyage-tracker { width: calc(100vw - 16px); }
   .vt-head { flex-wrap: nowrap; font-size: 13px; }
   .vt-dest { font-size: 11px; margin-left: 0; }
-  .left-rail, .minimap-panel, .rail-expand-fab { top: calc(var(--hud-top) + 66px); }
+  .left-rail, .minimap-panel, .rail-expand-fab { top: calc(var(--hud-top) + 184px); }
   .left-rail { left: 5px; bottom: 78px; }
   .rail-head { padding-inline: 8px; font-size: 11px; }
   .left-rail-body { padding: 6px; }
@@ -273,7 +287,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .minimap-head { font-size: 10px; }
   .minimap-hint { min-width: 20px; }
   .mm-legend { font-size: 8px; }
-  .room-inspector { --inspector-top: calc(var(--hud-top) + 315px); width: 180px; }
+  .room-inspector { --inspector-top: calc(var(--hud-top) + 433px); width: 180px; }
   #bottom-dock { left: 50%; padding-inline: 6px; gap: 3px; width: calc(100vw - 12px); max-width: none; justify-content: space-between; }
   .dock-btn { width: 32px; min-width: 32px; padding: 1px; }
   .dock-btn .hud-icon { width: 20px; height: 20px; }

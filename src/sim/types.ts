@@ -1,6 +1,6 @@
 export type VoyagePhase = 'drydock' | 'sailing' | 'docked';
 
-export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops';
+export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops' | 'hallway';
 
 /**
  * How a room zone scales with its footprint:
@@ -24,7 +24,8 @@ export type RoomTypeId =
   | 'deluxe_cabin'
   | 'pool'
   | 'theater'
-  | 'brig';
+  | 'brig'
+  | 'hallway';
 
 export type StaffRole =
   | 'janitor'
@@ -242,8 +243,12 @@ export interface RoomDef {
   requiredTech?: TechId;
   /** Optional next tier this dragged zone can be upgraded into in-place! */
   upgradesTo?: RoomTypeId;
+  /** Branching upgrade choices; when present, the player chooses one path. */
+  upgradeOptions?: RoomTypeId[];
   /** Flat upgrade fee to evolve this existing zone to the next tier in-place. */
   upgradeCost?: number;
+  /** Per-choice fee for branching upgrades. Falls back to `upgradeCost`. */
+  upgradeCosts?: Partial<Record<RoomTypeId, number>>;
   /** True when this tier is obtained by upgrading an existing zone rather than placed fresh. */
   upgradeOnly?: boolean;
   /** Preferred staff role that boosts or services this room. */
@@ -514,6 +519,8 @@ export interface SimSnapshot {
   canHotSwapFlags: boolean;
   maritimeHeat: number; // 0..100
   speed: 0 | 1 | 2;
+  /** Current paid cleaner shift burn while moored; pause stops it. */
+  drydockLaborCostPerMinute: number;
   rooms: RoomInstance[];
   staff: StaffMember[];
   unlockedTech: TechId[];

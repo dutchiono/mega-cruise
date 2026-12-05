@@ -137,9 +137,17 @@ export function MegaCruiseApp() {
               <div id="stat-health-fill" className="need-fill good" style={{ width: '88%' }} />
             </div>
           </div>
-          <span className="phase-pill pax-pill" title="Passenger Berths & Ship Reputation">
-            <span id="top-passengers">0/24 pax</span>
-            <span id="top-rep" className="muted-sep">1★</span>
+          <div className="need-chip guest-chip" title="Guests aboard / Passenger berths">
+            <div className="need-head">
+              <span>Guests</span>
+              <span id="top-passengers">0/24</span>
+            </div>
+            <div className="need-bar">
+              <div id="stat-guests-fill" className="need-fill good" style={{ width: '0%' }} />
+            </div>
+          </div>
+          <span className="phase-pill pax-pill" id="top-rep" title="Ship Reputation">
+            1★
           </span>
         </div>
 
@@ -164,17 +172,39 @@ export function MegaCruiseApp() {
         </div>
       </header>
 
+      {/* ALWAYS-VISIBLE MANAGEMENT READOUT: provided capacity versus what this ship needs. */}
+      <section id="operations-hud" aria-label="Ship readiness">
+        <div className="ops-metric primary" title="Passengers aboard / available berths">
+          <span>Passengers</span><strong id="ops-passengers">0 / 0</strong>
+        </div>
+        <div className="ops-metric" id="ops-restrooms-card" title="Restroom service provided / required">
+          <span>Restrooms</span><strong id="ops-restrooms">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-food-card" title="Food service provided / required">
+          <span>Food service</span><strong id="ops-food">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment provided / required">
+          <span>Entertainment</span><strong id="ops-fun">0 / 0 required</strong>
+        </div>
+        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management">
+          <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
+        </button>
+      </section>
+
       {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
       <div id="voyage-tracker" className="voyage-tracker">
         <div className="vt-head">
           <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
           <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
         </div>
-        <div className="vt-lane">
-          <div className="vt-intl-zone" title="International Waters (12nm+): Offshore Casino Bonus & Pirates" />
-          <div className="vt-port-dot start" title="Pier 9 Drydock" />
-          <div className="vt-port-dot end" title="Destination Port" />
-          <div id="vt-ship-marker" className="vt-ship-marker" style={{ left: '2%' }}><HudIcon name="ship" /></div>
+        <div className="vt-map-wrap">
+          <svg
+            id="vt-map"
+            className="vt-map"
+            viewBox="0 0 100 20"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          />
         </div>
       </div>
 
@@ -219,7 +249,12 @@ export function MegaCruiseApp() {
       <div id="hud-toast" className="toast" />
 
       {/* ACTIVE TOOL PILL */}
-      <div id="active-tool-pill" className="active-tool-pill" />
+      <div id="active-tool-pill" className="active-tool-pill">
+        <span id="active-tool-text" />
+        <button type="button" id="active-tool-cancel" className="active-tool-cancel" style={{ display: 'none' }} title="Cancel (Esc)">
+          ✕ Cancel
+        </button>
+      </div>
 
       {/* BOTTOM POP-UP SUBMENU */}
       <div id="bottom-drawer" className="floating-drawer bottom-drawer" aria-hidden="true" />
@@ -241,9 +276,21 @@ export function MegaCruiseApp() {
             <HudIcon name="door" />
             <span className="dock-lbl">Doors</span>
           </button>
+          <button type="button" className="dock-btn" id="dock-tool-hallway" title="Hallway Zone — paint free walkways so guests and crew can route between rooms">
+            <span className="dock-ico">🚶</span>
+            <span className="dock-lbl">Hall</span>
+          </button>
           <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
             <HudIcon name="clear" />
             <span className="dock-lbl">Clear</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-copy" title="Copy zones — drag a box to grab whole zones + walls/doors (Ctrl+C)">
+            <span className="dock-ico">📋</span>
+            <span className="dock-lbl">Copy</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied zones at the hovered tile (Ctrl+V)">
+            <span className="dock-ico">📥</span>
+            <span className="dock-lbl">Paste</span>
           </button>
         </div>
 
@@ -285,6 +332,12 @@ export function MegaCruiseApp() {
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}
       <div id="modal-overlay" className="modal-overlay" />
+
+      <div className="mobile-rotate-card" role="status">
+        <div className="mobile-rotate-icon" aria-hidden="true">↻</div>
+        <strong>Turn your phone sideways</strong>
+        <span>Mega Cruise plays in landscape so the ship and controls have room.</span>
+      </div>
     </>
   );
 }

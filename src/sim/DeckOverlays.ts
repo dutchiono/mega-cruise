@@ -180,7 +180,7 @@ export function computeDeckOverlayData(
       def.category === 'cabin' && hasOceanView ? 25 + Math.min(20, z * 10) : 0;
     // Noisy cabins (exposed to >= 44 dB from nearby Casino/Theater/Pool) take comfort penalty!
     const isNoisy = def.category === 'cabin' && avgNoise >= 44;
-    const isSmelly = def.category !== 'utility' && avgHygiene < 68;
+    const isSmelly = def.category !== 'utility' && def.category !== 'hallway' && avgHygiene < 68;
 
     roomEnv[r.id] = {
       roomId: r.id,
