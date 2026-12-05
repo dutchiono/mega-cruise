@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="cyan" x2="0" y2="1"><stop stop-color="#a7ffff"/><stop offset=".5" stop-color="#00eaff"/><stop offset="1" stop-color="#008ac4"/></linearGradient>
+    <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#ffffb4"/><stop offset=".48" stop-color="#ffdf26"/><stop offset="1" stop-color="#e49a00"/></linearGradient>
+    <linearGradient id="pink" x2="0" y2="1"><stop stop-color="#fff2ff"/><stop offset=".45" stop-color="#ff73ef"/><stop offset="1" stop-color="#bc00cd"/></linearGradient>
+    <linearGradient id="silver" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#9aabb7"/></linearGradient>
+  </defs>
+  <symbol id="trophy" viewBox="0 0 24 24"><path d="M8 3h8v5c0 5-2 7-4 7s-4-2-4-7Z" fill="url(#gold)"/><path d="M6 4H3c0 7 3 9 6 9m9-9h3c0 7-3 9-6 9M12 15v5m-4 1h8" stroke="#ffdc3a" stroke-width="2"/><path d="m4 16 2 2m14-2-2 2" stroke="#ffdc3a" stroke-width="1.5"/></symbol>
+  <symbol id="crew" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4.2" fill="url(#gold)"/><path d="M4 21v-4c0-4 4-6 8-6s8 2 8 6v4Z" fill="url(#gold)"/></symbol>
+  <symbol id="port" viewBox="0 0 24 24"><path d="m2 8 10-4 10 4-10 4Z" fill="#ecf7ff"/><path d="M3 12h18M5 12v7m5-7v7m5-7v7m5-7v7" stroke="#e1eef7" stroke-width="2"/></symbol>
+  <symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V3h9c7 0 7 10 0 10H9" stroke="#ff183a" stroke-width="3.4"/></symbol>
+  <symbol id="sail" viewBox="0 0 24 24"><path d="M12 2v16H2Z" fill="#e7ffff"/><path d="m14 5 8 13h-8Z" fill="url(#cyan)"/><path d="M2 20h20l-4 3H6Z" fill="#88e7f4"/></symbol>
+  <symbol id="flip" viewBox="0 0 24 24"><path d="M2 7h19m-19 0 4-4M2 7l4 4m16 6H3m19 0-4-4m4 4-4 4M12 3v5m0 8v5" stroke="url(#silver)" stroke-width="1.8"/></symbol>
+  <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z" fill="url(#silver)"/><path d="M16 7c3 3 3 7 0 10m3-13c5 5 5 11 0 16" stroke="#ecf7ff" stroke-width="1.7"/></symbol>
+  <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z" fill="url(#silver)"/><path d="m16 9 6 6m0-6-6 6" stroke="#ff697c" stroke-width="2"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><rect x="8" y="3" width="12" height="12" rx="2" stroke="#e5f4ff" stroke-width="2.5"/><path d="M14 11v10H3V10h5m6 7H8m0 0 3-3m-3 3 3 3" stroke="#e5f4ff" stroke-width="2"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="m10 1 4 0 .7 3 2 .8 2.6-1.6 2.8 2.8-1.7 2.6.8 2 3 .6v4l-3 .7-.8 2 1.6 2.6-2.8 2.8-2.6-1.7-2 .8-.6 3h-4l-.7-3-2-.8-2.6 1.6-2.8-2.8 1.7-2.6-.8-2-3-.6v-4l3-.7.8-2L1.1 6 3.9 3.2l2.6 1.7 2-.8Z" transform="translate(1 0) scale(.9)" fill="url(#silver)"/><circle cx="12" cy="12" r="4" fill="#00131d"/></symbol>
+  <symbol id="anchor" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2" stroke="#00efff" stroke-width="2"/><path d="M12 6v16M8 9h8M3 15c0 9 18 9 18 0m-18 0-2 3m2-3 3 2m15-2 2 3m-2-3-3 2" stroke="#00e7f9" stroke-width="2.2"/></symbol>
+  <symbol id="ship" viewBox="0 0 24 24"><path d="M4 10h16v7H4Z" fill="#f5faff"/><path d="M7 6h11v4H7Z" fill="#d5f7ff"/><path d="M9 3h2v4H9Z" fill="#fc53dc"/><path d="M1 15h22l-4 7H5Z" fill="#ff3974"/><path d="M2 18h19M2 23h20" stroke="#25f3fa" stroke-width="1.8"/><path d="M7 12h2m3 0h2m3 0h2" stroke="#0da2ba" stroke-width="1.6"/></symbol>
+  <symbol id="select" viewBox="0 0 24 24"><path d="m5 2 15 11-7 1 4 7-3 2-4-8-5 6Z" fill="url(#cyan)"/></symbol>
+  <symbol id="wall" viewBox="0 0 24 24"><path d="M1 3h22v19H1Z" fill="#ff5925" stroke="#ef8f45"/><path d="M1 9h22M1 16h22M8 3v6m8-6v6M5 9v7m10-7v7M9 16v6m10-6v6" stroke="#ffedb9" stroke-width="1.5"/><path d="M2 4h5m3 0h5m3 0h4" stroke="#ffae60"/></symbol>
+  <symbol id="door" viewBox="0 0 24 24"><path d="M4 2h16v21H4Z" fill="#a68143"/><path d="M6 3h12v19H6Z" fill="url(#gold)"/><path d="M7 4h10v17H7Z" fill="#ffd87f" fill-opacity=".65"/><circle cx="15" cy="13" r="1.2" fill="#302106"/></symbol>
+  <symbol id="clear" viewBox="0 0 24 24"><path d="M5 7h14l-1 15H6Z" stroke="url(#silver)" stroke-width="2"/><path d="M2 5h20M9 2h6m-6 8v8m6-8v8" stroke="#e7f3fc" stroke-width="2"/></symbol>
+  <symbol id="cabins" viewBox="0 0 24 24"><path d="M2 20V5m20 15V8M2 17h20" stroke="#f5caff" stroke-width="2.5"/><path d="M3 11h16c2 0 3 2 3 4v2H3Z" fill="url(#pink)"/><path d="M4 7h5v4H4Z" fill="#fff2ff"/><path d="M11 7h6v4h-6Z" fill="#e6b8ef"/></symbol>
+  <symbol id="food" viewBox="0 0 24 24"><path d="M2 17C2 5 22 5 22 17Z" fill="url(#gold)"/><path d="M1 19h22M4 22h16M11 4h2" stroke="#ffe35d" stroke-width="2"/><path d="M6 13c1-3 3-4 6-4" stroke="#fff8cb" stroke-width="1.5"/></symbol>
+  <symbol id="fun" viewBox="0 0 24 24"><path d="M2 3h20L12 14Z" fill="url(#pink)" stroke="#ffccff"/><path d="M12 14v7m-5 1h10" stroke="#f5b2ff" stroke-width="1.7"/><path d="m5 6 7 6 7-6Z" fill="#de00bc"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z" fill="url(#cyan)" stroke="#baffff" stroke-width="1.2"/><ellipse cx="12" cy="12" rx="4" ry="6" fill="#fff"/><ellipse cx="12" cy="12" rx="2.5" ry="4.5" fill="#009abf"/><circle cx="13" cy="10" r="1.2" fill="#fff"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m3 6 9-4 9 4-9 5Z" fill="#e6ffff"/><path d="m3 7 9 5v9l-9-5Z" fill="#00bbd4"/><path d="m12 12 9-5v9l-9 5Z" fill="#93f3ff"/><path d="m3 12 9 5 9-5" stroke="#003649" stroke-width="1.5"/></symbol>
+  <symbol id="hygiene" viewBox="0 0 24 24"><path d="m5 4 12 2 3 11-9 4-7-8Z" stroke="#00bb6b" stroke-width="1.5"/><circle cx="6" cy="6" r="4" fill="#51ffb0"/><circle cx="17" cy="8" r="4" fill="#00e77e"/><circle cx="8" cy="16" r="5" fill="#00cf72"/><circle cx="19" cy="17" r="3" fill="#67fbb6"/></symbol>
+  <symbol id="flow" viewBox="0 0 24 24"><circle cx="13" cy="3" r="2.4" fill="#ffe829"/><path d="m9 10 3-4 3 4 4 2m-7-5-1 8-4 7m5-8 4 8M8 10l-3 5" stroke="#ffeb20" stroke-width="2.5"/></symbol>
+  <symbol id="wrench" viewBox="0 0 24 24"><path d="M8 3a6 6 0 0 0 6 8l7 7a2.5 2.5 0 0 1-4 4l-7-8a6 6 0 0 1-7-8l4 4 3-3-4-4Z" fill="url(#silver)"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 1 3 7 8 1-6 6 2 8-7-4-7 4 2-8-6-6 8-1Z" fill="url(#gold)"/></symbol>
+  <symbol id="gift" viewBox="0 0 24 24"><path d="M4 10h16v12H4Z" fill="url(#pink)"/><path d="M2 7h20v5H2Z" fill="#ff91f3"/><path d="M12 7v15m0-15C3 8 4-1 9 3l3 4c9 1 8-8 3-4Z" stroke="#fbd5ff" stroke-width="2"/></symbol>
+  <symbol id="log" viewBox="0 0 24 24"><path d="M4 2h16v20H4Z" fill="url(#gold)"/><path d="M7 3v18m3-14h7m-7 4h7m-7 4h5" stroke="#5e4800" stroke-width="1.7"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M3 3h18v14H10l-5 5v-5H3Z" fill="url(#silver)"/><path d="M7 7h10M7 11h8" stroke="#153346" stroke-width="1.6"/></symbol>
+</svg>

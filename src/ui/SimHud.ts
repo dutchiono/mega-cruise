@@ -35,9 +35,10 @@ import {
   VoyageSummary,
 } from '@/sim/types';
 import { soundFx } from '@/systems/SoundFx';
+import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
 export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish';
-type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones';
+type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 type BottomMenuId =
   | 'cabins'
   | 'food'
@@ -172,6 +173,8 @@ export class SimHud {
 
   private wireStaticControls(): void {
     const { signal } = this.abort;
+    const soundButton = document.getElementById('btn-mute');
+    if (soundButton) this.renderSoundButton(soundButton, soundFx.isMuted());
     document.getElementById('btn-flip-view')?.addEventListener('click', () => this.bridge.onFlipView(), { signal });
 
     // Top bar management menu buttons
@@ -180,6 +183,7 @@ export class SimHud {
     document.getElementById('top-btn-crew')?.addEventListener('click', () => this.toggleTopMenu('crew'), { signal });
     document.getElementById('top-btn-voyage')?.addEventListener('click', () => this.toggleTopMenu('voyage'), { signal });
     document.getElementById('top-btn-flags')?.addEventListener('click', () => this.toggleTopMenu('flags'), { signal });
+    document.getElementById('top-btn-settings')?.addEventListener('click', () => this.toggleTopMenu('settings'), { signal });
     // Bottom-right clickable Captain's Log ticker
     document.getElementById('live-ticker')?.addEventListener('click', () => this.toggleBottomMenu('log'), { signal });
 
@@ -253,7 +257,8 @@ export class SimHud {
       'click',
       (e) => {
         const muted = soundFx.toggleMute();
-        (e.currentTarget as HTMLElement).textContent = muted ? '🔇' : '🔊';
+        this.renderSoundButton(e.currentTarget as HTMLElement, muted);
+        if (this.openTopMenu === 'settings') this.forceRefresh();
       },
       { signal }
     );
@@ -293,6 +298,12 @@ export class SimHud {
     this.domTextCache.set(id, text);
     const el = document.getElementById(id);
     if (el) el.textContent = text;
+  }
+
+  private renderSoundButton(button: HTMLElement, muted: boolean): void {
+    button.innerHTML = hudIconMarkup(muted ? 'muted' : 'sound');
+    button.setAttribute('aria-pressed', String(muted));
+    button.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ship sound effects`);
   }
 
   private render(snap: SimSnapshot): void {
@@ -367,7 +378,8 @@ export class SimHud {
   }
 
   private renderTopBar(snap: SimSnapshot): void {
-    this.setTextCached('top-ship-class', `🔧 Upgrades (${'★'.repeat(snap.stars)})`);
+    document.getElementById('topbar')?.classList.toggle('underway', snap.phase === 'sailing');
+    this.setTextCached('top-ship-class', `Upgrades (${'★'.repeat(snap.stars)})`);
     this.setTextCached('top-funds', `$${snap.funds.toLocaleString()}`);
     this.setTextCached(
       'top-passengers',
@@ -375,12 +387,14 @@ export class SimHud {
         ? `${snap.passengers}/${snap.capacity} aboard`
         : `${snap.capacity}/${snap.maxCapacity} pax`
     );
-    this.setTextCached('top-rep', `· ${snap.stars}★`);
-    this.setTextCached('top-crew-pill', `👷 ${snap.staff.length}/${snap.staffCapacity}`);
+    this.setTextCached('top-rep', `${snap.stars}★`);
+    this.setTextCached('top-crew-pill', `${snap.staff.length}/${snap.staffCapacity}`);
     const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
     this.setTextCached(
       'top-route-pill',
-      snap.selectedRoute.length > 1 ? `🗺 ${snap.selectedRoute.length} Stops` : `🗺 ${firstPortName}`
+      snap.phase === 'drydock' || snap.phase === 'docked'
+        ? HOME_PORT.shortName
+        : snap.selectedRoute.length > 1 ? `${snap.selectedRoute.length} Stops` : firstPortName
     );
 
     const debtTag = document.getElementById('top-debt-tag');
@@ -396,7 +410,7 @@ export class SimHud {
     const flagDef = FLAG_CATALOG[snap.activeFlag];
     const flagText =
       snap.activeFlag === 'domestic' && snap.maritimeHeat === 0
-        ? '🚩 Flags'
+        ? 'Flags'
         : `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
     this.setTextCached('top-flag-pill', flagText);
 
@@ -410,9 +424,11 @@ export class SimHud {
       voyage: 'top-btn-voyage',
       flags: 'top-btn-flags',
       milestones: 'top-btn-milestones',
+      settings: 'top-btn-settings',
     };
     (Object.keys(topMap) as TopMenuId[]).forEach((k) => {
       document.getElementById(topMap[k])?.classList.toggle('open', this.openTopMenu === k);
+      document.getElementById(topMap[k])?.setAttribute('aria-expanded', String(this.openTopMenu === k));
     });
 
     const phaseEl = document.getElementById('top-phase-pill');
@@ -554,7 +570,7 @@ export class SimHud {
     const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
 
     if (snap.phase === 'drydock') {
-      this.setTextCached('vt-status', '⚓ Moored at Pier 9 Drydock');
+      this.setTextCached('vt-status', 'In Drydock at Pier 9');
       this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
       if (marker) marker.style.left = '3%';
       return;
@@ -623,7 +639,7 @@ export class SimHud {
 
     // 1. Clean Voyage Forecast & Readiness Grid (no duplicate cramped build buttons or awkward wrapping!)
     const plVerdictColor =
-      pl.blockers.length > 0 ? '#ffb74d' : pl.estNetProfit >= 0 ? '#6bcf8e' : '#ff7b7b';
+      pl.blockers.length > 0 ? '#ffe500' : pl.estNetProfit >= 0 ? '#00e98c' : '#ff7b7b';
     const plVerdictText =
       pl.blockers.length > 0
         ? 'SETUP'
@@ -650,7 +666,7 @@ export class SimHud {
     const forecastNote = !hallOk
       ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
       : !hasCabins
-        ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click <strong>Set Sail!</strong></div>`
+        ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click Set Sail!</div>`
         : pl.warnings.length > 0
           ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>`
           : `<div class="card-sub" style="color:#6bcf8e;">Ready to sail — projected to profit!</div>`;
@@ -701,27 +717,28 @@ export class SimHud {
             snap.voyageNumber < nextV.minVoyages
               ? `Finish ${nextV.minVoyages} voyage`
               : `Need ${nextV.minStars}★ rating`;
-          return `<div class="card-sub">Next vessel: <strong>${nextV.name}</strong> · ${
+          return `<div class="card-sub">Next vessel: ${nextV.name} - ${
             reqOk ? `$${net.toLocaleString()} net` : lockReason
           } — open Ship Upgrades</div>`;
         })()
       : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
 
-    const achDots = ACHIEVEMENT_CATALOG.map((a) => {
+    const achievementIcons: HudIconName[] = ['sail', 'wrench', 'cabins', 'star', 'gift', 'fun', 'crew', 'chat', 'chat', 'trophy'];
+    const achDots = ACHIEVEMENT_CATALOG.map((a, index) => {
       const earned = snap.unlockedAchievements.includes(a.id);
-      return `<button type="button" class="ach-dot ${earned ? 'earned' : ''}" data-open-bottom="achievements" title="${a.title}: ${a.description} (${earned ? 'Unlocked!' : `+$${a.rewardFunds}`})">${a.icon}</button>`;
+      return `<button type="button" class="ach-dot ${earned ? 'earned' : ''}" data-open-bottom="achievements" aria-label="${a.title}" title="${a.title}: ${a.description} (${earned ? 'Unlocked!' : `+$${a.rewardFunds}`})">${hudIconMarkup(achievementIcons[index] ?? 'trophy')}</button>`;
     }).join('');
 
     body.innerHTML = `
       ${forecastHtml}
 
-      <div class="rail-block gold-edge">
+      <div class="rail-block progression-block">
         <div class="rail-title">
-          <span>🔧 Progress</span>
+          <span class="progress-title">${hudIconMarkup('wrench')} Progress</span>
           <button type="button" class="mini-act" data-open-top="shipyard">Ship Upgrades</button>
         </div>
         <div class="mini-bar-row">
-          <span><strong>${v.name}</strong> (${'★'.repeat(snap.stars)})</span>
+          <span><strong>${v.name}</strong> (<span class="rating-stars">${'★'.repeat(snap.stars)}</span>)</span>
           <strong>${snap.nextStarRep !== null ? `${snap.stars + 1}★: ${snap.reputation}/${snap.nextStarRep}` : 'MAX ★'}</strong>
         </div>
         <div class="mini-progress"><div style="width:${starPct}%"></div></div>
@@ -729,8 +746,8 @@ export class SimHud {
         <div class="mini-bar-row"><span>Size · Max Guests</span><strong>${snap.hullWidth}×${snap.hullHeight} · ${snap.capacity}/${v.maxCapacity}</strong></div>
         <div class="mini-progress"><div style="width:${Math.min(100, Math.max(hullPct, berthPct))}%"></div></div>
         ${nextVesselHint}
-        ${nextTier ? `<div class="card-sub">Next unlock: <strong>${nextTier.name}</strong> (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
-        <div class="card-sub">Hull, decks, vessels &amp; tech live in <strong>Ship Upgrades</strong>. Loans live in <strong>Finance</strong>.</div>
+        ${nextTier ? `<div class="card-sub">Next unlock: ${nextTier.name} (Lv ${nextTier.tier} room upgrades &amp; more)</div>` : ''}
+        <div class="card-sub">Hull, decks, vessels &amp; tech live in Ship Upgrades. Loans live in Finance.</div>
       </div>
 
       <div class="rail-block">
@@ -752,7 +769,11 @@ export class SimHud {
     this.lastTopLogId = topId;
     const ticker = document.getElementById('live-ticker');
     if (ticker && top) {
-      ticker.textContent = `📜 ${top.text}`;
+      ticker.replaceChildren();
+      ticker.insertAdjacentHTML('afterbegin', hudIconMarkup('log'));
+      const message = document.createElement('span');
+      message.textContent = top.text;
+      ticker.append(message);
       ticker.className = `live-ticker ${top.tone}`;
     }
   }
@@ -767,6 +788,7 @@ export class SimHud {
 
     document.querySelectorAll<HTMLElement>('[data-overlay]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.overlay === mode);
+      btn.setAttribute('aria-pressed', String(btn.dataset.overlay === mode));
     });
 
     const sig = `${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
@@ -783,7 +805,7 @@ export class SimHud {
     const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
     const gw = snap.hallwayReport.gangwayCell;
 
-    const cellPx = Math.max(8, Math.min(20, Math.floor(178 / Math.max(deck.width, 1))));
+    const cellPx = Math.max(8, Math.min(20, Math.floor(208 / Math.max(deck.width, 1))));
     const svgW = deck.width * cellPx + 2;
     const svgH = deck.height * cellPx + 2;
 
@@ -792,14 +814,17 @@ export class SimHud {
       for (let x = 0; x < deck.width; x++) {
         const room = roomAtCell.get(`${x},${y}`);
         const idx = y * deck.width + x;
-        let fill = '#182b3f';
+        let fill = '#001724';
 
         if (mode === 'normal') {
           if (x === gw.x && y === gw.y) fill = '#2b6cb0';
           else if (room) {
+            const category = ROOM_CATALOG[room.typeId].category;
             fill = room.broken
               ? '#b91c1c'
-              : `#${ROOM_CATALOG[room.typeId].color.toString(16).padStart(6, '0')}`;
+              : category === 'food' || category === 'fun'
+                ? `url(#mm-${category})`
+                : `#${ROOM_CATALOG[room.typeId].color.toString(16).padStart(6, '0')}`;
           }
         } else if (mode === 'flow') {
           if (room) {
@@ -825,7 +850,7 @@ export class SimHud {
           fill = `#${st.color.toString(16).padStart(6, '0')}`;
         }
 
-        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx - 1}" height="${cellPx - 1}" rx="1.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
+        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}" stroke="#073449" stroke-width="0.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
       }
     }
 
@@ -873,8 +898,12 @@ export class SimHud {
 
     body.innerHTML = `
       <div class="mm-svg-wrap">
-        <svg viewBox="0 0 ${svgW} ${svgH}" class="mm-svg">
-          <rect x="0" y="0" width="${svgW}" height="${svgH}" rx="4" fill="#0b1522" />
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="mm-svg" preserveAspectRatio="none" role="img" aria-label="Deck ${deck.activeDeck + 1} blueprint">
+          <defs>
+            <linearGradient id="mm-food" x2="0" y2="1"><stop stop-color="#ffe887"/><stop offset=".55" stop-color="#ff9b00"/><stop offset="1" stop-color="#ff5a00"/></linearGradient>
+            <linearGradient id="mm-fun" x2="1" y2="0"><stop stop-color="#ff9af6"/><stop offset=".4" stop-color="#f000ea"/><stop offset="1" stop-color="#aa00ba"/></linearGradient>
+          </defs>
+          <rect x="0" y="0" width="${svgW}" height="${svgH}" rx="1" fill="#00121c" />
           ${rectsSvg}
           ${wallsSvg}
           ${gwMark}
@@ -1074,7 +1103,7 @@ export class SimHud {
 
     if (this.openTopMenu) {
       topDrawer.className =
-        this.openTopMenu === 'milestones'
+        this.openTopMenu === 'milestones' || this.openTopMenu === 'settings'
           ? 'floating-drawer top-drawer align-right open'
           : 'floating-drawer top-drawer open';
       topDrawer.setAttribute('aria-hidden', 'false');
@@ -1098,12 +1127,24 @@ export class SimHud {
     }
 
     const ticker = document.getElementById('live-ticker');
-    if (ticker) ticker.style.display = this.openBottomMenu ? 'none' : 'block';
+    if (ticker) ticker.style.display = this.openBottomMenu ? 'none' : '';
   }
 
   // ── TOP POPOVER SUBMENUS ───────────────────────────────────────────────────────────────
 
   private renderTopMenuHtml(snap: SimSnapshot, menu: TopMenuId): string {
+    if (menu === 'settings') {
+      return `
+        <div class="drawer-header">
+          <h3>Settings</h3>
+          <button type="button" class="drawer-close" data-close-drawer aria-label="Close settings">✕</button>
+        </div>
+        <div class="settings-options">
+          <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
+          <div class="row space-between"><span>Ship faces ${this.bridge.getViewFacingLeft() ? 'left' : 'right'}</span><button type="button" data-flip-view>Flip view</button></div>
+        </div>
+        <p class="hint">Right-drag to pan · Scroll to zoom<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+    }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);
     }
@@ -1668,6 +1709,13 @@ export class SimHud {
 
   private bindDrawerHandlers(container: HTMLElement, snap: SimSnapshot): void {
     container.querySelector('[data-close-drawer]')?.addEventListener('click', () => this.closeMenus());
+    container.querySelector('[data-toggle-sound]')?.addEventListener('click', () => {
+      const muted = soundFx.toggleMute();
+      const button = document.getElementById('btn-mute');
+      if (button) this.renderSoundButton(button, muted);
+      this.forceRefresh();
+    });
+    container.querySelector('[data-flip-view]')?.addEventListener('click', () => this.bridge.onFlipView());
     container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
       btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
     });

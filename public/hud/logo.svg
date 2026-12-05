@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 42" fill="none">
+  <defs>
+    <linearGradient id="ship-gold" x1="27" y1="4" x2="35" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff0c5"/>
+      <stop offset=".48" stop-color="#f2cc84"/>
+      <stop offset="1" stop-color="#ae8b53"/>
+    </linearGradient>
+    <linearGradient id="wake-gold" x1="20" y1="29" x2="32" y2="40" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e8d6ad"/>
+      <stop offset="1" stop-color="#9d937b"/>
+    </linearGradient>
+  </defs>
+  <g id="ship-mark">
+    <path d="m30 5.5 5-.6 1 3.1-6 .7Z" fill="#ffe4a6"/>
+    <path d="M25 11c5-2 10-3 16-3l2 2c-7 0-13 1-19 3Z" fill="url(#ship-gold)"/>
+    <path d="M20 17c8-5 18-7 26-5l2 3c-10-1-20 1-29 5Z" fill="url(#ship-gold)"/>
+    <path d="M13 24c10-7 25-11 38-7l-2 3c-14-1-27 2-38 8Z" fill="url(#ship-gold)"/>
+    <path d="M10 26c3-6 7-10 12-12l-4 6c-4 1-6 3-8 6Z" fill="#e5cb94"/>
+    <path d="M9 30c13-7 31-10 52-10L51 34c-13-6-27-7-42-2Z" fill="url(#ship-gold)"/>
+    <path d="M1 39c12-10 25-12 39-8 8 2 14 5 20 4-8 4-16 0-25-1-12-2-23 0-34 5Z" fill="url(#wake-gold)"/>
+  </g>
+</svg>
