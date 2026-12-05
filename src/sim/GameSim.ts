@@ -1214,6 +1214,7 @@ export class GameSim {
     const gangway = this.getGangwayCell();
     const def = ROOM_CATALOG[typeId];
     const cells: { x: number; y: number }[] = [];
+    const isHallway = typeId === 'hallway';
 
     // Starting a drag inside an existing zone of the same type extends it,
     // instead of rejecting the whole drag as an overlap.
@@ -1224,6 +1225,9 @@ export class GameSim {
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         if (x === gangway.x && y === gangway.y) {
+          // Hallways may brush the reserved entrance — skip that tile so corridors
+          // can connect continuously from the Gangway/Stairs for Set Sail pathing.
+          if (isHallway) continue;
           return {
             ok: false,
             message: z === 0
@@ -1237,6 +1241,15 @@ export class GameSim {
         }
         if (!occupant) cells.push({ x, y });
       }
+    }
+
+    if (isHallway && cells.length === 0) {
+      return {
+        ok: false,
+        message: z === 0
+          ? 'Boarding Gangway already serves as the entrance walkway — paint Hall beyond it.'
+          : 'Deck Stairs already serve as the entrance walkway — paint Hall beyond them.',
+      };
     }
 
     if (this.deckCallbacks.hasInteriorWallInRect?.(minX, minY, maxX, maxY, z)) {
@@ -1369,9 +1382,13 @@ export class GameSim {
     if (x === gangway.x && y === gangway.y) {
       return {
         ok: false,
-        message: z === 0
-          ? 'Keep the Boarding Gangway tile clear so passengers can board!'
-          : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
+        message: typeId === 'hallway'
+          ? (z === 0
+            ? 'Boarding Gangway already serves as the entrance walkway — paint Hall beyond it.'
+            : 'Deck Stairs already serve as the entrance walkway — paint Hall beyond them.')
+          : (z === 0
+            ? 'Keep the Boarding Gangway tile clear so passengers can board!'
+            : 'Keep the Deck Stairs tile clear so passengers can reach this deck!'),
       };
     }
     if (this.getRoomAt(x, y, z)) {
@@ -1462,7 +1479,20 @@ export class GameSim {
     }
     const def = ROOM_CATALOG[typeId];
     const gangway = this.getGangwayCell();
-    for (const c of cells) {
+    const isHallway = typeId === 'hallway';
+    // Hall paste may overlap the reserved entrance — drop that tile, keep the corridor.
+    const placeCells = isHallway
+      ? cells.filter((c) => !(c.x === gangway.x && c.y === gangway.y))
+      : cells;
+    if (isHallway && placeCells.length === 0) {
+      return {
+        ok: false,
+        message: z === 0
+          ? 'Boarding Gangway already serves as the entrance walkway — paste Hall beyond it.'
+          : 'Deck Stairs already serve as the entrance walkway — paste Hall beyond them.',
+      };
+    }
+    for (const c of placeCells) {
       if (c.x === gangway.x && c.y === gangway.y) {
         return {
           ok: false,
@@ -1478,7 +1508,7 @@ export class GameSim {
         };
       }
     }
-    if (isCrewCabinTooSmall(typeId, cells.length)) {
+    if (isCrewCabinTooSmall(typeId, placeCells.length)) {
       return {
         ok: false,
         message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — copy a larger zone).`,
@@ -1491,15 +1521,15 @@ export class GameSim {
         message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class.`,
       };
     }
-    const totalCost = this.getDrydockCost(def.cost + Math.max(0, cells.length - 1) * def.costPerCell);
+    const totalCost = this.getDrydockCost(def.cost + Math.max(0, placeCells.length - 1) * def.costPerCell);
     if (this.funds < totalCost) {
       return { ok: false, message: `Need $${totalCost.toLocaleString()} to paste (take a Bank Loan anytime!).` };
     }
 
     this.funds -= totalCost;
-    const anchor = cells[0];
+    const anchor = placeCells[0];
     const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z, rotation);
-    room.cells = cells.map((c) => ({ ...c }));
+    room.cells = placeCells.map((c) => ({ ...c }));
     this.pushLog(
       typeId === 'hallway'
         ? `Pasted ${def.name} (${room.code}) on Deck ${z + 1} — ${room.cells.length} cells of free walkway.`

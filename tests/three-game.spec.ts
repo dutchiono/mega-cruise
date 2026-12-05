@@ -72,6 +72,8 @@ test('renders Three.js, zones rooms, inspects and saves the playable layout acro
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(1);
+  // Fresh vessel is a blank slate — no preinstalled perimeter walls.
+  expect((await saved(page))?.walls ?? []).toEqual([]);
   await zone(page, 'cabins', 'bunk', 0, 1, 1, 2);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
   await zone(page, 'cabins', 'staff_cabin', 3, 4, 4, 5);
@@ -166,6 +168,8 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
   await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
   await page.locator('[data-stamp-deck]').click();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  // Newly purchased / stamped decks stay blank — no auto perimeter walls on z=1.
+  expect(((await saved(page))?.walls ?? []).filter((w) => w.z === 1)).toEqual([]);
   await page.keyboard.press('Escape');
   await page.keyboard.press('q');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
@@ -284,6 +288,20 @@ test('hallway zones and drag-to-extend survive the merge into the 3D build tools
   const corridor = (await saved(page))!.sim.rooms.find((room) => room.typeId === 'hallway')!;
   expect(corridor.cells).toHaveLength(4);
   expect((await saved(page))!.sim.funds).toBe(funds);
+  // Hall drag that includes the gold gangway (x=5 on a 10-wide hull) must succeed,
+  // skipping the reserved entrance tile so Set Sail connectivity still works.
+  await drag(page, project(page, 5, 0), project(page, 5, 3));
+  await expect.poll(async () => {
+    const halls = (await saved(page))?.sim.rooms.filter((room) => room.typeId === 'hallway') ?? [];
+    return halls.some((room) => room.cells.some((c) => c.x === 5 && c.y === 1));
+  }).toBe(true);
+  const fromGangway = (await saved(page))!.sim.rooms.find(
+    (room) => room.typeId === 'hallway' && room.cells.some((c) => c.x === 5 && c.y === 1)
+  )!;
+  expect(fromGangway.cells.every((c) => !(c.x === 5 && c.y === 0))).toBe(true);
+  expect(fromGangway.cells).toEqual(
+    expect.arrayContaining([{ x: 5, y: 1 }, { x: 5, y: 2 }, { x: 5, y: 3 }])
+  );
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   expect((await saved(page))!.sim.rooms.find((room) => room.id === corridor.id)?.cells).toEqual(corridor.cells);

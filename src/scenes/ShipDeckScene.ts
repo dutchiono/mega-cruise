@@ -66,7 +66,7 @@ export class ShipDeckScene {
     this.renderer = new ShipRenderer(scene, assets);
     this.agents = new ShipAgents(scene, assets);
     this.ocean = new OceanRenderer(scene, assets);
-    this.seedStarterWalls();
+    // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
       onResizeFootprint: (w, h) => {
         this.deckManager.resizeFootprint(w, h);
@@ -75,7 +75,6 @@ export class ShipDeckScene {
       },
       onAddDeck: () => {
         const newZ = this.deckManager.addDeck();
-        this.seedDeckBulkheads(newZ);
         this.deckManager.setActiveDeck(newZ);
         this.updateActiveDeck();
         this.clearSelectionHover();
@@ -93,12 +92,9 @@ export class ShipDeckScene {
         this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
       onSaveRequested: () => this.scheduleSave(),
       onClearLayout: () => {
-        // Full redesign wipe: player walls/doors gone, then fresh exterior hull + gangway gap.
+        // Full redesign wipe: player walls/doors gone; no auto bulkheads on the blank slate.
         this.deckManager.clearAllWallsAndDoors();
         this.deckManager.clearAllRoomCellTags();
-        for (let z = 0; z < this.deckManager.getDeckCount(); z++) {
-          this.seedDeckBulkheads(z);
-        }
         this.deckManager.setActiveDeck(0);
         this.updateActiveDeck();
         this.clearSelectionHover();
@@ -246,16 +242,6 @@ export class ShipDeckScene {
     this.clearSelectionHover();
     this.redraw();
     this.hud.forceRefresh();
-  }
-
-  private seedStarterWalls(): void { this.seedDeckBulkheads(0); }
-
-  private seedDeckBulkheads(z: number): void {
-    const gangway = this.deckManager.getGangwayCell();
-    for (let x = 0; x < this.deckManager.getWidth(); x++) {
-      if (z !== 0 || x !== gangway.x) this.deckManager.addWall(x, 0, 0, z);
-    }
-    for (let y = 0; y < this.deckManager.getHeight(); y++) this.deckManager.addWall(0, y, 3, z);
   }
 
   private wireKeyboardShortcuts(): void {
@@ -504,9 +490,16 @@ export class ShipDeckScene {
           ...(cell.rotation === undefined ? {} : { rotation: cell.rotation }),
         })),
       }));
-      const invalid = placements.some((room) => room.cells.some((cell) => cell.x >= this.deckManager.getWidth()
-        || cell.y >= this.deckManager.getHeight() || cell.x === gangway.x && cell.y === gangway.y || this.sim.getRoomAt(cell.x, cell.y, z)));
-      for (const room of placements) for (const cell of room.cells) cells.push({ ...cell, color: invalid ? 0xe57373 : 0x6bcf8e });
+      const invalid = placements.some((room) => room.cells.some((cell) => {
+        if (cell.x >= this.deckManager.getWidth() || cell.y >= this.deckManager.getHeight()) return true;
+        if (cell.x === gangway.x && cell.y === gangway.y && room.typeId !== 'hallway') return true;
+        return Boolean(this.sim.getRoomAt(cell.x, cell.y, z));
+      }));
+      for (const room of placements) for (const cell of room.cells) {
+        const skipGangway = room.typeId === 'hallway' && cell.x === gangway.x && cell.y === gangway.y;
+        if (skipGangway) continue;
+        cells.push({ ...cell, color: invalid ? 0xe57373 : 0x6bcf8e });
+      }
       const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge });
       this.renderer.highlight(cells, clip.walls.map(edgeAtAnchor), false, placements, clip.doors.map(edgeAtAnchor));
       return;
@@ -540,12 +533,21 @@ export class ShipDeckScene {
         || this.deckManager.hasInteriorWallInRect(rect, z);
       const count = (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1);
       invalid ||= isCrewCabinTooSmall(this.buildRoomType, count);
+      const isHallway = this.buildRoomType === 'hallway';
+      let placeableCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
+        const onGangway = x === gangway.x && y === gangway.y;
+        if (onGangway && isHallway) continue;
         const room = this.sim.getRoomAt(x, y, z);
-        invalid ||= Boolean(room && room.id !== extendingId) || (x === gangway.x && y === gangway.y);
+        invalid ||= Boolean(room && room.id !== extendingId) || onGangway;
+        placeableCount += 1;
       }
-      for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++)
+      if (isHallway && placeableCount === 0) invalid = true;
+      for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
+        const onGangway = x === gangway.x && y === gangway.y;
+        if (onGangway && isHallway) continue;
         cells.push({ x, y, color: invalid ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor });
+      }
     } else if (this.hoveredCell) {
       const occupied = this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck());
       const color = this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
@@ -956,10 +958,20 @@ export class ShipDeckScene {
     const gangway = this.deckManager.getGangwayCell();
     for (const room of clip.rooms) {
       const def = ROOM_CATALOG[room.typeId];
+      const isHallway = room.typeId === 'hallway';
+      const placeCells = room.cells.filter((c) => {
+        const x = anchor.x + c.dx;
+        const y = anchor.y + c.dy;
+        return !(isHallway && x === gangway.x && y === gangway.y);
+      });
+      if (isHallway && placeCells.length === 0) {
+        this.hud.showToast('Gangway/Stairs already serve as the entrance walkway.', 'err');
+        return;
+      }
       totalCost += this.sim.getDrydockCost(
-        def.cost + Math.max(0, room.cells.length - 1) * def.costPerCell
+        def.cost + Math.max(0, placeCells.length - 1) * def.costPerCell
       );
-      for (const c of room.cells) {
+      for (const c of placeCells) {
         const x = anchor.x + c.dx;
         const y = anchor.y + c.dy;
         if (x === gangway.x && y === gangway.y) {
