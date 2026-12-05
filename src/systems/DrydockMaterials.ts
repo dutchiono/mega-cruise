@@ -9,6 +9,10 @@ export class DrydockMaterials {
   readonly roof: THREE.MeshStandardMaterial;
   readonly sign: THREE.MeshStandardMaterial;
   readonly glow: THREE.MeshBasicMaterial;
+  readonly hangarCladding: THREE.MeshStandardMaterial;
+  readonly hangarRoof: THREE.MeshStandardMaterial;
+  readonly glazing: THREE.MeshStandardMaterial;
+  readonly hangarSigns: THREE.MeshStandardMaterial;
   readonly lamp = new THREE.MeshStandardMaterial({ color: 0xffe3a1, emissive: 0xffb43d, emissiveIntensity: 3.5 });
   private readonly owned: THREE.Material[] = [this.lamp];
 
@@ -86,6 +90,45 @@ export class DrydockMaterials {
     this.roof.emissiveIntensity = 0.45;
     this.roof.side = THREE.DoubleSide;
 
+    this.hangarCladding = this.steel.clone();
+    this.hangarCladding.bumpMap = this.steel.map;
+    this.hangarCladding.bumpScale = 0.035;
+    this.hangarRoof = this.roof.clone();
+    this.hangarRoof.bumpMap = this.steel.map;
+    this.hangarRoof.bumpScale = 0.025;
+
+    const glass = canvas(256);
+    glass.ctx.fillStyle = '#527d88'; glass.ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 700; i++) {
+      glass.ctx.fillStyle = 'rgba(210,225,214,0.08)';
+      glass.ctx.fillRect(random() * 256, random() * 256, 1, 6 + random() * 38);
+    }
+    this.glazing = new THREE.MeshStandardMaterial({ map: assets.texture(glass.surface), color: 0xa6d2d6,
+      metalness: 0.28, roughness: 0.28, emissive: 0x385f67, emissiveIntensity: 0.22,
+      transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
+
+    // One atlas keeps all fixed, surface-mounted workshop signs in one batch.
+    const notices = canvas(1024, 512);
+    const labels = [
+      ['01', 'ENGINE SHOP'], ['02', 'METALWORK'], ['03', 'PARTS & STORES'], ['04', 'SERVICE BAY'],
+      ['STAFF', 'ACCESS ONLY'], ['DANGER', 'HIGH VOLTAGE'], ['CAUTION', 'OVERHEAD CRANE'], ['PIER 9', 'ENGINEERING'],
+      ['EXIT', 'KEEP CLEAR'], ['SWL 5t', 'GANTRY CRANE'], ['FIRE POINT', 'KEEP CLEAR'], ['SERVICE', 'NO PARKING'],
+    ];
+    labels.forEach(([title, subtitle], index) => {
+      const x = index % 4 * 256, y = Math.floor(index / 4) * 128;
+      notices.ctx.fillStyle = index === 10 ? '#8c3326' : index === 8 ? '#245e4d' : '#233c49';
+      notices.ctx.fillRect(x, y, 256, 128);
+      notices.ctx.strokeStyle = '#bba66a'; notices.ctx.lineWidth = 3;
+      notices.ctx.strokeRect(x + 6, y + 6, 244, 116);
+      notices.ctx.textAlign = 'center'; notices.ctx.textBaseline = 'middle';
+      notices.ctx.fillStyle = '#f8e5b7'; notices.ctx.font = '800 44px "Segoe UI", sans-serif';
+      notices.ctx.fillText(title, x + 128, y + 47, 235);
+      notices.ctx.font = '700 21px "Segoe UI", sans-serif';
+      notices.ctx.fillText(subtitle, x + 128, y + 94, 235);
+    });
+    this.hangarSigns = new THREE.MeshStandardMaterial({ map: assets.texture(notices.surface),
+      roughness: 0.6, metalness: 0.15, emissive: 0xc4a66e, emissiveIntensity: 0.12, side: THREE.DoubleSide });
+
     const sign = canvas(1024, 640);
     sign.ctx.fillStyle = '#283946'; sign.ctx.fillRect(0, 0, 1024, 640);
     sign.ctx.strokeStyle = '#526878'; sign.ctx.lineWidth = 8; sign.ctx.strokeRect(12, 12, 1000, 616);
@@ -112,6 +155,7 @@ export class DrydockMaterials {
     glow.ctx.fillStyle = halo; glow.ctx.fillRect(0, 0, 128, 128);
     this.glow = new THREE.MeshBasicMaterial({ map: assets.texture(glow.surface), transparent: true, opacity: 1.65, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide });
     this.owned.push(this.concrete, this.wall, this.steel, this.roof, this.sign, this.glow);
+    this.owned.push(this.hangarCladding, this.hangarRoof, this.glazing, this.hangarSigns);
   }
 
   dispose(): void { this.owned.forEach((material) => material.dispose()); }

@@ -6,6 +6,7 @@
 
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
 - Modeled Pier 9 drydock: two enclosed repair basins, continuous port land, a central quay, and two entrance locks with paired inner/outer gates and flooded chambers. Keel supports, warehouse workshops, yellow access stairs, work lights, and repair equipment surround the playable ship. Sailing restores the ocean; arrivals use the mooring pier.
+- Complete Pier 9 hangar: enclosed curved ends, corrugated barrel roof, skylights and clerestory windows, structural frames, three furnished workshop bays, roller and personnel doors, a five-tonne gantry crane, engine repair equipment, utilities, drainage, and a rear compressor apron. Static geometry is batched by material and rebuilt for hull refits.
 - Raycast construction grid, drag-to-zone rooms, two-click walls, doors, hover/select, and demolition.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `V` to reset the view.
 - In drydock, `R` rotates the room/furniture preview clockwise by 90 degrees. Rotate a dragged room footprint before releasing, or rotate copied rooms (including walls and doors) before pasting with `Ctrl+V`. Furnishing orientation is saved with the layout.
@@ -60,6 +61,7 @@ The browser suite covers construction, walls and doors, cancellation, save/reloa
 - `src/systems/ShipRenderer.ts`: curved hull, deck cutaways, bulkheads, room surfaces, overlays, and previews.
 - `src/systems/DrydockRenderer.ts` and `DrydockMaterials.ts`: batched Pier 9 scenery, procedural surfaces, signage, and warm light spill.
 - `src/systems/DrydockLayout.ts`: shared basin, land, and lock clearances for each ship footprint.
+- `src/systems/Pier9Hangar.ts`: complete procedural hangar structure, interior equipment, and service elevations.
 - `src/systems/EnvironmentLighting.ts`: drydock evening light and sailing daylight.
 - `src/systems/RoomModels.ts`: models for all 15 room types.
 - `src/systems/ShipAgents.ts`: wall-aware walking passengers and assigned crew, rendered with instancing.
