@@ -790,6 +790,14 @@ export class ShipDeckScene extends Phaser.Scene {
       const bunks = staffBunksForRoom(room.typeId, room.cells.length);
       const isCrewHousing = bunks > 0;
 
+      const required = stInfo?.requiredStaffCount ?? 0;
+      const covering = stInfo?.coveringStaffCount ?? 0;
+      const staffed = stInfo?.status === 'staffed' || stInfo?.status === 'boosted';
+      const needsCrew = required > 0 && !staffed;
+      const shownCovering = Math.min(required, Math.round(covering * 10) / 10);
+      const staffTag =
+        required > 0 ? `${needsCrew ? '! ' : ''}${shownCovering}/${required}` : '';
+
       let detail = '';
       if (showDetail) {
         if (isDisconnected) {
@@ -816,15 +824,18 @@ export class ShipDeckScene extends Phaser.Scene {
         }
       }
 
-      const content = detail ? `${room.code}\n${detail}` : `${room.code}`;
+      const head = staffTag ? `${room.code} ${staffTag}` : room.code;
+      const content = detail ? `${head}\n${detail}` : head;
       const color =
         isDisconnected || stInfo?.status === 'closed'
           ? '#ff8a80'
           : room.broken
             ? '#ffebee'
-            : assignedFirst && showDetail
-              ? '#fff8c4'
-              : '#ffffff';
+            : needsCrew
+              ? '#ffb74d'
+              : assignedFirst && showDetail
+                ? '#fff8c4'
+                : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {
