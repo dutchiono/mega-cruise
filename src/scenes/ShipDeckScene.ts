@@ -1001,17 +1001,24 @@ export class ShipDeckScene extends Phaser.Scene {
       const blockedByWall = this.deckManager.hasInteriorWallInRect(rect, z);
       const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
       const gangway = this.deckManager.getGangwayCell();
+      const originRoom = this.sim.getRoomAt(this.zoneDragStart.x, this.zoneDragStart.y, z);
+      const extendTarget =
+        originRoom && originRoom.typeId === this.buildRoomType ? originRoom : undefined;
       let hasOverlap = false;
       let cellCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
           cellCount += 1;
-          if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
+          const occupant = this.sim.getRoomAt(x, y, z);
+          if (
+            (x === gangway.x && y === gangway.y) ||
+            (occupant && occupant !== extendTarget)
+          ) {
             hasOverlap = true;
           }
         }
       }
-      const tooSmall = isCrewCabinTooSmall(this.buildRoomType, cellCount);
+      const tooSmall = !extendTarget && isCrewCabinTooSmall(this.buildRoomType, cellCount);
       const invalid = blockedByWall || hasOverlap || tooSmall;
       const color = invalid ? 0xe57373 : accent;
       for (let x = rect.x0; x <= rect.x1; x++) {
@@ -1241,7 +1248,8 @@ export class ShipDeckScene extends Phaser.Scene {
         rect.x1,
         rect.y1,
         z,
-        expandCabin
+        expandCabin,
+        { x: this.zoneDragStart.x, y: this.zoneDragStart.y }
       );
       if (!res.ok && res.message) {
         this.hud.showToast(res.message, 'err');

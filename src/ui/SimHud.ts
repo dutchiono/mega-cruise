@@ -563,7 +563,7 @@ export class SimHud {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-pill',
-          `Zoning: ${def.name} ($${def.cost} · ${rule}) — click or drag rectangle · Esc to finish`
+          `Zoning: ${def.name} ($${def.cost} · ${rule}) — click or drag rectangle · drag from inside a zone to extend it · Esc to finish`
         );
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';

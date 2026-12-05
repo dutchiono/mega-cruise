@@ -1073,6 +1073,8 @@ export class GameSim {
   /**
    * Drag-and-drop rectangular zone placement (Cities: Skylines / SimTower style):
    * - Single click = 1x1; drag across tiles = WxH room/zone!
+   * - A drag that starts inside an existing zone of the same type extends that zone
+   *   with the new tiles instead of failing on the overlap.
    * - Per-room cabins (Single/Double/Deluxe/Staff) create ONE room with fixed capacity regardless of WxH.
    * - Per-cell zones (Food/Casino/Pool/Theater/Head/MedBay) merge with adjacent same-type zones or create a new multi-cell zone.
    */
@@ -1083,7 +1085,8 @@ export class GameSim {
     x1: number,
     y1: number,
     z: number,
-    expandCabin = false
+    expandCabin = false,
+    origin?: { x: number; y: number }
   ): { ok: boolean; message?: string } {
     const minX = Math.min(x0, x1);
     const maxX = Math.max(x0, x1);
@@ -1106,7 +1109,15 @@ export class GameSim {
     }
 
     const gangway = this.getGangwayCell();
+    const def = ROOM_CATALOG[typeId];
     const cells: { x: number; y: number }[] = [];
+
+    // Starting a drag inside an existing zone of the same type extends it,
+    // instead of rejecting the whole drag as an overlap.
+    const originRoom = origin ? this.getRoomAt(origin.x, origin.y, z) : undefined;
+    const extendTarget =
+      originRoom && originRoom.typeId === typeId ? originRoom : undefined;
+
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         if (x === gangway.x && y === gangway.y) {
@@ -1117,10 +1128,11 @@ export class GameSim {
               : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
           };
         }
-        if (this.getRoomAt(x, y, z)) {
+        const occupant = this.getRoomAt(x, y, z);
+        if (occupant && occupant !== extendTarget) {
           return { ok: false, message: `Tile (${x}, ${y}) is already occupied — drag over empty floor.` };
         }
-        cells.push({ x, y });
+        if (!occupant) cells.push({ x, y });
       }
     }
 
@@ -1131,7 +1143,36 @@ export class GameSim {
       };
     }
 
-    const def = ROOM_CATALOG[typeId];
+    if (extendTarget) {
+      if (cells.length === 0) {
+        return {
+          ok: false,
+          message: `Drag beyond ${def.name} (${extendTarget.code}) to add cells.`,
+        };
+      }
+      const totalCost = cells.length * def.costPerCell;
+      if (this.funds < totalCost) {
+        return {
+          ok: false,
+          message: `Need $${totalCost.toLocaleString()} for ${cells.length} new tiles (Loans always available!).`,
+        };
+      }
+      this.funds -= totalCost;
+      extendTarget.cells.push(...cells);
+      const serveCap = extendTarget.cells.length * def.servePerCell;
+      const bunks = staffBunksForRoom(typeId, extendTarget.cells.length);
+      this.pushLog(
+        def.countMode === 'per_room'
+          ? `Enlarged ${def.name} (${extendTarget.code}) by +${cells.length} cells → ${extendTarget.cells.length} cells (still ${def.capacity} pax/room${bunks > 0 ? `, ${bunks} bunk${bunks === 1 ? '' : 's'}` : ''}, -$${totalCost}).`
+          : `Expanded ${def.name} (${extendTarget.code}) by +${cells.length} cells → ${extendTarget.cells.length} cells (serves ${serveCap} pax, -$${totalCost}).`,
+        'good'
+      );
+      this.checkMilestones();
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
+
     if (isCrewCabinTooSmall(typeId, cells.length)) {
       return {
         ok: false,
