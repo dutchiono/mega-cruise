@@ -1,6 +1,7 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
 import {
+  CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
   HOUSEKEEPING_BUDGET,
   HULL_REFITS,
@@ -27,6 +28,7 @@ import {
   isPassengerCabin,
   isStaffAssignedToRoom,
   normalizeStaffMember,
+  sumCabinSizeHappyDrag,
 } from '@/sim/staffing';
 import {
   ActiveEvent,
@@ -344,7 +346,7 @@ export class GameSim {
           label = 'Needs Housekeeping';
         }
         if (sizeFit?.fit === 'off') {
-          label = `${label} · Size soft-fit`;
+          label = `${label} · Odd size`;
         }
         const mult = r.broken ? 0 : manualHere || hkCovered ? 1.15 : 1;
         result[r.id] = {
@@ -623,11 +625,20 @@ export class GameSim {
           understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
         if (def.spendPerGuest <= 0) continue;
+        const sizeSpendMult = sizeFit?.spendMult ?? 1;
         const served =
           def.countMode === 'per_cell'
             ? Math.min(estPassengers, Math.round(room.cells.length * def.servePerCell * staffMult))
             : Math.min(estPassengers, def.capacity);
-        estOnboardSpend += (def.spendPerGuest * served * avgSpendMult * 0.9 * Math.min(1.45, Math.max(0.35, staffMult)) * totalSec) / 26;
+        estOnboardSpend +=
+          (def.spendPerGuest *
+            served *
+            avgSpendMult *
+            0.9 *
+            sizeSpendMult *
+            Math.min(1.45, Math.max(0.35, staffMult)) *
+            totalSec) /
+          26;
       }
     }
     estOnboardSpend = Math.round(estOnboardSpend);
@@ -2083,7 +2094,9 @@ export class GameSim {
       if (cap <= 0) continue;
       const baseFare = r.typeId === 'deluxe_cabin' ? 850 : r.typeId === 'cabin' ? 400 : 300;
       const viewMult = 1 + (envMap[r.id]?.fareViewBonusPct ?? 0) / 100;
-      weighted += cap * baseFare * viewMult;
+      const sizeFit = getCabinSizeFit(r);
+      const sizeMult = sizeFit?.fareMult ?? 1;
+      weighted += cap * baseFare * viewMult * sizeMult;
       totalCap += cap;
     }
     return totalCap > 0 ? weighted / totalCap : 300;
@@ -2400,11 +2413,21 @@ export class GameSim {
       const staffMult = staffing[room.id]?.multiplier ?? 1;
       if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
       const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
+      const sizeFit = getCabinSizeFit(room);
+      const sizeSpendMult = this.passengers > 0 ? (sizeFit?.spendMult ?? 1) : 1;
       const servedGuests =
         def.countMode === 'per_cell'
           ? Math.min(this.passengers, Math.round(room.cells.length * def.servePerCell * staffMult))
           : Math.min(this.passengers, def.capacity);
-      const rev = (def.spendPerGuest * servedGuests * portSpendMult * cleanFactor * Math.min(1.45, Math.max(0.35, staffMult)) * dt) / 26;
+      const rev =
+        (def.spendPerGuest *
+          servedGuests *
+          portSpendMult *
+          cleanFactor *
+          sizeSpendMult *
+          Math.min(1.45, Math.max(0.35, staffMult)) *
+          dt) /
+        26;
       this.funds += rev;
       this.voyageOnboardRev += rev;
     }
@@ -2503,7 +2526,6 @@ export class GameSim {
     let funServe = 0;
     let utilServe = 0;
     let medServe = 0;
-    let openPlanPenalty = 0;
     let habitableRoomCount = 0;
 
     const staffing = this.computeRoomStaffingMap();
@@ -2523,16 +2545,14 @@ export class GameSim {
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
-      // Extra cells in a Cabin grant a comfort bonus when the footprint matches
-      // the catalog ideal. Oversized "open-plan" cabins start to feel like a
-      // hostel: a small happiness drag per extra cell (hint only before this).
+      // Ideal footprint earns a comfort bonus; odd sizes drag happiness via sumCabinSizeHappyDrag.
       const sizeFit = getCabinSizeFit(room);
-      const comfortExtra = sizeFit?.fit === 'ideal' ? 0.35 : 0;
-      if (sizeFit && sizeFit.fit === 'off' && sizeFit.cells > sizeFit.ideal) {
-        openPlanPenalty += Math.min(5, (sizeFit.cells - sizeFit.ideal) * 0.75);
-      }
+      const comfortExtra =
+        this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;
       happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
     }
+
+    const sizeFitHappyDrag = sumCabinSizeHappyDrag(this.rooms, this.passengers);
 
     const avgClean = habitableRoomCount > 0 ? cleanSum / habitableRoomCount : 100;
     const pax = Math.max(1, this.passengers);
@@ -2572,7 +2592,7 @@ export class GameSim {
         brokenCount * 12 -
         noisyCabins * 5.5 -
         smellyRooms * 3.5 -
-        Math.min(12, openPlanPenalty),
+        sizeFitHappyDrag,
       5,
       100
     );

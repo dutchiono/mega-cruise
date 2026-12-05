@@ -883,12 +883,37 @@ export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
   deluxe_cabin: 4,
 };
 
-/** Ideal footprint (cells) for soft cabin size-fit hints. */
+/** Ideal footprint (cells) for passenger cabin size-fit. */
 export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
   bunk: 1,
   cabin: 2,
   deluxe_cabin: 3,
 };
+
+/**
+ * Tunable sailing penalties when occupied passenger cabins miss ideal footprint.
+ * Placement stays free (soft fit); these fire only while passengers are aboard.
+ */
+export const CABIN_SIZE_PENALTY = {
+  /** Happiness target drag per cell below ideal (cramped after in-place upgrade). */
+  undersizeHappyPerCell: 1.6,
+  /** Happiness target drag per cell above ideal (open-plan / hostel feel). */
+  oversizeHappyPerCell: 0.85,
+  /** Cap happiness drag contributed by a single cabin. */
+  happyDragPerCabinCap: 6,
+  /** Cap ship-wide happiness target drag from size-fit. */
+  shipHappyCap: 18,
+  /** Extra happinessBonus when footprint matches ideal. */
+  idealComfortBonus: 0.35,
+  /** Ticket fare quality lost per cell off ideal (capacity-weighted). */
+  fareMultPerCellOff: 0.07,
+  /** Floor for a cabin's size-fit fare multiplier. */
+  fareMultFloor: 0.8,
+  /** Cabin onboard spend (Double/Deluxe) lost per cell off ideal. */
+  spendMultPerCellOff: 0.09,
+  /** Floor for a cabin's size-fit spend multiplier. */
+  spendMultFloor: 0.72,
+} as const;
 
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
