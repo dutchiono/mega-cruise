@@ -104,7 +104,7 @@ export class DrydockRenderer {
   }
 
   destroy(): void {
-    if (this.visible) this.scene.cameras.main.removeBounds();
+    if (this.visible) this.scene.cameras.main?.removeBounds();
     this.water.destroy();
     this.core.destroy();
     this.artwork.destroy();

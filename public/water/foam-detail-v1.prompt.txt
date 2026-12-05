@@ -1,0 +1,9 @@
+Tool mode: built-in image_gen (new generation, transparent_background=true).
+Asset: foam-detail-v1.png
+
+Use case: photorealistic-natural.
+Asset type: production game material texture for transparent sea foam; one square 1024 x 1024 RGBA image.
+Primary request: a flat orthographic top-down material sample of naturally broken white ocean foam floating at the water surface, isolated on a genuinely transparent background. This is a material detail texture, not a scene or a complete wake.
+Composition: distribute irregular interconnected foam filaments and rounded bubbly foam islands across the square. About 35 to 45 percent foam coverage, with generous fully transparent irregular gaps between clusters. Vary the scale: several larger open lacy foam clusters, medium swirling threads, and sparse fine bubble edges. Larger connected clusters should read clearly at a distance; avoid uniform salt-and-pepper speckling or an evenly spaced mesh. No obvious direction or perspective and no rectangular boundary.
+Material and color: realistic airy sea foam, neutral soft white and pale gray; fine rounded cells, delicate open holes, frayed edges, and naturally variable partial transparency in wispy thin foam. Flat neutral material illumination with no cast shadows, no baked sunlight, no blue or dark water color.
+Constraints: genuinely transparent pixels everywhere there is no foam; preserve semi-transparent feathered foam edges. No background, checkerboard pattern, black fill, blue water, ocean photograph, ship, boat, wake triangle, full wake stripe, wave crest wall, horizon, beach, lettering, border, vignette, or watermark.

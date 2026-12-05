@@ -2,8 +2,11 @@ import * as Phaser from 'phaser';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomInstance, SimSnapshot, StaffRole } from '@/sim/types';
 import { OceanRenderer } from '@/systems/OceanRenderer';
+import { CanvasOceanRenderer } from '@/systems/CanvasOceanRenderer';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
 import { ShipHullRenderer } from '@/systems/ShipHullRenderer';
+import { ShipWaterMotion } from '@/systems/ShipWaterMotion';
+import { drawShipWake } from '@/systems/ShipWakeRenderer';
 import { IsometricProjection } from '@/utils/isometric';
 
 export type TilePathFinder = (
@@ -78,9 +81,8 @@ const MAX_POPS = 14;
 export class ShipLifeRenderer {
   private drydockRenderer: DrydockRenderer;
   private oceanRenderer: OceanRenderer | null = null;
-  private oceanBaseSprite: Phaser.GameObjects.TileSprite | null = null;
-  private oceanShimmerSprite: Phaser.GameObjects.TileSprite | null = null;
-  private lastIntlTexture = false;
+  private canvasOceanRenderer: CanvasOceanRenderer | null = null;
+  private oceanBaseSprite: Phaser.GameObjects.Image | null = null;
   private oceanGraphics: Phaser.GameObjects.Graphics;
   private hullRenderer: ShipHullRenderer;
   private agentGraphics: Phaser.GameObjects.Graphics;
@@ -90,34 +92,17 @@ export class ShipLifeRenderer {
   private pops: FloatingPop[] = [];
 
   private timeSec = 0;
-  private oceanScroll = 0;
+  private readonly waterMotion = new ShipWaterMotion();
   private lastHullKey = '';
   private popCooldown = 0;
 
-  constructor(private readonly scene: Phaser.Scene, private readonly projection: IsometricProjection) {
+  constructor(scene: Phaser.Scene, private readonly projection: IsometricProjection) {
     if (scene.game.renderer.type === Phaser.WEBGL) {
       this.oceanRenderer = new OceanRenderer(scene, projection);
+    } else {
+      this.canvasOceanRenderer = new CanvasOceanRenderer(scene, projection);
+      this.oceanBaseSprite = this.canvasOceanRenderer.image;
     }
-    // Retain animated texture water on devices using Phaser's Canvas renderer.
-    const sw = Math.max(1920, scene.scale.width || 1280) + 128;
-    const sh = Math.max(1200, scene.scale.height || 800) + 128;
-    if (!this.oceanRenderer && scene.textures.exists('ocean-water-base')) {
-      this.oceanBaseSprite = scene.add
-        .tileSprite(0, 0, sw, sh, 'ocean-water-base')
-        .setOrigin(0, 0)
-        .setScrollFactor(0)
-        .setDepth(-4);
-    }
-    if (!this.oceanRenderer && scene.textures.exists('ocean-water-shimmer')) {
-      this.oceanShimmerSprite = scene.add
-        .tileSprite(0, 0, sw, sh, 'ocean-water-shimmer')
-        .setOrigin(0, 0)
-        .setScrollFactor(0)
-        .setBlendMode(Phaser.BlendModes.ADD)
-        .setAlpha(0.55)
-        .setDepth(-3);
-    }
-
     this.oceanGraphics = scene.add.graphics().setDepth(-2);
     this.drydockRenderer = new DrydockRenderer(scene, projection);
     this.hullRenderer = new ShipHullRenderer(scene, projection);
@@ -161,8 +146,7 @@ export class ShipLifeRenderer {
   destroy(): void {
     this.drydockRenderer.destroy();
     this.oceanRenderer?.destroy();
-    this.oceanBaseSprite?.destroy();
-    this.oceanShimmerSprite?.destroy();
+    this.canvasOceanRenderer?.destroy();
     this.oceanGraphics.destroy();
     this.hullRenderer.destroy();
     this.agentGraphics.destroy();
@@ -171,12 +155,9 @@ export class ShipLifeRenderer {
     this.crewById.clear();
   }
 
-  onResize(viewW: number, viewH: number): void {
+  onResize(_viewW: number, _viewH: number): void {
     this.oceanRenderer?.fitCamera();
-    const w = Math.max(viewW, 1280) + 128;
-    const h = Math.max(viewH, 800) + 128;
-    this.oceanBaseSprite?.setSize(w, h);
-    this.oceanShimmerSprite?.setSize(w, h);
+    this.canvasOceanRenderer?.fitCamera();
   }
 
   invalidateHull(): void {
@@ -207,9 +188,6 @@ export class ShipLifeRenderer {
     const isSailing = snap.phase === 'sailing';
     const simSpeed = isSailing ? (snap.activeEvent ? 0 : snap.speed) : 1;
     this.timeSec += dt * (simSpeed === 0 ? 0.25 : simSpeed);
-    if (isSailing && simSpeed > 0) {
-      this.oceanScroll = (this.oceanScroll + dt * 74 * simSpeed) % 160;
-    }
 
     // 1. Reference hull artwork, cached by footprint and the active cutaway deck.
     const hullKey = `${width}x${height}|${activeDeck}`;
@@ -218,6 +196,7 @@ export class ShipLifeRenderer {
       this.hullRenderer.draw(width, height, activeDeck);
     }
     this.hullRenderer.position(offsetX, activeOffsetY);
+    this.waterMotion.update(dt, snap, this.hullRenderer.getWaterGeometry());
 
     // Pier 9 is drained for refits. A completed voyage remains afloat until
     // the player enters drydock from the debrief.
@@ -225,15 +204,15 @@ export class ShipLifeRenderer {
     this.drydockRenderer.setVisible(inDrydock);
     this.oceanRenderer?.setVisible(!inDrydock);
     this.oceanBaseSprite?.setVisible(!inDrydock);
-    this.oceanShimmerSprite?.setVisible(!inDrydock);
     this.oceanGraphics.setVisible(!inDrydock);
     if (inDrydock) {
       this.drydockRenderer.update(width, height, activeDeck, offsetX, activeOffsetY,
         this.hullRenderer.getWaterline(), dt);
     } else if (this.oceanRenderer) {
-      this.oceanRenderer.update(dt, snap, offsetX, activeOffsetY, this.hullRenderer.getWaterline());
+      this.oceanRenderer.update(dt, snap, offsetX, activeOffsetY, this.hullRenderer.getWaterline(), this.waterMotion);
     } else {
-      this.drawOceanAndWake(offsetX, activeOffsetY, isSailing, snap.inInternationalWaters);
+      this.canvasOceanRenderer?.update(dt, snap, this.waterMotion);
+      this.drawOceanAndWake(offsetX, activeOffsetY, isSailing);
     }
 
     // 3. Simulate & draw walking passengers + uniformed crew on the active deck's elevation (wall-aware!)
@@ -258,87 +237,61 @@ export class ShipLifeRenderer {
     offsetX: number,
     offsetY: number,
     isSailing: boolean,
-    inIntlWaters: boolean
   ): void {
-    // 1. Update parallax GPU TileSprite ocean water!
-    if (this.oceanBaseSprite && inIntlWaters !== this.lastIntlTexture) {
-      this.lastIntlTexture = inIntlWaters;
-      this.oceanBaseSprite.setTexture(inIntlWaters ? 'ocean-water-intl' : 'ocean-water-base');
-    }
-    const cam = this.scene.cameras.main;
-    const driftSpeed = isSailing ? this.oceanScroll : this.timeSec * 8;
-    if (this.oceanBaseSprite) {
-      this.oceanBaseSprite.tilePositionX = cam.scrollX * 0.85 + driftSpeed * 1.15 * this.projection.horizontalScale;
-      this.oceanBaseSprite.tilePositionY = cam.scrollY * 0.85 + driftSpeed * 0.58;
-    }
-    if (this.oceanShimmerSprite) {
-      this.oceanShimmerSprite.tilePositionX =
-        cam.scrollX * 0.92 + driftSpeed * 1.6 * this.projection.horizontalScale + Math.sin(this.timeSec * 0.9) * 14;
-      this.oceanShimmerSprite.tilePositionY =
-        cam.scrollY * 0.92 + driftSpeed * 0.8 + Math.cos(this.timeSec * 0.7) * 8;
-      this.oceanShimmerSprite.setAlpha(isSailing ? 0.65 : 0.42);
-    }
-
     const g = this.oceanGraphics;
     g.clear();
 
     const waterline = this.hullRenderer.getWaterline();
     if (waterline.length < 2) return;
-    const sternPoint = waterline[0];
-    const bowPoint = waterline[waterline.length - 1];
-    const bowTip = { x: bowPoint.x + offsetX, y: bowPoint.y + offsetY };
 
-    // Follow the painted keel rather than the previous angular boat geometry.
-    const lap = Math.sin(this.timeSec * (isSailing ? 6.2 : 2.2)) * 1.5;
-    g.lineStyle(isSailing ? 3.5 : 2, 0xe0f7ff, isSailing ? 0.42 : 0.2);
-    g.beginPath();
-    waterline.forEach((p, i) => {
-      const x = p.x + offsetX, y = p.y + offsetY + 2 + lap;
-      if (i === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
-    });
-    g.strokePath();
-
-    // 3. Roaring frothy V-wake & sunlit bow spray plume when actively sailing!
-    if (isSailing) {
-      const sternX = sternPoint.x + offsetX;
-      const sternY = sternPoint.y + offsetY;
-
-      // Translucent frothy turquoise wake fan behind stern
-      g.fillStyle(0xb3ecff, 0.16);
-      g.beginPath();
-      g.moveTo(sternX, sternY);
-      g.lineTo(sternX - 240, sternY - 90);
-      g.lineTo(sternX - 210, sternY - 145);
-      g.closePath();
-      g.fillPath();
-
-      // Twin animated frothy wake ribbons streaming off the stern (-X direction in iso = up-left)
-      for (let k = 0; k < 10; k++) {
-        const t = ((k / 10 + (this.timeSec * 0.95) % 1) % 1);
-        const dist = 14 + t * 260;
-        const wx = sternX - dist * 1.05;
-        const wy = sternY - dist * 0.52;
-        const spread = 14 + t * 56;
-        const alpha = (1 - t) * 0.52;
-        g.lineStyle(4.2 - t * 2.4, 0xe8faff, alpha);
-        g.lineBetween(wx - spread * 0.35, wy + spread * 0.52, wx - spread * 0.35 - 24, wy + spread * 0.52 - 12);
-        g.lineBetween(wx + spread * 0.48, wy - spread * 0.25, wx + spread * 0.48 - 24, wy - spread * 0.25 - 12);
-        // Center propeller froth bubbles
-        g.fillStyle(0xffffff, alpha * 0.65);
-        g.fillEllipse(wx, wy, 10 + t * 14, 5 + t * 6);
+    // Churn hugs the measured front keel, with broken outer foam fading
+    // around the shoulders. Every patch follows the actual painted contour.
+    const motion = this.waterMotion, hull = motion.geometry;
+    if (isSailing && hull && motion.speed > 0.02 && motion.wakeStrength > 0.02) {
+      for (let i = 1; i < waterline.length; i++) {
+        const a = waterline[i - 1], b = waterline[i];
+        const dx = b.x - a.x, dy = (b.y - a.y) * 2;
+        const segmentLength = Math.hypot(dx, dy);
+        if (segmentLength < 0.01) continue;
+        const side = (a.x + dx * 0.5 - hull.bow.x) * -hull.forward.y
+          + (a.y * 2 + dy * 0.5 - hull.bow.y) * hull.forward.x;
+        if (side <= 0) continue;
+        const sideFade = Phaser.Math.Clamp(side / (hull.beam * 0.055), 0, 1);
+        const lowerSide = sideFade * sideFade * (3 - 2 * sideFade);
+        const progress = ((a.x + dx * 0.5 - hull.stern.x) * hull.forward.x
+          + (a.y * 2 + dy * 0.5 - hull.stern.y) * hull.forward.y) / hull.length;
+        const bow = Phaser.Math.Clamp((progress - 0.65) / 0.25, 0, 1) * lowerSide;
+        if (bow < 0.01) continue;
+        const patch = Phaser.Math.Clamp(0.42 + Math.sin(i * 2.67 - motion.wakeTime * 1.7) * 0.52
+          + Math.sin(i * 5.23 + motion.wakeTime * 2.2) * 0.21, 0.04, 1);
+        const strength = bow * motion.speed * motion.wakeStrength;
+        // The sampled lower silhouette runs left to right; this normal points
+        // out into the visible water rather than in over the hull artwork.
+        const normalX = -dy / segmentLength, normalY = dx / segmentLength;
+        const start = 0.08 + (1 - patch) * 0.18, end = Math.min(0.94, start + 0.25 + patch * 0.43);
+        const outside = 1.2 + patch * 2.0;
+        const x = offsetX + a.x + normalX * outside, y = offsetY + a.y + normalY * outside * 0.5;
+        g.lineStyle(5.0 + patch * 5.0, 0x79bdcb, strength * patch * 0.14);
+        g.lineBetween(x + dx * start, y + dy * start * 0.5, x + dx * end, y + dy * end * 0.5);
+        g.lineStyle(1.8 + patch * 2.3, 0xe7f7f8, strength * patch * 0.56);
+        g.lineBetween(x + dx * start, y + dy * start * 0.5, x + dx * end, y + dy * end * 0.5);
+        const fragments = Math.ceil(segmentLength / 6);
+        for (let j = 0; j < fragments; j++) {
+          const phase = i * 19.71 + j * 4.13;
+          const foam = Math.sin(phase - motion.wakeTime * 2.4) * 0.5 + 0.5;
+          if (foam < 0.38) continue;
+          const along = (j + 0.5) / fragments;
+          const spread = 1.5 + foam * 4.5;
+          const px = offsetX + a.x + dx * along + normalX * spread;
+          const py = offsetY + a.y + dy * along * 0.5 + normalY * spread * 0.5;
+          const size = 1.6 + foam * 2.4;
+          g.fillStyle(0xf1fcff, strength * foam * 0.48);
+          g.fillEllipse(px, py, size * 1.9, size * 0.75);
+        }
       }
-
-      // Bow wave spray arcs breaking off the pointed bow stem
-      const bowX = bowTip.x;
-      const bowY = bowTip.y;
-      const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 9);
-      g.lineStyle(3, 0xffffff, 0.48 + pulse * 0.32);
-      g.lineBetween(bowX + 2, bowY, bowX - 30 - pulse * 10, bowY + 7);
-      g.lineBetween(bowX + 2, bowY, bowX - 12, bowY - 22 - pulse * 7);
-      g.fillStyle(0xe8fbff, 0.45 + pulse * 0.25);
-      g.fillEllipse(bowX + 3, bowY, 10 + pulse * 6, 5 + pulse * 3);
     }
+
+    drawShipWake(g, this.waterMotion, offsetX, offsetY);
   }
 
   private updatePassengers(

@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { DECK_STORY_HEIGHT_PX } from '@/config/game.config';
 import { IsometricProjection, isoToScreen, Point2D } from '@/utils/isometric';
+import type { ShipWaterGeometry } from '@/systems/ShipWaterMotion';
 
 export const SHIP_ARTWORK_KEY = 'reference-ship-hull';
 
@@ -15,6 +16,22 @@ const ART_BOARD = [
 const ART_COLUMNS = 10;
 const ART_ROWS = 6;
 const RESOLUTION = 2;
+
+// Physical outer-deck/keel calibration in reference-hull.png, independent of
+// the inset playable white rectangle. At source x=900/1000, respectively:
+// far deck wood edges y=202/154, near wood/hull joints y=655/606, and keel
+// bottoms y=790/746. Their midpoint gives a 137.5px physical hull depth;
+// treating the near-side playable boundary as the deck adds ~30 world px to
+// that depth and incorrectly shifts the wake toward the camera-facing side.
+const ART_HULL_SECTION = {
+  x: 950, farDeckY: 178, nearDeckY: 630.5, keelY: 768,
+  // Midpoint X of the outer aft deck corners, rather than the playable inset.
+  transomX: 1314,
+};
+// Midpoint of the visible outer stern edge, measured between the far aft
+// corner (1117,120) and the near aft turn (1510,320). Attach visible foam here;
+// the submerged center lies below this edge and makes the trail look too low.
+const ART_WAKE_ORIGIN = { x: (1117 + 1510) / 2, y: (120 + 320) / 2 };
 
 function polygon(points: Point2D[]): Path2D {
   const result = new Path2D();
@@ -34,6 +51,7 @@ export class ShipHullRenderer {
   private layoutKey = '';
   private bounds = { x: 0, y: 0, width: 1, height: 1 };
   private waterline: Point2D[] = [];
+  private waterGeometry: ShipWaterGeometry | null = null;
 
   constructor(private readonly scene: Phaser.Scene, private readonly projection: IsometricProjection) {
     this.bodyKey = `ship-shell-${scene.sys.settings.key}`;
@@ -114,6 +132,15 @@ export class ShipHullRenderer {
     this.body.setTexture(this.bodyKey).setDisplaySize(this.bounds.width, this.bounds.height).setVisible(true);
     this.frontRail.setTexture(this.railKey).setDisplaySize(this.bounds.width, this.bounds.height).setVisible(true);
     this.sampleWaterline(rail);
+    const section = ART_HULL_SECTION;
+    const centerWaterY = section.keelY - (section.nearDeckY - section.farDeckY) / 2;
+    const transomWaterY = centerWaterY + (section.transomX - section.x) * u.y / u.x;
+    const physicalStern = transform(section.transomX, transomWaterY);
+    const wakeOrigin = transform(ART_WAKE_ORIGIN.x, ART_WAKE_ORIGIN.y);
+    const farDeck = transform(section.x, section.farDeckY);
+    const nearDeck = transform(section.x, section.nearDeckY);
+    this.measureWaterGeometry(painted, width, height, activeDeck, physicalStern, wakeOrigin,
+      { x: nearDeck.x - farDeck.x, y: nearDeck.y - farDeck.y });
   }
 
   position(offsetX: number, activeOffsetY: number): void {
@@ -126,6 +153,10 @@ export class ShipHullRenderer {
 
   getWaterline(): Point2D[] {
     return this.waterline;
+  }
+
+  getWaterGeometry(): ShipWaterGeometry | null {
+    return this.waterGeometry;
   }
 
   destroy(): void {
@@ -188,6 +219,47 @@ export class ShipHullRenderer {
       ctx.drawImage(source, x, cut, 1, sourceHeight - cut, x, cut + growth, 1, sourceHeight - cut);
     }
     return result;
+  }
+
+  /** Keep the transom on its authored plane and find the painted water-level nose. */
+  private measureWaterGeometry(artwork: HTMLCanvasElement, width: number, height: number, activeDeck: number,
+    physicalStern: Point2D, wakeOrigin: Point2D, outerDeckSpan: Point2D): void {
+    const heading = isoToScreen(1, 0);
+    const slope = heading.y / heading.x;
+    const planeLength = Math.hypot(heading.x, heading.y * 2);
+    const forward = { x: heading.x / planeLength, y: heading.y * 2 / planeLength };
+    const storyOffset = activeDeck * DECK_STORY_HEIGHT_PX;
+    // The source-calibrated physical transom defines the centerline's water
+    // height. The authored isometric longitudinal direction remains unchanged.
+    const intercept = physicalStern.y - slope * physicalStern.x;
+    const pixels = artwork.getContext('2d')!.getImageData(0, 0, artwork.width, artwork.height).data;
+    let last = -Infinity;
+    for (let x = 0; x < artwork.width; x++) {
+      const worldX = this.bounds.x + x / RESOLUTION;
+      if (worldX < physicalStern.x) continue;
+      const y = Math.round((worldX * slope + intercept - this.bounds.y) * RESOLUTION);
+      if (y >= 0 && y < artwork.height && pixels[(y * artwork.width + x) * 4 + 3] > 224) {
+        last = Math.max(last, worldX);
+      }
+    }
+    // At the convex bow, the forward water-plane ray hit is the painted keel's
+    // nose. Retain the authored bow center only as a degenerate-asset fallback.
+    if (!Number.isFinite(last) || last <= physicalStern.x) {
+      last = isoToScreen(width - 0.5, (height - 1) / 2).x;
+    }
+    // Measure the unextended hull; cutaway stories only shift its local Y.
+    const point = (x: number): Point2D => ({ x, y: (x * slope + intercept + storyOffset) * 2 });
+    const stern = point(physicalStern.x), bow = point(last);
+    // Project the measured outer-deck span perpendicular to the water-plane
+    // heading; the playable footprint plus a guessed margin is not hull beam.
+    const beam = Math.abs(-outerDeckSpan.x * forward.y + outerDeckSpan.y * 2 * forward.x);
+    this.waterGeometry = {
+      stern, bow, forward, length: Math.hypot(bow.x - stern.x, bow.y - stern.y),
+      wakeOrigin: { x: wakeOrigin.x, y: (wakeOrigin.y + storyOffset) * 2 },
+      beam,
+      minX: Math.min(...this.waterline.map(p => p.x)), maxX: Math.max(...this.waterline.map(p => p.x)),
+      minY: Math.min(...this.waterline.map(p => p.y * 2)), maxY: Math.max(...this.waterline.map(p => p.y * 2)),
+    };
   }
 
   /** Sample the actual painted keel once, so water doesn't trace the old hull. */

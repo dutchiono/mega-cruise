@@ -17,6 +17,7 @@ import { DRYDOCK_ARTWORK_KEY, DRYDOCK_CORE_KEY } from '@/systems/DrydockRenderer
 import { GridInteraction } from '@/systems/GridInteraction';
 import { IsoTilesetAtlas } from '@/systems/IsoTilesetAtlas';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
+import { OCEAN_FOAM_ART_KEY } from '@/systems/OceanFoamTexture';
 import { SHIP_ARTWORK_KEY } from '@/systems/ShipHullRenderer';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
@@ -94,6 +95,7 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   preload(): void {
+    this.load.image(OCEAN_FOAM_ART_KEY, '/water/foam-detail-v1.png');
     this.load.image(SHIP_ARTWORK_KEY, '/ship/reference-hull.png');
     this.load.image(DRYDOCK_CORE_KEY, '/ship/pier-9-drydock-wide.png');
     this.load.image(DRYDOCK_ARTWORK_KEY, '/ship/pier-9-drydock-outpaint.png');
