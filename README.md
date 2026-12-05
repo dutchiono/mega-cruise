@@ -8,6 +8,7 @@
 - Raycast construction grid, drag-to-zone rooms, two-click walls, doors, hover/select, and demolition.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `R` to reset the view.
 - Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, and `Esc` to cancel/select.
+- Hallway zones, drag-to-extend rooms, box-copy blueprints, branching upgrades, and the management HUD.
 - Decoupled pure-TypeScript game simulation (`src/sim/`):
   - **Build-the-boat-up progression:** start on a `10×6`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
   - **Discrete voyage loops + Cruise Length upgrades + Endgame Perpetual Casino Cruise (`∞`)** with live **Return to Dock** button

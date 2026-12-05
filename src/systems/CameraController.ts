@@ -7,6 +7,7 @@ export class CameraController {
   private abort = new AbortController();
   private drag: { x: number; y: number; mode: 'pan' | 'orbit' } | null = null;
   private azimuth = Math.PI / 4;
+  private preferredFacingLeft = false;
   private polar = Math.PI / 3;
   private span = 13;
   private targetY = 0.9;
@@ -61,7 +62,7 @@ export class CameraController {
     this.targetY = elevation - Math.max(0, elevation - 0.9) * 0.25;
     this.target.set((width - 1) / 2, this.targetY, (height - 1) / 2);
     if (reset) {
-      this.azimuth = Math.PI / 4;
+      this.azimuth = Math.PI / 4 + (this.preferredFacingLeft ? Math.PI : 0);
       this.polar = Math.PI / 3;
       this.camera.zoom = 1;
     }
@@ -71,6 +72,19 @@ export class CameraController {
   setDeck(elevation: number): void {
     this.targetY += (elevation - this.deckY) * 0.75;
     this.deckY = elevation;
+  }
+
+  isFacingLeft(): boolean { return Math.cos(this.azimuth) < 0; }
+
+  setFacingLeft(facingLeft: boolean): void {
+    this.preferredFacingLeft = facingLeft;
+    this.azimuth = Math.PI / 4 + (facingLeft ? Math.PI : 0);
+    this.sync();
+  }
+
+  flip(): boolean {
+    this.setFacingLeft(!this.isFacingLeft());
+    return this.preferredFacingLeft;
   }
 
   resize(width: number, height: number): void {

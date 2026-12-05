@@ -10,6 +10,7 @@ const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   toilet: ['#e1ebe2', '#a7c5bd'], medbay: ['#dce8db', '#b0d0bd'],
   slots: ['#564363', '#6d5477'], blackjack: ['#325f55', '#3b7365'],
   pool: ['#3da5b1', '#6cc8ce'], theater: ['#743d57', '#8b5268'], brig: ['#83908e', '#9ca7a1'],
+  hallway: ['#7d8a99', '#a8b8c4'],
 };
 
 /** Top-down textures are independent of camera angle; the old isometric atlas is unnecessary. */

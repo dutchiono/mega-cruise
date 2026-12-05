@@ -405,12 +405,12 @@ export class DeckManager {
   }
 
   /**
-   * Unzoned empty tiles form walkable Hallways.
+   * Unzoned empty tiles and painted Hallway zones form walkable corridors.
    * BFS from the Gangway/Stairs tile across non-walled edges determines reachable hallways,
    * and every room must touch at least one reachable hallway tile across an open (non-walled) edge.
    */
   computeHallwayConnectivity(
-    roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
+    roomsOnDeck: { id: string; typeId?: string; cells: { x: number; y: number }[] }[],
     z = this.activeDeck
   ): {
     gangway: { x: number; y: number };
@@ -421,14 +421,20 @@ export class DeckManager {
     const { width, height } = this.footprint;
     const gangway = this.getGangwayCell();
     const occupied = new Set<string>();
+    const hallwayCells = new Set<string>();
     for (const r of roomsOnDeck) {
-      for (const c of r.cells) occupied.add(`${c.x},${c.y}`);
+      for (const c of r.cells) {
+        const key = `${c.x},${c.y}`;
+        occupied.add(key);
+        if (r.typeId === 'hallway') hallwayCells.add(key);
+      }
     }
+    const isWalkable = (key: string) => hallwayCells.has(key) || !occupied.has(key);
 
     const reachableHallwayKeys = new Set<string>();
     const queue: { x: number; y: number }[] = [];
     const startKey = `${gangway.x},${gangway.y}`;
-    if (!occupied.has(startKey)) {
+    if (isWalkable(startKey)) {
       reachableHallwayKeys.add(startKey);
       queue.push(gangway);
     }
@@ -449,7 +455,7 @@ export class DeckManager {
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
         const nk = `${nx},${ny}`;
-        if (occupied.has(nk) || reachableHallwayKeys.has(nk)) continue;
+        if (!isWalkable(nk) || reachableHallwayKeys.has(nk)) continue;
         reachableHallwayKeys.add(nk);
         queue.push({ x: nx, y: ny });
       }
@@ -458,6 +464,8 @@ export class DeckManager {
     const connectedRoomIds: string[] = [];
     const disconnectedRoomIds: string[] = [];
     for (const room of roomsOnDeck) {
+      // Hallway zones are corridors themselves — they are never "blocked from the Gangway".
+      if (room.typeId === 'hallway') continue;
       let connected = false;
       for (const c of room.cells) {
         for (const d of dirs) {

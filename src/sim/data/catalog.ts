@@ -164,7 +164,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradesTo: 'cabin',
     upgradeCost: 1000,
     preferredRole: 'housekeeping',
-    description: 'Fixed +1 pax/room ($300 ticket · $375 Ocean View!). Click later to upgrade in-place → Double → Deluxe Suite.',
+    description: 'Fixed +1 passenger/room ($300 ticket · $375 Ocean View!). Click later to upgrade in-place → Double → Deluxe Suite.',
     chaosHint: 'Upgrades in-place into Double Cabin & Deluxe Suite.',
   },
   staff_cabin: {
@@ -217,13 +217,15 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 1.8,
     requiredTier: 1,
     upgradesTo: 'cocktail_bar',
+    upgradeOptions: ['cocktail_bar', 'buffet'],
     upgradeCost: 900,
+    upgradeCosts: { cocktail_bar: 900, buffet: 2100 },
     preferredRole: 'short_order_cook',
     operatingRoles: ['short_order_cook'],
     unstaffedMultiplier: 0.65,
     cellsPerStaff: 4,
     description: 'Serves 2 guests/cell ($60/guest). Self-serve at 65% without crew — hire a Short Order Cook for 100%+ throughput!',
-    chaosHint: 'Starts as Snack Bar; upgrades in-place → Cocktail Bar → Buffet → Michelin.',
+    chaosHint: 'Branches in-place into a Cocktail Bar or Seafood Buffet; either path has distinct art and staffing.',
   },
   cocktail_bar: {
     id: 'cocktail_bar',
@@ -342,7 +344,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 2500,
     upgradeOnly: true,
     preferredRole: 'housekeeping',
-    description: 'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($400/pax · $500 Ocean View!).',
+    description: 'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($400/passenger · $500 Ocean View!).',
     chaosHint: 'Unlocks Upside-Down Pineapple Door drama.',
   },
   buffet: {
@@ -498,7 +500,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTech: 'unlock_deluxe_cabin',
     upgradeOnly: true,
     preferredRole: 'housekeeping',
-    description: 'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($850/pax · $1,060+ Ocean View + $100 suite spend!).',
+    description: 'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($850/passenger · $1,060+ Ocean View + $100 suite spend!).',
     chaosHint: 'Unlocks Viral Influencers & Billionaire Live Shark requests.',
   },
   pool: {
@@ -589,6 +591,32 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     description: 'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos.',
     chaosHint: 'Unlocks arrest/banish choices for PUAs, Pirates & Card Counters.',
   },
+  hallway: {
+    id: 'hallway',
+    name: 'Hallway',
+    shortLabel: 'HALL',
+    category: 'hallway',
+    cost: 0,
+    costPerCell: 0,
+    upkeepPerLeg: 0,
+    color: 0x7d8a99,
+    accentColor: 0xc3d0dd,
+    countMode: 'per_cell',
+    capacity: 0,
+    staffCapacity: 0,
+    servePerCell: 0,
+    minCells: 1,
+    hungerRelief: 0,
+    boredomRelief: 0,
+    healthRelief: 0,
+    happinessBonus: 0,
+    spendPerGuest: 0,
+    messRate: 0,
+    requiredTier: 1,
+    description:
+      'Free walkway zone. Paint visible corridors so passengers and crew have a clear route between rooms and the Gangway/Stairs.',
+    chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
+  },
 };
 
 export const ROOM_ORDER: RoomTypeId[] = [
@@ -607,6 +635,7 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'deluxe_cabin',
   'theater',
   'brig',
+  'hallway',
 ];
 
 export const TECH_CATALOG: TechDef[] = [
@@ -716,7 +745,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 3,
     minStars: 3,
     description: 'Build a massive multi-cell cruise theater for Vegas magicians, divas & late-game entertainment.',
-    unlocksText: 'Room: Grand Theater (4 pax/cell) + Showtime Chaos Events',
+    unlocksText: 'Room: Grand Theater (4 passengers/cell) + Showtime Chaos Events',
   },
   {
     id: 'unlock_deluxe_cabin',

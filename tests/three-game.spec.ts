@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as THREE from 'three';
+import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 
 const STORAGE_KEY = 'mega_cruise_save_v2';
 type Cell = { x: number; y: number };
@@ -242,11 +243,94 @@ test('room upgrades retain room identity and footprint while updating the 3D mod
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   const point = project(page, 0, 1);
   await page.mouse.click(point.x, point.y);
-  await expect(page.locator('#insp-upgrade-zone')).toBeEnabled();
-  await page.locator('#insp-upgrade-zone').click();
+  await expect(page.locator('[data-upgrade-zone="cabin"]')).toBeEnabled();
+  await page.locator('[data-upgrade-zone="cabin"]').click();
   await expect.poll(async () => (await saved(page))?.sim.rooms[0].typeId).toBe('cabin');
-  await page.locator('#insp-upgrade-zone').click();
+  await page.locator('[data-upgrade-zone="deluxe_cabin"]').click();
   await expect.poll(async () => (await saved(page))?.sim.rooms[0].typeId).toBe('deluxe_cabin');
   expect((await saved(page))?.sim.rooms[0].id).toBe('room-1');
   expect((await saved(page))?.sim.rooms[0].cells).toEqual(save.sim.rooms[0].cells);
+});
+
+test('hallway zones and drag-to-extend survive the merge into the 3D build tools', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  await drag(page, project(page, 1, 1), project(page, 2, 2));
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].cells.length).toBe(6);
+  expect((await saved(page))?.sim.rooms[0].id).toBe('room-1');
+  const funds = (await saved(page))!.sim.funds;
+  await page.locator('#dock-tool-hallway').click();
+  await drag(page, project(page, 3, 0), project(page, 3, 3));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.typeId === 'hallway').length).toBe(1);
+  const corridor = (await saved(page))!.sim.rooms.find((room) => room.typeId === 'hallway')!;
+  expect(corridor.cells).toHaveLength(4);
+  expect((await saved(page))!.sim.funds).toBe(funds);
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))!.sim.rooms.find((room) => room.id === corridor.id)?.cells).toEqual(corridor.cells);
+});
+
+test('box copy and paste retain complete room footprints, bulkheads, and doors', async ({ page }) => {
+  const save = starterSave();
+  save.walls = [{ x: 0, y: 1, edge: 0, z: 0 }];
+  save.doors = [{ x: 1, y: 1, edge: 0, z: 0 }];
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-copy').click();
+  // A partial box must grab the complete room, including its second row of cells.
+  await drag(page, project(page, 0, 1), project(page, 1, 1));
+  await expect(page.locator('#hud-toast')).toContainText('Copied');
+  const point = project(page, 6, 3);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(5);
+  const result = (await saved(page))!;
+  const copy = result.sim.rooms.find((room) => room.id !== 'room-1' && room.typeId === 'bunk')!;
+  expect(copy.cells).toEqual(expect.arrayContaining([{ x: 6, y: 3 }, { x: 6, y: 4 }, { x: 7, y: 3 }, { x: 7, y: 4 }]));
+  expect(result.walls).toEqual(expect.arrayContaining([{ x: 6, y: 3, edge: 0, z: 0 }]));
+  expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
+});
+
+for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const) {
+  test(`branching snack upgrade to ${target} keeps the room and charges its own price`, async ({ page }) => {
+    const save = starterSave();
+    save.sim.vesselClassId = 'resort_liner';
+    save.sim.reputation = 80;
+    // A mature ship has already received its progression rewards; isolate the upgrade price.
+    save.sim.completedMilestones = ['ms_first_build', 'ms_first_voyage', 'ms_expand_vessel', 'ms_crew_up', 'ms_upgrade_vessel', 'ms_food_evolution', 'ms_perpetual_casino'];
+    save.sim.unlockedAchievements = ACHIEVEMENT_CATALOG.map((achievement) => achievement.id);
+    await seed(page, save);
+    await page.goto('/');
+    await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+    const point = project(page, 4, 1);
+    await page.mouse.click(point.x, point.y);
+    await expect(page.locator('[data-upgrade-zone="cocktail_bar"]')).toBeEnabled();
+    await expect(page.locator('[data-upgrade-zone="buffet"]')).toBeEnabled();
+    await page.locator(`[data-upgrade-zone="${target}"]`).click();
+    await expect.poll(async () => (await saved(page))?.sim.rooms.find((room) => room.id === 'room-3')?.typeId).toBe(target);
+    expect((await saved(page))!.sim.funds).toBe(save.sim.funds - cost);
+    expect((await saved(page))!.sim.rooms.find((room) => room.id === 'room-3')?.cells).toEqual(save.sim.rooms[2].cells);
+  });
+}
+
+test('flipping the view preserves picking and remembers the camera facing after reload', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#btn-flip-view').click();
+  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => localStorage.getItem('mega_cruise_view_facing_left'))).toBe('true');
+  const point = project(page, 0, 1, 10, 6, 0, Math.PI / 4 + Math.PI);
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await expect(page.locator('canvas')).toHaveCount(1);
 });

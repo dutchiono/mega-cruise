@@ -77,7 +77,7 @@ export class ShipRenderer {
           }
         }
         const isCabin = ROOM_CATALOG[room.typeId].category === 'cabin' || room.typeId === 'staff_cabin';
-        const showFurniture = isCabin ? index === 0 : room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0;
+        const showFurniture = room.typeId !== 'hallway' && (isCabin ? index === 0 : room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0);
         if (showFurniture) this.models.build(room.typeId, this.rooms, cell.x, cell.y);
       });
     }
@@ -259,7 +259,7 @@ export class ShipRenderer {
     const z = deck.getActiveDeck();
     const rooms = snap.rooms.filter((room) => room.z === z);
     const disconnected = new Set(snap.hallwayReport.disconnectedRoomIds);
-    const signature = `${z}|${[...focusIds].join(',')}|` + rooms.map((r) => `${r.id}:${r.code}:${r.broken}:${Math.floor(r.cleanliness / 5)}:${disconnected.has(r.id)}:${snap.roomStaffing[r.id]?.status}:${snap.roomStaffing[r.id]?.multiplier}`).join(';') + snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.assignedRoomIds?.join(',')}`).join(';');
+    const signature = `${z}|${[...focusIds].join(',')}|` + rooms.map((r) => `${r.id}:${r.code}:${r.typeId}:${r.cells.length}:${r.broken}:${Math.floor(r.cleanliness / 5)}:${disconnected.has(r.id)}:${snap.roomStaffing[r.id]?.status}:${snap.roomStaffing[r.id]?.multiplier}:${snap.roomStaffing[r.id]?.requiredStaffCount}:${snap.roomStaffing[r.id]?.coveringStaffCount}`).join(';') + snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.assignedRoomIds?.join(',')}`).join(';');
     if (signature === this.labelSignature) return;
     this.labelSignature = signature;
     this.assets.clear(this.labels);
@@ -275,7 +275,11 @@ export class ShipRenderer {
           bunks ? ` / +${bunks} bunks` : staffing?.status === 'understaffed' ? ` / ${Math.round(staffing.multiplier * 100)}% crew` : ` / ${ROOM_CATALOG[room.typeId].shortLabel}`;
       }
       const warning = disconnected.has(room.id) || room.broken || staffing?.status === 'closed';
-      const label = this.assets.label(`${room.code}${detail}`, warning ? '#ffb3a0' : '#fff5dc', focused ? 2.2 : 0.85);
+      const required = staffing?.requiredStaffCount ?? 0;
+      const covering = Math.min(required, Math.round((staffing?.coveringStaffCount ?? 0) * 10) / 10);
+      const needsCrew = required > 0 && staffing?.status !== 'staffed' && staffing?.status !== 'boosted';
+      const staffTag = required > 0 ? ` ${needsCrew ? '! ' : ''}${covering}/${required}` : '';
+      const label = this.assets.label(`${room.code}${staffTag}${detail}`, warning ? '#ffb3a0' : needsCrew ? '#ffd08a' : '#fff5dc', focused ? 2.2 : staffTag ? 1.35 : 0.85);
       const center = room.cells.reduce((p, c) => ({ x: p.x + c.x, y: p.y + c.y }), { x: 0, y: 0 });
       label.position.set(center.x / room.cells.length, this.elevation + (focused ? 1.15 : 0.98), center.y / room.cells.length);
       this.labels.add(label);
@@ -298,7 +302,8 @@ export class ShipRenderer {
       let color: number;
       let alpha: number;
       if (mode === 'flow') {
-        const room = roomAt.get(`${x},${y}`);
+        const zone = roomAt.get(`${x},${y}`);
+        const room = zone?.typeId === 'hallway' ? undefined : zone;
         color = room ? snap.hallwayReport.disconnectedRoomIds.includes(room.id) || snap.roomStaffing[room.id]?.status === 'closed' ? 0xff5252 : snap.roomStaffing[room.id]?.status === 'understaffed' ? 0xffb74d : 0x22c55e : reachable.has(`${x},${y}`) ? 0x38bdf8 : 0x475569;
         alpha = 0.5;
       } else {

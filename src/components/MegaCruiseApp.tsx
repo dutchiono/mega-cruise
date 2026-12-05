@@ -2,6 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import type { HudIconName } from '@/ui/hudIcons';
+
+function HudIcon({ name }: { name: HudIconName }) {
+  return <svg className="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><use href={`/hud/icons.svg#${name}`} /></svg>;
+}
+
 export function MegaCruiseApp() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [bootError, setBootError] = useState(false);
@@ -49,7 +55,9 @@ export function MegaCruiseApp() {
       {/* FLOATING TOP TELEMETRY BAR */}
       <header id="topbar">
         <div className="top-cluster">
-          <span className="brand-title">MEGA CRUISE</span>
+          <div className="brand" aria-label="Mega Cruise">
+            <svg className="brand-logo" viewBox="0 0 164 49" aria-hidden="true"><image href="/hud/wordmark.svg" width="164" height="49" /></svg>
+          </div>
           <button
             type="button"
             className="top-menu-btn cash-tint"
@@ -66,7 +74,7 @@ export function MegaCruiseApp() {
             id="top-btn-shipyard"
             title="Ship Upgrades: Widen Hull, Add Decks, Buy Bigger Ships & Tier Unlocks"
           >
-            <span id="top-ship-class">🔧 Ship Upgrades</span>
+            <HudIcon name="trophy" /><span id="top-ship-class">Upgrades (★)</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -75,7 +83,7 @@ export function MegaCruiseApp() {
             id="top-btn-crew"
             title="Crew: Hire, Station & Smart Manager"
           >
-            <span id="top-crew-pill">👷 Crew 0/0</span>
+            <HudIcon name="crew" /><span id="top-crew-pill">0/0</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -84,7 +92,7 @@ export function MegaCruiseApp() {
             id="top-btn-voyage"
             title="Route: Ports of Call & Cruise Length"
           >
-            <span id="top-route-pill">🗺 Route</span>
+            <HudIcon name="port" /><span id="top-route-pill">PortMiami</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -93,7 +101,7 @@ export function MegaCruiseApp() {
             id="top-btn-flags"
             title="Ship Flags & International Waters Rules"
           >
-            <span id="top-flag-pill">🚩 Flags</span>
+            <HudIcon name="flag" /><span id="top-flag-pill">Flags</span>
             <span className="caret">▾</span>
           </button>
           <span className="intl-badge" id="top-intl-pill" style={{ display: 'none' }}>
@@ -138,9 +146,17 @@ export function MegaCruiseApp() {
               <div id="stat-health-fill" className="need-fill good" style={{ width: '88%' }} />
             </div>
           </div>
-          <span className="phase-pill pax-pill" title="Passenger Berths & Ship Reputation">
-            <span id="top-passengers">0/24 pax</span>
-            <span id="top-rep" className="muted-sep">· Rep 5</span>
+          <div className="need-chip guest-chip" title="Guests aboard / Passenger berths">
+            <div className="need-head">
+              <span>Guests</span>
+              <span id="top-passengers">0/24</span>
+            </div>
+            <div className="need-bar">
+              <div id="stat-guests-fill" className="need-fill good" style={{ width: '0%' }} />
+            </div>
+          </div>
+          <span className="phase-pill pax-pill" id="top-rep" title="Ship Reputation">
+            1★
           </span>
         </div>
 
@@ -157,23 +173,47 @@ export function MegaCruiseApp() {
           <button type="button" id="btn-return-now" title="Return to Home Pier Drydock">
             ⚓ Return to Dock
           </button>
-          <button type="button" id="btn-sail">⛵ Set Sail!</button>
-          <button type="button" id="btn-mute" className="icon-pill-btn" title="Toggle Ship Sound Effects">🔊</button>
-          <button type="button" id="btn-reset-ship" className="icon-pill-btn" title="Start a Fresh Blank Ship (Clears Save)">🔄</button>
+          <button type="button" id="btn-sail"><HudIcon name="sail" />Set Sail!</button>
+          <button type="button" id="btn-flip-view" className="icon-pill-btn" aria-label="Flip ship view" aria-pressed="true" title="Ship faces left. Flip to face right."><HudIcon name="flip" />Flip view</button>
+          <button type="button" id="btn-mute" className="icon-pill-btn" aria-label="Mute ship sound effects" aria-pressed="false" title="Toggle Ship Sound Effects"><HudIcon name="sound" /></button>
+          <button type="button" id="btn-reset-ship" className="icon-pill-btn" aria-label="Start a fresh ship" title="Start a Fresh Blank Ship (Clears Save)"><HudIcon name="reset" /></button>
+          <button type="button" id="top-btn-settings" className="icon-pill-btn" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="top-drawer"><HudIcon name="settings" /></button>
         </div>
       </header>
+
+      {/* ALWAYS-VISIBLE MANAGEMENT READOUT: provided capacity versus what this ship needs. */}
+      <section id="operations-hud" aria-label="Ship readiness">
+        <div className="ops-metric primary" title="Passengers aboard / available berths">
+          <span>Passengers</span><strong id="ops-passengers">0 / 0</strong>
+        </div>
+        <div className="ops-metric" id="ops-restrooms-card" title="Restroom service provided / required">
+          <span>Restrooms</span><strong id="ops-restrooms">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-food-card" title="Food service provided / required">
+          <span>Food service</span><strong id="ops-food">0 / 0 required</strong>
+        </div>
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment provided / required">
+          <span>Entertainment</span><strong id="ops-fun">0 / 0 required</strong>
+        </div>
+        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management">
+          <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
+        </button>
+      </section>
 
       {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
       <div id="voyage-tracker" className="voyage-tracker">
         <div className="vt-head">
-          <span id="vt-status">⚓ Moored at Pier 9 Drydock</span>
+          <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
           <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
         </div>
-        <div className="vt-lane">
-          <div className="vt-intl-zone" title="International Waters (12nm+): Offshore Casino Bonus & Pirates" />
-          <div className="vt-port-dot start" title="Pier 9 Drydock" />
-          <div className="vt-port-dot end" title="Destination Port" />
-          <div id="vt-ship-marker" className="vt-ship-marker" style={{ left: '2%' }}>🚢</div>
+        <div className="vt-map-wrap">
+          <svg
+            id="vt-map"
+            className="vt-map"
+            viewBox="0 0 100 20"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          />
         </div>
       </div>
 
@@ -181,7 +221,7 @@ export function MegaCruiseApp() {
       <aside id="left-rail" className="left-rail">
         <div className="rail-head">
           <span>SHIP PROGRESS</span>
-          <button type="button" id="btn-toggle-rail" className="rail-collapse-btn" title="Collapse/Expand Panel">◀</button>
+          <button type="button" id="btn-toggle-rail" className="rail-collapse-btn" aria-label="Collapse ship progress" title="Collapse/Expand Panel">▲</button>
         </div>
         <div id="left-rail-body" className="left-rail-body" />
       </aside>
@@ -199,11 +239,11 @@ export function MegaCruiseApp() {
           <span className="minimap-hint" title="Press O to cycle overlays">O</span>
         </div>
         <div className="overlay-bar" id="overlay-bar">
-          <button type="button" className="ov-btn active" data-overlay="normal" title="Standard View">👁</button>
-          <button type="button" className="ov-btn" data-overlay="view" title="Ocean View & Prestige (+25% Cabin Fare on hull edges!)">🌊</button>
-          <button type="button" className="ov-btn" data-overlay="noise" title="Noise (dB) — walls block noise from Casinos/Theaters!">🔊</button>
-          <button type="button" className="ov-btn" data-overlay="hygiene" title="Hygiene & Smell — walls block toilet & galley odor!">🦠</button>
-          <button type="button" className="ov-btn" data-overlay="flow" title="Hallway Flow & Crew Health">🚶</button>
+          <button type="button" className="ov-btn active" data-overlay="normal" aria-label="Standard view" title="Standard View"><HudIcon name="eye" /></button>
+          <button type="button" className="ov-btn" data-overlay="view" aria-label="Ocean view overlay" title="Ocean View & Prestige (+25% Cabin Fare on hull edges!)"><HudIcon name="layers" /></button>
+          <button type="button" className="ov-btn" data-overlay="noise" aria-label="Noise overlay" title="Noise (dB) — walls block noise from Casinos/Theaters!"><HudIcon name="sound" /></button>
+          <button type="button" className="ov-btn" data-overlay="hygiene" aria-label="Hygiene overlay" title="Hygiene & Smell — walls block toilet & galley odor!"><HudIcon name="hygiene" /></button>
+          <button type="button" className="ov-btn" data-overlay="flow" aria-label="Hallway flow overlay" title="Hallway Flow & Crew Health"><HudIcon name="flow" /></button>
         </div>
         <div id="minimap-body" className="minimap-body" />
       </aside>
@@ -218,29 +258,48 @@ export function MegaCruiseApp() {
       <div id="hud-toast" className="toast" />
 
       {/* ACTIVE TOOL PILL */}
-      <div id="active-tool-pill" className="active-tool-pill" />
+      <div id="active-tool-pill" className="active-tool-pill">
+        <span id="active-tool-text" />
+        <button type="button" id="active-tool-cancel" className="active-tool-cancel" style={{ display: 'none' }} title="Cancel (Esc)">
+          ✕ Cancel
+        </button>
+      </div>
 
       {/* BOTTOM POP-UP SUBMENU */}
       <div id="bottom-drawer" className="floating-drawer bottom-drawer" aria-hidden="true" />
+
+      <div className="hud-compass" role="img" aria-label="North"><span>N</span></div>
 
       {/* FLOATING BOTTOM BUILD TOOLBAR (Purely Tools, Room Zones & Deck Floor!) */}
       <footer id="bottom-dock">
         <div className="dock-group dock-tools">
           <button type="button" className="dock-btn active" id="dock-tool-select" title="Select / Inspect Room (Esc)">
-            <span className="dock-ico">↖</span>
+            <HudIcon name="select" />
             <span className="dock-lbl">Select</span>
           </button>
           <button type="button" className="dock-btn" id="dock-tool-wall" title="Two-Click Orthogonal Walls (Shift+Click to delete)">
-            <span className="dock-ico">🧱</span>
+            <HudIcon name="wall" />
             <span className="dock-lbl">Wall</span>
           </button>
           <button type="button" className="dock-btn" id="dock-tool-door" title="Doors — click an edge to place a cabin door (walkable; still separates rooms)">
-            <span className="dock-ico">🚪</span>
+            <HudIcon name="door" />
             <span className="dock-lbl">Doors</span>
           </button>
+          <button type="button" className="dock-btn" id="dock-tool-hallway" title="Hallway Zone — paint free walkways so guests and crew can route between rooms">
+            <span className="dock-ico">🚶</span>
+            <span className="dock-lbl">Hall</span>
+          </button>
           <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
-            <span className="dock-ico">🗑</span>
+            <HudIcon name="clear" />
             <span className="dock-lbl">Clear</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-copy" title="Copy zones — drag a box to grab whole zones + walls/doors (Ctrl+C)">
+            <span className="dock-ico">📋</span>
+            <span className="dock-lbl">Copy</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied zones at the hovered tile (Ctrl+V)">
+            <span className="dock-ico">📥</span>
+            <span className="dock-lbl">Paste</span>
           </button>
         </div>
 
@@ -248,19 +307,19 @@ export function MegaCruiseApp() {
 
         <nav className="dock-group dock-categories" aria-label="Build Room Zones">
           <button type="button" className="dock-btn" data-bottom-menu="cabins">
-            <span className="dock-ico">🛏</span>
+            <HudIcon name="cabins" />
             <span className="dock-lbl">Cabins</span>
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="food">
-            <span className="dock-ico">🍔</span>
+            <HudIcon name="food" />
             <span className="dock-lbl">Food</span>
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="fun">
-            <span className="dock-ico">🎰</span>
+            <HudIcon name="fun" />
             <span className="dock-lbl">Fun</span>
           </button>
           <button type="button" className="dock-btn" data-bottom-menu="ops">
-            <span className="dock-ico">🚽</span>
+            <HudIcon name="settings" />
             <span className="dock-lbl">Utilities</span>
           </button>
         </nav>
@@ -282,6 +341,12 @@ export function MegaCruiseApp() {
 
       {/* STORY EVENT & VOYAGE DEBRIEF MODALS */}
       <div id="modal-overlay" className="modal-overlay" />
+
+      <div className="mobile-rotate-card" role="status">
+        <div className="mobile-rotate-icon" aria-hidden="true">↻</div>
+        <strong>Turn your phone sideways</strong>
+        <span>Mega Cruise plays in landscape so the ship and controls have room.</span>
+      </div>
     </>
   );
 }
