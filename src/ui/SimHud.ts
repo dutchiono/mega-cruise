@@ -1,4 +1,4 @@
-import { WallEdge } from '@/core/DeckManager';
+import { StairMode, WallEdge } from '@/core/DeckManager';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
@@ -41,18 +41,56 @@ import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction'
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
-export type HudToolMode = 'select' | 'wall' | 'door' | 'build' | 'demolish' | 'copy';
+export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 type BottomMenuId =
   | 'cabins'
   | 'food'
   | 'fun'
   | 'ops'
+  | 'stairs'
   | 'crew'
   | 'voyage'
   | 'unlocks'
   | 'achievements'
   | 'log';
+
+const STAIR_OPTIONS: {
+  id: StairMode;
+  name: string;
+  accent: string;
+  blurb: string;
+  detail: string;
+}[] = [
+  {
+    id: 'column',
+    name: 'Stair Column',
+    accent: '#d3ac58',
+    blurb: 'All decks · same cell',
+    detail: 'Builds a staircase connecting every current deck on the targeted cell. Blocked if any deck in the column already has a room there.',
+  },
+  {
+    id: 'up_down',
+    name: 'Up/Down Stair',
+    accent: '#e8cc88',
+    blurb: 'Bidirectional link',
+    detail: 'Up/down graphic on this cell, down stair on the deck above, up stair on the deck below. Needs neighboring decks; blocked by rooms on those cells.',
+  },
+  {
+    id: 'up',
+    name: 'Up Stair',
+    accent: '#c9b06a',
+    blurb: 'Climb one deck',
+    detail: 'Up stair on this cell plus a down stair on the next highest deck. Blocked if either cell has a room.',
+  },
+  {
+    id: 'down',
+    name: 'Down Stair',
+    accent: '#b89a55',
+    blurb: 'Descend one deck',
+    detail: 'Down stair on this cell plus an up stair on the next lowest deck. Blocked if either cell has a room.',
+  },
+];
 
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
   cabins: {
@@ -82,7 +120,7 @@ export interface HudBridge {
   onDeckUp: () => void;
   onDeckDown: () => void;
   onSelectDeck: (z: number) => void;
-  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId) => void;
+  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode) => void;
   getSelectedCell: () => { x: number; y: number } | null;
   getOverlayMode: () => OverlayMode;
   onSetOverlay: (mode: OverlayMode) => void;
@@ -101,6 +139,7 @@ export class SimHud {
   private openBottomMenu: BottomMenuId | null = null;
   private toolMode: HudToolMode = 'select';
   private selectedBuildRoom: RoomTypeId = 'bunk';
+  private selectedStairMode: StairMode = 'column';
 
   private lastSnap: SimSnapshot | null = null;
   private expandedCrew = new Set<string>();
@@ -144,9 +183,10 @@ export class SimHud {
     return true;
   }
 
-  setToolState(mode: HudToolMode, roomType?: RoomTypeId): void {
+  setToolState(mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode): void {
     this.toolMode = mode;
     if (roomType) this.selectedBuildRoom = roomType;
+    if (stairMode) this.selectedStairMode = stairMode;
     this.lastDrawerSig = '';
     this.lastInspectorSig = '';
     if (this.lastSnap) this.render(this.lastSnap);
@@ -226,6 +266,9 @@ export class SimHud {
       this.bridge.onSelectTool('door');
       this.forceRefresh();
     }, { signal });
+
+    // Stairs button also has data-bottom-menu="stairs"; the shared bottom-menu
+    // handler opens the popup. Keep a dedicated listener only for tool chrome.
 
     document.getElementById('dock-tool-demolish')?.addEventListener('click', () => {
       this.toolMode = 'demolish';
@@ -388,6 +431,7 @@ export class SimHud {
       phase: snap.phase,
       tool: this.toolMode,
       buildRoom: this.selectedBuildRoom,
+      stairMode: this.selectedStairMode,
       deck,
       stars: snap.stars,
       voyage: snap.voyageNumber,
@@ -583,6 +627,9 @@ export class SimHud {
     document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall');
     document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     document
+      .getElementById('dock-tool-stairs')
+      ?.classList.toggle('active', this.toolMode === 'stairs' || this.openBottomMenu === 'stairs');
+    document
       .getElementById('dock-tool-hallway')
       ?.classList.toggle('active', this.toolMode === 'build' && this.selectedBuildRoom === 'hallway');
     const demBtn = document.getElementById('dock-tool-demolish') as HTMLButtonElement | null;
@@ -663,9 +710,16 @@ export class SimHud {
           'active-tool-text',
           'Doors — click an edge to place a cabin door · rooms stay separate · crew can walk through · Clear removes doors'
         );
+      } else if (this.toolMode === 'stairs') {
+        const opt = STAIR_OPTIONS.find((o) => o.id === this.selectedStairMode) ?? STAIR_OPTIONS[0];
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached(
+          'active-tool-text',
+          `Stairs: ${opt.name} — click a cell to place · red ghost = room blocking · Clear removes stairs · Esc to finish`
+        );
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-text', 'Clear Tool — drag to clear walls, doors, and whole rooms · Esc to finish');
+        this.setTextCached('active-tool-text', 'Clear Tool — drag to clear walls, doors, stairs, and whole rooms · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }
@@ -1014,9 +1068,9 @@ export class SimHud {
       btn.setAttribute('aria-pressed', String(btn.dataset.overlay === mode));
     });
 
-    const sig = `${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
+    const sig = `${snap.phase}|${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
       roomsOnDeck.map((r) => `${r.id}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 10)}`).join(',') +
-      `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}`;
+      `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}|st${snap.hallwayReport.stairCells.map((c) => `${c.x},${c.y},${c.z}`).join(';')}`;
     if (sig === this.lastMinimapSig) return;
     this.lastMinimapSig = sig;
 
@@ -1027,6 +1081,7 @@ export class SimHud {
     }
     const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
     const gw = snap.hallwayReport.gangwayCell;
+    const showEntry = deck.activeDeck > 0 || snap.phase === 'drydock';
 
     const cellPx = Math.max(8, Math.min(20, Math.floor(208 / Math.max(deck.width, 1))));
     const svgW = deck.width * cellPx + 2;
@@ -1040,7 +1095,11 @@ export class SimHud {
         let fill = '#001724';
 
         if (mode === 'normal') {
-          if (x === gw.x && y === gw.y) fill = '#2b6cb0';
+          const isStair = snap.hallwayReport.stairCells.some(
+            (s) => s.x === x && s.y === y && s.z === deck.activeDeck
+          );
+          if (isStair) fill = '#2b6cb0';
+          else if (showEntry && x === gw.x && y === gw.y) fill = deck.activeDeck === 0 ? '#ff8c24' : '#2b6cb0';
           else if (room) {
             const category = ROOM_CATALOG[room.typeId].category;
             fill = room.broken
@@ -1104,7 +1163,9 @@ export class SimHud {
 
     const gwCx = 1 + gw.x * cellPx + cellPx / 2;
     const gwCy = 1 + gw.y * cellPx + cellPx / 2;
-    const gwMark = `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="#ffd54f" stroke="#0b131e" stroke-width="1" />`;
+    const gwMark = showEntry
+      ? `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="${deck.activeDeck === 0 ? '#ff8c24' : '#ffd54f'}" stroke="#0b131e" stroke-width="1" />`
+      : '';
 
     const deckTabs = Array.from({ length: deck.deckCount }, (_, z) => {
       const cnt = snap.rooms.filter((r) => r.z === z).length;
@@ -1112,7 +1173,12 @@ export class SimHud {
     }).join('');
 
     const legendByMode: Record<OverlayMode, string> = {
-      normal: 'Blueprint · Gold dot = Gangway / Stairs',
+      normal:
+        deck.activeDeck > 0
+          ? 'Blueprint · Blue/Gold = Stairs'
+          : showEntry
+            ? 'Blueprint · Orange = Gangway (not buildable) · Blue = Stairs'
+            : 'Blueprint · Blue = Stairs',
       view: '🌊 Ocean View: Cyan hull edges = +25% Cabin Fare!',
       noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
       hygiene: '🦠 Hygiene: Green = Smell/Clogs · Walls block odor!',
@@ -1590,6 +1656,34 @@ export class SimHud {
   private renderBottomMenuHtml(snap: SimSnapshot, menu: BottomMenuId): string {
     const inDrydock = snap.phase === 'drydock';
 
+    if (menu === 'stairs') {
+      const cards = STAIR_OPTIONS.map((opt) => {
+        const active = this.toolMode === 'stairs' && this.selectedStairMode === opt.id;
+        return `
+          <button type="button" class="card clickable ${active ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
+            data-build-stair="${opt.id}" ${!inDrydock ? 'disabled' : ''}>
+            <div class="card-head">
+              <span class="swatch" style="background:${opt.accent}"></span>
+              <strong>${opt.name}</strong>
+              <span class="price">FREE</span>
+            </div>
+            <div class="card-meta">${opt.blurb}</div>
+            <div class="card-sub">${opt.detail}</div>
+          </button>`;
+      }).join('');
+      return `
+        <div class="drawer-header">
+          <div>
+            <h3>Stairs &amp; Deck Links</h3>
+            <p class="drawer-sub">${inDrydock
+              ? 'Pick a stair type, then click a deck cell. Stair cells stay clear of rooms and seed Hallway / Set Sail access.'
+              : 'Return to Drydock to place or remodel stairs.'}</p>
+          </div>
+          <button type="button" class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="submenu-grid">${cards}</div>`;
+    }
+
     if (menu === 'cabins' || menu === 'food' || menu === 'fun' || menu === 'ops') {
       const group = ROOM_GROUPS[menu];
       const cards = group.ids
@@ -2066,6 +2160,17 @@ export class SimHud {
         // Auto-close the submenu so you get an unobstructed full-screen view to drag-zone!
         this.openBottomMenu = null;
         this.bridge.onSelectTool('build', roomType);
+        this.forceRefresh();
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-build-stair]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.buildStair as StairMode;
+        this.toolMode = 'stairs';
+        this.selectedStairMode = mode;
+        this.openBottomMenu = null;
+        this.bridge.onSelectTool('stairs', undefined, mode);
         this.forceRefresh();
       });
     });

@@ -7,7 +7,8 @@ import { createDrydockLayout } from '@/systems/DrydockLayout';
 const STORAGE_KEY = 'mega_cruise_save_v2';
 type Cell = { x: number; y: number; rotation?: number };
 type SavedRoom = { id: string; code: string; typeId: string; rotation?: number; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
-type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number }[]; doors: { x: number; y: number; z: number; edge: number }[] };
+type SavedStair = { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down' };
+type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number }[]; doors: { x: number; y: number; z: number; edge: number }[]; stairs?: SavedStair[] };
 
 /** World-space fixtures are projected independently of the input implementation. */
 function project(page: Page, x: number, y: number, w = 10, h = 6, deck = 0, azimuth = Math.PI * 3 / 4, zoom = 1.35): Cell {
@@ -61,7 +62,7 @@ function starterSave(): SavedGame {
   return {
     sim: { v: 1, funds: 100_000, hullWidth: 10, hullHeight: 6, deckCount: 1, vesselClassId: 'coastal_bucket', nextRoomSeq: 10,
       rooms: [room(1, 'bunk', 0, 1), room(2, 'staff_cabin', 3, 4), room(3, 'snack', 4, 1), room(4, 'toilet', 8, 1, 0, 1, 2)] },
-    walls: [], doors: [],
+    walls: [], doors: [], stairs: [],
   };
 }
 
@@ -72,6 +73,8 @@ test('renders Three.js, zones rooms, inspects and saves the playable layout acro
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(1);
+  // Fresh vessel is a blank slate — no preinstalled perimeter walls.
+  expect((await saved(page))?.walls ?? []).toEqual([]);
   await zone(page, 'cabins', 'bunk', 0, 1, 1, 2);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
   await zone(page, 'cabins', 'staff_cabin', 3, 4, 4, 5);
@@ -166,6 +169,8 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
   await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
   await page.locator('[data-stamp-deck]').click();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  // Newly purchased / stamped decks stay blank — no auto perimeter walls on z=1.
+  expect(((await saved(page))?.walls ?? []).filter((w) => w.z === 1)).toEqual([]);
   await page.keyboard.press('Escape');
   await page.keyboard.press('q');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
@@ -284,6 +289,20 @@ test('hallway zones and drag-to-extend survive the merge into the 3D build tools
   const corridor = (await saved(page))!.sim.rooms.find((room) => room.typeId === 'hallway')!;
   expect(corridor.cells).toHaveLength(4);
   expect((await saved(page))!.sim.funds).toBe(funds);
+  // Hall drag that includes the gold gangway (x=5 on a 10-wide hull) must succeed,
+  // skipping the reserved entrance tile so Set Sail connectivity still works.
+  await drag(page, project(page, 5, 0), project(page, 5, 3));
+  await expect.poll(async () => {
+    const halls = (await saved(page))?.sim.rooms.filter((room) => room.typeId === 'hallway') ?? [];
+    return halls.some((room) => room.cells.some((c) => c.x === 5 && c.y === 1));
+  }).toBe(true);
+  const fromGangway = (await saved(page))!.sim.rooms.find(
+    (room) => room.typeId === 'hallway' && room.cells.some((c) => c.x === 5 && c.y === 1)
+  )!;
+  expect(fromGangway.cells.every((c) => !(c.x === 5 && c.y === 0))).toBe(true);
+  expect(fromGangway.cells).toEqual(
+    expect.arrayContaining([{ x: 5, y: 1 }, { x: 5, y: 2 }, { x: 5, y: 3 }])
+  );
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   expect((await saved(page))!.sim.rooms.find((room) => room.id === corridor.id)?.cells).toEqual(corridor.cells);
@@ -429,30 +448,43 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
   });
 }
 
-test('free-camera orbit preserves deck picking; drydock tracker is dismissible', async ({ page }) => {
+test('reference home view overrides the retired flip setting and preserves picking after reload', async ({ page }) => {
   await seed(page, starterSave());
   await page.addInitScript(() => localStorage.setItem('mega_cruise_view_facing_left', 'true'));
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('#btn-flip-view')).toHaveCount(0);
-  // Drydock-only tracker exists but is not a mid-screen sailing route strip.
-  await expect(page.locator('#voyage-tracker')).toHaveCount(1);
   await expect(page.locator('#voyage-tracker')).toBeVisible();
   await page.locator('#btn-dismiss-voyage-tracker').click();
   await expect(page.locator('#voyage-tracker')).toBeHidden();
-  const canvas = page.locator('canvas[data-renderer="three"]');
-  const box = await canvas.boundingBox();
-  expect(box).toBeTruthy();
-  const cx = box!.x + box!.width / 2;
-  const cy = box!.y + box!.height / 2;
-  // Middle-drag orbit (free camera) — flip-view button removed as redundant.
-  await page.mouse.move(cx, cy);
+  await page.mouse.move(800, 500);
   await page.mouse.down({ button: 'middle' });
-  await page.mouse.move(cx + 80, cy + 20);
+  await page.mouse.move(880, 500, { steps: 5 });
   await page.mouse.up({ button: 'middle' });
+  const orbited = project(page, 0, 1, 10, 6, 0, Math.PI * 3 / 4 - 0.48);
+  await page.mouse.click(orbited.x, orbited.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.keyboard.press('v');
   const point = project(page, 0, 1);
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 910, y: 540 });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, 300);
+  await page.mouse.move(1100, 650);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(1180, 690, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.press('v');
+  const crewCabin = project(page, 3, 4);
+  await page.mouse.click(crewCabin.x, crewCabin.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1B');
+  await page.mouse.wheel(0, -250);
   await page.keyboard.press('v');
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
@@ -502,6 +534,68 @@ test('Pier 9 basin stays dry during refits and restores the ocean for sailing', 
   await expect.poll(isConcrete).toBe(true);
 });
 
+test('stairs tool places a column, blocks rooms, and persists through reload', async ({ page }) => {
+  const save = starterSave();
+  save.sim.rooms = [];
+  save.sim.deckCount = 2;
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-stairs').click();
+  await expect(page.locator('[data-build-stair="column"]')).toBeVisible();
+  await page.locator('[data-build-stair="column"]').click();
+  const point = project(page, 2, 2);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
+  const stairs = (await saved(page))!.stairs!;
+  expect(stairs).toEqual(
+    expect.arrayContaining([
+      { x: 2, y: 2, z: 0, graphic: 'column' },
+      { x: 2, y: 2, z: 1, graphic: 'column' },
+    ])
+  );
+  // Rooms cannot overwrite stair cells.
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  await drag(page, project(page, 2, 2), project(page, 3, 3));
+  await expect(page.locator('#hud-toast')).toContainText(/stairs|Gangway/i);
+  expect((await saved(page))!.sim.rooms).toHaveLength(0);
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))!.stairs).toEqual(
+    expect.arrayContaining([
+      { x: 2, y: 2, z: 0, graphic: 'column' },
+      { x: 2, y: 2, z: 1, graphic: 'column' },
+    ])
+  );
+});
+
+test('up/down stairs place paired graphics and red-block when a neighbor deck has a room', async ({ page }) => {
+  const save = starterSave();
+  save.sim.rooms = [room(1, 'bunk', 3, 2, 1, 1, 1)];
+  save.sim.deckCount = 2;
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-stairs').click();
+  await page.locator('[data-build-stair="up_down"]').click();
+  // Deck 0 targeting (3,2) writes down-stair onto deck 1 — room blocks.
+  await page.mouse.click(project(page, 3, 2).x, project(page, 3, 2).y);
+  await expect(page.locator('#hud-toast')).toContainText(/Blocked/i);
+  expect((await saved(page))?.stairs ?? []).toHaveLength(0);
+  // Clear path: place up/down at empty (1,1) — deck 0 gets up_down, deck 1 gets down.
+  await page.locator('#dock-tool-stairs').click();
+  await page.locator('[data-build-stair="up_down"]').click();
+  await page.mouse.click(project(page, 1, 1).x, project(page, 1, 1).y);
+  await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
+  expect((await saved(page))!.stairs).toEqual(
+    expect.arrayContaining([
+      { x: 1, y: 1, z: 0, graphic: 'up_down' },
+      { x: 1, y: 1, z: 1, graphic: 'down' },
+    ])
+  );
+});
+
 test('drydock land leaves both basins and full-length lock channels clear for every vessel', () => {
   for (const vessel of Object.values(VESSEL_CLASSES)) {
     for (const [width, height] of [[vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight]]) {
@@ -526,5 +620,28 @@ test('drydock land leaves both basins and full-length lock channels clear for ev
         }
       }
     }
+  }
+});
+
+test('compact drydock preserves the original locks and fits every unchanged ship footprint', () => {
+  // Recorded lock anchors for the base and maximum size of each existing vessel.
+  for (const [width, height, outerX, secondCenter] of [
+    [10, 6, -26, -29], [12, 7, -26, -29], [12, 8, -26, -31], [14, 9, -28, -33],
+    [16, 10, -30, -35], [18, 11, -32, -37], [20, 12, -34, -39], [22, 13, -36, -41],
+  ]) {
+    const layout = createDrydockLayout(width, height);
+    expect(layout.locks).toEqual([
+      { centerZ: (height - 1) / 2, width: height + 5, outerX, innerX: -8 },
+      { centerZ: secondCenter, width: height + 5, outerX, innerX: -8 },
+    ]);
+    const [basin] = layout.basins;
+    expect(basin.minX).toBeLessThan(-2);
+    expect(basin.maxX).toBeGreaterThan(width + 2);
+    expect(basin.minZ).toBeLessThan(-2);
+    expect(basin.maxZ).toBeGreaterThan(height + 2);
+    const area = layout.basins.reduce((total, rect) => total + (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ), 0);
+    const previousArea = (Math.max(32, width + 20) + 8)
+      * (height + 5.6 + Math.max(12, height + 5) + Math.max(24, height * 2 + 10));
+    expect(area).toBeLessThan(previousArea * 0.5);
   }
 });

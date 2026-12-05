@@ -47,7 +47,9 @@ export function computeDeckOverlayData(
   height: number,
   z: number,
   roomsOnDeck: RoomInstance[],
-  hasWall: WallChecker
+  hasWall: WallChecker,
+  /** Extra foot-traffic noise seeds (boarding + player stairs). */
+  accessCells: { x: number; y: number }[] = []
 ): DeckOverlayData {
   const total = width * height;
   const idx = (x: number, y: number) => y * width + x;
@@ -98,10 +100,16 @@ export function computeDeckOverlayData(
   const noiseQueue: { x: number; y: number; val: number }[] = [];
 
   // Boarding Gangway / Stairs foot traffic baseline noise
-  const gwX = Math.floor(width / 2);
-  if (gwX >= 0 && gwX < width && height > 0) {
-    noise[idx(gwX, 0)] = Math.max(noise[idx(gwX, 0)], 36);
-    noiseQueue.push({ x: gwX, y: 0, val: 36 });
+  const seeds =
+    accessCells.length > 0
+      ? accessCells
+      : z === 0 && width > 0 && height > 0
+        ? [{ x: Math.floor(width / 2), y: 0 }]
+        : [];
+  for (const seed of seeds) {
+    if (seed.x < 0 || seed.y < 0 || seed.x >= width || seed.y >= height) continue;
+    noise[idx(seed.x, seed.y)] = Math.max(noise[idx(seed.x, seed.y)], 36);
+    noiseQueue.push({ x: seed.x, y: seed.y, val: 36 });
   }
 
   for (const r of roomsOnDeck) {

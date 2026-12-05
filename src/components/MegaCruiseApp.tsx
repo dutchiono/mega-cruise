@@ -277,6 +277,10 @@ export function MegaCruiseApp() {
             <HudIcon name="door" />
             <span className="dock-lbl">Doors</span>
           </button>
+          <button type="button" className="dock-btn" id="dock-tool-stairs" data-bottom-menu="stairs" title="Stairs — place stair columns and up/down links between decks">
+            <HudIcon name="stairs" />
+            <span className="dock-lbl">Stairs</span>
+          </button>
           <button type="button" className="dock-btn" id="dock-tool-hallway" title="Hallway Zone — paint free walkways so guests and crew can route between rooms">
             <span className="dock-ico">🚶</span>
             <span className="dock-lbl">Hall</span>
