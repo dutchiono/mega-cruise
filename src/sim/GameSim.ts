@@ -166,6 +166,7 @@ export class GameSim {
   private voyageHealthSum = 0;
   private voyageClogsCount = 0;
   private tipAccumSec = 0;
+  private drydockTickAccumSec = 0;
 
   private listeners = new Set<Listener>();
 
@@ -1056,6 +1057,11 @@ export class GameSim {
       canHotSwapFlags: this.unlockedTech.has('flag_locker'),
       maritimeHeat: Math.round(this.maritimeHeat),
       speed: this.speed,
+      drydockLaborCostPerMinute: Math.round(
+        this.staff
+          .filter((member) => member.role === 'janitor' || member.role === 'housekeeping')
+          .reduce((sum, member) => sum + member.wagePerLeg / 2, 0)
+      ),
       rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
       staff: this.staff.map((s) => ({ ...s })),
       unlockedTech: [...this.unlockedTech],
@@ -1073,6 +1079,8 @@ export class GameSim {
   /**
    * Drag-and-drop rectangular zone placement (Cities: Skylines / SimTower style):
    * - Single click = 1x1; drag across tiles = WxH room/zone!
+   * - A drag that starts inside an existing zone of the same type extends that zone
+   *   with the new tiles instead of failing on the overlap.
    * - Per-room cabins (Single/Double/Deluxe/Staff) create ONE room with fixed capacity regardless of WxH.
    * - Per-cell zones (Food/Casino/Pool/Theater/Head/MedBay) merge with adjacent same-type zones or create a new multi-cell zone.
    */
@@ -1083,7 +1091,8 @@ export class GameSim {
     x1: number,
     y1: number,
     z: number,
-    expandCabin = false
+    expandCabin = false,
+    origin?: { x: number; y: number }
   ): { ok: boolean; message?: string } {
     const minX = Math.min(x0, x1);
     const maxX = Math.max(x0, x1);
@@ -1106,7 +1115,15 @@ export class GameSim {
     }
 
     const gangway = this.getGangwayCell();
+    const def = ROOM_CATALOG[typeId];
     const cells: { x: number; y: number }[] = [];
+
+    // Starting a drag inside an existing zone of the same type extends it,
+    // instead of rejecting the whole drag as an overlap.
+    const originRoom = origin ? this.getRoomAt(origin.x, origin.y, z) : undefined;
+    const extendTarget =
+      originRoom && originRoom.typeId === typeId ? originRoom : undefined;
+
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         if (x === gangway.x && y === gangway.y) {
@@ -1117,10 +1134,11 @@ export class GameSim {
               : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
           };
         }
-        if (this.getRoomAt(x, y, z)) {
+        const occupant = this.getRoomAt(x, y, z);
+        if (occupant && occupant !== extendTarget) {
           return { ok: false, message: `Tile (${x}, ${y}) is already occupied — drag over empty floor.` };
         }
-        cells.push({ x, y });
+        if (!occupant) cells.push({ x, y });
       }
     }
 
@@ -1131,7 +1149,38 @@ export class GameSim {
       };
     }
 
-    const def = ROOM_CATALOG[typeId];
+    if (extendTarget) {
+      if (cells.length === 0) {
+        return {
+          ok: false,
+          message: `Drag beyond ${def.name} (${extendTarget.code}) to add cells.`,
+        };
+      }
+      const totalCost = cells.length * def.costPerCell;
+      if (this.funds < totalCost) {
+        return {
+          ok: false,
+          message: `Need $${totalCost.toLocaleString()} for ${cells.length} new tiles (Loans always available!).`,
+        };
+      }
+      this.funds -= totalCost;
+      extendTarget.cells.push(...cells);
+      const serveCap = extendTarget.cells.length * def.servePerCell;
+      const bunks = staffBunksForRoom(typeId, extendTarget.cells.length);
+      this.pushLog(
+        typeId === 'hallway'
+          ? `Extended ${def.name} (${extendTarget.code}) by +${cells.length} cells → ${extendTarget.cells.length} cells of free walkway.`
+          : def.countMode === 'per_room'
+            ? `Enlarged ${def.name} (${extendTarget.code}) by +${cells.length} cells → ${extendTarget.cells.length} cells (still ${def.capacity} passenger${def.capacity === 1 ? '' : 's'}/room${bunks > 0 ? `, ${bunks} bunk${bunks === 1 ? '' : 's'}` : ''}, -$${totalCost}).`
+            : `Expanded ${def.name} (${extendTarget.code}) by +${cells.length} cells → ${extendTarget.cells.length} cells (serves ${serveCap} passengers, -$${totalCost}).`,
+        'good'
+      );
+      this.checkMilestones();
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
+
     if (isCrewCabinTooSmall(typeId, cells.length)) {
       return {
         ok: false,
@@ -1156,7 +1205,9 @@ export class GameSim {
       adjacentSame.cells.push(...cells);
       const serveCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
-        `Expanded ${def.name} (${adjacentSame.code}) by +${cells.length} cells → ${adjacentSame.cells.length} cells (serves ${serveCap} pax, -$${totalCost}).`,
+        typeId === 'hallway'
+          ? `Extended ${def.name} (${adjacentSame.code}) by +${cells.length} cells → ${adjacentSame.cells.length} cells of free walkway.`
+          : `Expanded ${def.name} (${adjacentSame.code}) by +${cells.length} cells → ${adjacentSame.cells.length} cells (serves ${serveCap} passengers, -$${totalCost}).`,
         'good'
       );
       this.checkMilestones();
@@ -1185,9 +1236,11 @@ export class GameSim {
     const h = maxY - minY + 1;
     const bunks = staffBunksForRoom(typeId, cells.length);
     this.pushLog(
-      def.countMode === 'per_room'
-        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${bunks > 0 ? `+${bunks} crew bunk${bunks === 1 ? '' : 's'}` : `+${def.capacity} pax/room`} (-$${totalCost}).`
-        : `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells, serves ${cells.length * def.servePerCell} pax (-$${totalCost}).`,
+      typeId === 'hallway'
+        ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells of free walkway.`
+        : def.countMode === 'per_room'
+          ? `Zoned ${w}×${h} ${def.name} (${room.code}) — ${bunks > 0 ? `+${bunks} crew bunk${bunks === 1 ? '' : 's'}` : `+${def.capacity} passenger${def.capacity === 1 ? '' : 's'}/room`} (-$${totalCost}).`
+          : `Zoned ${w}×${h} ${def.name} (${room.code}) — ${cells.length} cells, serves ${cells.length * def.servePerCell} passengers (-$${totalCost}).`,
       'good'
     );
     this.checkMilestones();
@@ -1241,8 +1294,8 @@ export class GameSim {
       const newCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         def.countMode === 'per_cell'
-          ? `Expanded ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (serves ${newCap} pax, -$${tileCost}).`
-          : `Enlarged ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (still ${def.capacity} pax/room, -$${tileCost}).`,
+          ? `Expanded ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (serves ${newCap} passengers, -$${tileCost}).`
+          : `Enlarged ${def.name} (${adjacentSame.code}) to ${adjacentSame.cells.length} cells (still ${def.capacity} passengers/room, -$${tileCost}).`,
         'good'
       );
       this.checkMilestones();
@@ -1271,15 +1324,94 @@ export class GameSim {
     this.funds -= def.cost;
     const room = this.createRoomInternal(typeId, x, y, z);
     this.pushLog(
-      def.countMode === 'per_room'
-        ? `Built ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} pax/room, -$${def.cost}).`
-        : `Zoned ${def.name} (${room.code}) on Deck ${z + 1} (serves ${def.servePerCell}/cell, -$${def.cost}).`,
+      typeId === 'hallway'
+        ? `Zoned 1×1 ${def.name} (${room.code}) on Deck ${z + 1} — free walkway.`
+        : def.countMode === 'per_room'
+          ? `Built ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} passengers/room, -$${def.cost}).`
+          : `Zoned ${def.name} (${room.code}) on Deck ${z + 1} (serves ${def.servePerCell}/cell, -$${def.cost}).`,
       'good'
     );
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
+  }
+
+  /**
+   * Paste a copied room footprint with an exact cell shape (box-copy clipboard).
+   * Charges the same as a fresh room of this type so cloning isn't a free-money glitch.
+   */
+  placeRoomCells(
+    typeId: RoomTypeId,
+    cells: { x: number; y: number }[],
+    z: number
+  ): { ok: boolean; message?: string; roomId?: string } {
+    if (this.phase !== 'drydock') {
+      return { ok: false, message: 'Return to Drydock before pasting rooms.' };
+    }
+    if (cells.length === 0) {
+      return { ok: false, message: 'Copied room has no cells.' };
+    }
+    if (!this.isRoomUnlocked(typeId)) {
+      const reqTier = ROOM_CATALOG[typeId].requiredTier ?? 2;
+      const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
+      return {
+        ok: false,
+        message: `${ROOM_CATALOG[typeId].name} unlocks automatically at ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}!`,
+      };
+    }
+    const def = ROOM_CATALOG[typeId];
+    const gangway = this.getGangwayCell();
+    for (const c of cells) {
+      if (c.x === gangway.x && c.y === gangway.y) {
+        return {
+          ok: false,
+          message: z === 0
+            ? 'Keep the Boarding Gangway tile clear so passengers can board!'
+            : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
+        };
+      }
+      if (this.getRoomAt(c.x, c.y, z)) {
+        return {
+          ok: false,
+          message: `Tile (${c.x}, ${c.y}) is already occupied — paste over empty floor.`,
+        };
+      }
+    }
+    if (isCrewCabinTooSmall(typeId, cells.length)) {
+      return {
+        ok: false,
+        message: `Crew Cabin needs at least ${def.minCells} cells (1×1 is too small — copy a larger zone).`,
+      };
+    }
+    const vessel = VESSEL_CLASSES[this.vesselClassId];
+    if (def.capacity > 0 && this.getCapacity() + def.capacity > vessel.maxCapacity) {
+      return {
+        ok: false,
+        message: `${vessel.name} maxed out at ${vessel.maxCapacity} berths! Commission a bigger Vessel Class.`,
+      };
+    }
+    const totalCost = def.cost + Math.max(0, cells.length - 1) * def.costPerCell;
+    if (this.funds < totalCost) {
+      return { ok: false, message: `Need $${totalCost.toLocaleString()} to paste (take a Bank Loan anytime!).` };
+    }
+
+    this.funds -= totalCost;
+    const anchor = cells[0];
+    const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z);
+    room.cells = cells.map((c) => ({ ...c }));
+    this.pushLog(
+      typeId === 'hallway'
+        ? `Pasted ${def.name} (${room.code}) on Deck ${z + 1} — ${room.cells.length} cells of free walkway.`
+        : def.countMode === 'per_room'
+          ? `Pasted ${def.name} (${room.code}) on Deck ${z + 1} (+${def.capacity} passengers/room, -$${totalCost}).`
+          : `Pasted ${def.name} (${room.code}) on Deck ${z + 1} (${room.cells.length} cells, -$${totalCost}).`,
+      'good'
+    );
+    this.checkMilestones();
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true, roomId: room.id };
   }
 
   private findAdjacentRoomOfType(
@@ -1310,7 +1442,7 @@ export class GameSim {
    * (e.g. Single Cabin → Double Cabin → Deluxe Suite; Snack Bar → Cocktail Bar → Buffet → Michelin;
    *  Slot Floor → Blackjack Tables → Grand Theater).
    */
-  upgradeRoomZone(roomId: string): { ok: boolean; message?: string } {
+  upgradeRoomZone(roomId: string, targetTypeId?: RoomTypeId): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock to upgrade rooms.' };
     }
@@ -1318,10 +1450,12 @@ export class GameSim {
     if (!room) return { ok: false, message: 'Room not found.' };
 
     const curDef = ROOM_CATALOG[room.typeId];
-    if (!curDef.upgradesTo || !curDef.upgradeCost) {
+    const choices = curDef.upgradeOptions ?? (curDef.upgradesTo ? [curDef.upgradesTo] : []);
+    const nextTypeId = targetTypeId ?? choices[0];
+    if (!nextTypeId || !choices.includes(nextTypeId)) {
       return { ok: false, message: `${curDef.name} is already at max tier!` };
     }
-    const nextDef = ROOM_CATALOG[curDef.upgradesTo];
+    const nextDef = ROOM_CATALOG[nextTypeId];
     const reqTier = nextDef.requiredTier ?? 1;
     if (this.getProgressionTier() < reqTier) {
       const tierDef = PROGRESSION_TIERS.find((t) => t.tier === reqTier);
@@ -1340,7 +1474,7 @@ export class GameSim {
       };
     }
 
-    const cost = curDef.upgradeCost;
+    const cost = curDef.upgradeCosts?.[nextTypeId] ?? curDef.upgradeCost ?? 0;
     if (this.funds < cost) {
       return { ok: false, message: `Need $${cost.toLocaleString()} (Quick Loan always available!).` };
     }
@@ -1952,10 +2086,14 @@ export class GameSim {
   }
 
   tick(rawDtSec: number): void {
-    if (this.phase !== 'sailing') return;
     if (this.speed === 0 || this.activeEvent) return;
 
     const dt = Math.min(rawDtSec, 0.25) * this.speed;
+    if (this.phase === 'drydock') {
+      this.simulateDrydockWork(dt);
+      return;
+    }
+    if (this.phase !== 'sailing') return;
     const currentPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
     if (!currentPort) {
       this.finishVoyage();
@@ -2045,6 +2183,53 @@ export class GameSim {
     }
 
     this.emit();
+  }
+
+  /**
+   * Drydock is a real paid work shift, not frozen menu time. Cleaners keep the
+   * ship ready between voyages; pausing the clock stops both work and wages.
+   */
+  private simulateDrydockWork(dt: number): void {
+    const cleaners = this.staff.filter(
+      (member) => member.role === 'janitor' || member.role === 'housekeeping'
+    );
+    if (cleaners.length === 0 || this.funds <= 0) return;
+
+    let changed = false;
+    for (const member of cleaners) {
+      const assignedIds = getAssignedRoomIds(member);
+      const assigned = assignedIds
+        .map((id) => this.rooms.find((room) => room.id === id))
+        .filter((room): room is RoomInstance => Boolean(room));
+      const pool = member.role === 'housekeeping'
+        ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
+        : this.rooms.filter((room) => room.typeId !== 'hallway');
+      const target = [...assigned, ...pool]
+        .filter((room, index, all) => all.findIndex((item) => item.id === room.id) === index)
+        .sort((a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness)[0];
+      if (!target || (!target.broken && target.cleanliness >= 100)) {
+        member.activeRoomId = null;
+        continue;
+      }
+
+      member.activeRoomId = target.id;
+      const before = target.cleanliness;
+      target.cleanliness = clamp(target.cleanliness + (member.role === 'janitor' ? 7 : 5) * dt, 0, 100);
+      if (target.broken && target.cleanliness >= 75) {
+        target.broken = false;
+        this.pushLog(`${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
+      }
+      changed ||= target.cleanliness !== before;
+    }
+
+    if (!changed) return;
+    const wagePerSecond = cleaners.reduce((sum, member) => sum + member.wagePerLeg / 120, 0);
+    this.funds = Math.max(0, this.funds - wagePerSecond * dt);
+    this.drydockTickAccumSec += dt;
+    if (this.drydockTickAccumSec >= 0.5) {
+      this.drydockTickAccumSec = 0;
+      this.emit();
+    }
   }
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
@@ -2275,10 +2460,14 @@ export class GameSim {
     let funServe = 0;
     let utilServe = 0;
     let medServe = 0;
+    let openPlanPenalty = 0;
+    let habitableRoomCount = 0;
 
     const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
+      if (room.typeId === 'hallway') continue;
+      habitableRoomCount += 1;
       cleanSum += room.cleanliness;
       if (room.broken) {
         brokenCount += 1;
@@ -2291,12 +2480,18 @@ export class GameSim {
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
-      // Extra cells in a Cabin grant a comfort bonus (even though headcount stays fixed per room!)
-      const comfortExtra = def.countMode === 'per_room' && room.cells.length >= def.minCells ? 0.35 : 0;
+      // Extra cells in a Cabin grant a comfort bonus when the footprint matches
+      // the catalog ideal. Oversized "open-plan" cabins start to feel like a
+      // hostel: a small happiness drag per extra cell (hint only before this).
+      const sizeFit = getCabinSizeFit(room);
+      const comfortExtra = sizeFit?.fit === 'ideal' ? 0.35 : 0;
+      if (sizeFit && sizeFit.fit === 'off' && sizeFit.cells > sizeFit.ideal) {
+        openPlanPenalty += Math.min(5, (sizeFit.cells - sizeFit.ideal) * 0.75);
+      }
       happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
     }
 
-    const avgClean = this.rooms.length > 0 ? cleanSum / this.rooms.length : 100;
+    const avgClean = habitableRoomCount > 0 ? cleanSum / habitableRoomCount : 100;
     const pax = Math.max(1, this.passengers);
     const envMap = this.computeAllRoomEnv();
     let noisyCabins = 0;
@@ -2333,7 +2528,8 @@ export class GameSim {
         happyBonus * 3.2 -
         brokenCount * 12 -
         noisyCabins * 5.5 -
-        smellyRooms * 3.5,
+        smellyRooms * 3.5 -
+        Math.min(12, openPlanPenalty),
       5,
       100
     );
@@ -2605,9 +2801,10 @@ export class GameSim {
 
     // 2. Filter eligible tag-gated events
     const roomTypes = new Set(this.rooms.map((r) => r.typeId));
+    const habitableRooms = this.rooms.filter((r) => r.typeId !== 'hallway');
     const avgClean =
-      this.rooms.length > 0
-        ? this.rooms.reduce((s, r) => s + r.cleanliness, 0) / this.rooms.length
+      habitableRooms.length > 0
+        ? habitableRooms.reduce((s, r) => s + r.cleanliness, 0) / habitableRooms.length
         : 100;
     const stars = this.getStars();
 

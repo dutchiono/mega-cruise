@@ -78,6 +78,17 @@ export class ShipDeckScene extends Phaser.Scene {
   /** First click of Michael's two-click orthogonal wall placement; null when idle. */
   private wallStart: { x: number; y: number; edge: WallEdge } | null = null;
   private wallPreviewEnd: { x: number; y: number } | null = null;
+  /** Copied zone footprint(s) + their walls/doors, anchored at the union's top-left cell. */
+  private clipboard: {
+    width: number;
+    height: number;
+    rooms: { typeId: RoomTypeId; cells: { dx: number; dy: number }[] }[];
+    walls: { dx: number; dy: number; edge: WallEdge }[];
+    doors: { dx: number; dy: number; edge: WallEdge }[];
+  } | null = null;
+  /** Active drag box while the Copy tool is highlighting zones. */
+  private copyBoxStart: { x: number; y: number } | null = null;
+  private copyBoxEnd: { x: number; y: number } | null = null;
 
   private roomRedrawAccum = 0;
   private keyAbort: AbortController | null = null;
@@ -182,6 +193,10 @@ export class ShipDeckScene extends Phaser.Scene {
         if (roomType) this.buildRoomType = roomType;
         this.cancelWallPlacement();
         this.cancelDemolishDrag();
+        if (mode !== 'copy') {
+          this.copyBoxStart = null;
+          this.copyBoxEnd = null;
+        }
         // Drop sticky yellow cell highlight when leaving Select / after any tool switch.
         this.selectedCell = null;
         this.hoveredEdge = null;
@@ -199,6 +214,18 @@ export class ShipDeckScene extends Phaser.Scene {
       getOverlayData: () => this.computeActiveDeckOverlay(),
       getWallSegments: (z) => this.deckManager.getWallSegments(z),
       onResetShip: () => this.resetToNewShip(),
+      getClipboardInfo: () => {
+        if (!this.clipboard) return null;
+        const rooms = this.clipboard.rooms;
+        const label =
+          rooms.length === 1
+            ? ROOM_CATALOG[rooms[0].typeId].name
+            : `${rooms.length} zones`;
+        return `${label} (${this.clipboard.width}×${this.clipboard.height})`;
+      },
+      onCopyRoom: () => this.enterCopyMode(),
+      onCancelCopy: () => this.cancelCopyMode(),
+      onPasteRoom: () => this.pasteClipboard(),
     });
 
     this.wireKeyboardShortcuts();
@@ -275,8 +302,30 @@ export class ShipDeckScene extends Phaser.Scene {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLSelectElement ||
+          target instanceof HTMLTextAreaElement ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
         const key = e.key.toLowerCase();
+
+        // Clipboard tools for rooms + their walls/doors (don't steal normal text copy).
+        if ((e.ctrlKey || e.metaKey) && key === 'c') {
+          if (window.getSelection()?.toString()) return;
+          e.preventDefault();
+          this.enterCopyMode();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && key === 'v') {
+          e.preventDefault();
+          this.pasteClipboard();
+          return;
+        }
+
         if (key === 'q' || e.key === 'PageDown') {
           this.stepDeck(-1);
         } else if (key === 'e' || e.key === 'PageUp') {
@@ -286,6 +335,8 @@ export class ShipDeckScene extends Phaser.Scene {
             this.cancelWallPlacement();
           } else if (this.hud.closeMenus()) {
             // Closed open top/bottom submenu drawer
+          } else if (this.toolMode === 'copy') {
+            this.cancelCopyMode();
           } else {
             this.toolMode = 'select';
             this.zoneDragStart = null;
@@ -545,6 +596,27 @@ export class ShipDeckScene extends Phaser.Scene {
       const floorKey = `room-floor-${room.typeId}`;
       const propKey = `prop-${room.typeId}`;
       const isPool = room.typeId === 'pool';
+      const cellCount = room.cells.length;
+      const def = ROOM_CATALOG[room.typeId];
+
+      // Cabins furnish beds, not floor tiles. A big Single used to sprout a
+      // dormitory of beds because props were placed every other cell; keep the
+      // open-plan footprint and only place the beds the room actually sells.
+      // (Double bed sprite = 2 guests, crew bunk sprite = 1 bunk per 2 cells.)
+      const isCabin = def.category === 'cabin';
+      const bedCount = isCabin
+        ? def.staffCapacity > 0
+          ? Math.max(1, staffBunksForRoom(room.typeId, cellCount))
+          : Math.max(1, Math.min(cellCount, Math.ceil(def.capacity / 2)))
+        : 0;
+      const bedCellIndices = new Set<number>();
+      if (isCabin && bedCount > 0) {
+        for (let i = 0; i < bedCount; i++) {
+          const idx = Math.min(cellCount - 1, Math.floor(((i + 0.5) * cellCount) / bedCount));
+          bedCellIndices.add(idx);
+        }
+      }
+      const propStride = isPool ? 4 : 2;
 
       room.cells.forEach((cell, cellIdx) => {
         const scr = isoToScreen(cell.x, cell.y);
@@ -565,8 +637,14 @@ export class ShipDeckScene extends Phaser.Scene {
 
         // 3. Smartly spaced 3D isometric furniture prop sprite (avoid crowding multi-cell pools/cabins)
         const showProp =
-          room.cells.length === 1 ||
-          (isPool ? cellIdx === 0 || cellIdx % 4 === 2 : cellIdx % 2 === 0 || room.cells.length <= 2);
+          room.typeId === 'hallway'
+            ? false
+            : isCabin
+              ? bedCellIndices.has(cellIdx)
+              : cellCount === 1 ||
+                (isPool
+                  ? cellIdx === 0 || cellIdx % propStride === 2
+                  : cellIdx % propStride === 0 || cellCount <= 2);
         if (showProp) {
           const propDepth = 2.25 + sy * 0.0001;
           acquire(this.roomPropPool, propUsed++, sx, sy - 9, propKey, propDepth);
@@ -711,6 +789,8 @@ export class ShipDeckScene extends Phaser.Scene {
     const visibleIds = new Set<string>();
 
     for (const room of roomsOnDeck) {
+      // Corridors are self-explanatory on the deck — skip floating room-code labels.
+      if (room.typeId === 'hallway') continue;
       visibleIds.add(room.id);
       const def = ROOM_CATALOG[room.typeId];
       let sumX = 0;
@@ -729,6 +809,14 @@ export class ShipDeckScene extends Phaser.Scene {
       const stInfo = snap.roomStaffing[room.id];
       const bunks = staffBunksForRoom(room.typeId, room.cells.length);
       const isCrewHousing = bunks > 0;
+
+      const required = stInfo?.requiredStaffCount ?? 0;
+      const covering = stInfo?.coveringStaffCount ?? 0;
+      const staffed = stInfo?.status === 'staffed' || stInfo?.status === 'boosted';
+      const needsCrew = required > 0 && !staffed;
+      const shownCovering = Math.min(required, Math.round(covering * 10) / 10);
+      const staffTag =
+        required > 0 ? `${needsCrew ? '! ' : ''}${shownCovering}/${required}` : '';
 
       let detail = '';
       if (showDetail) {
@@ -756,15 +844,18 @@ export class ShipDeckScene extends Phaser.Scene {
         }
       }
 
-      const content = detail ? `${room.code}\n${detail}` : `${room.code}`;
+      const head = staffTag ? `${room.code} ${staffTag}` : room.code;
+      const content = detail ? `${head}\n${detail}` : head;
       const color =
         isDisconnected || stInfo?.status === 'closed'
           ? '#ff8a80'
           : room.broken
             ? '#ffebee'
-            : assignedFirst && showDetail
-              ? '#fff8c4'
-              : '#ffffff';
+            : needsCrew
+              ? '#ffb74d'
+              : assignedFirst && showDetail
+                ? '#fff8c4'
+                : '#ffffff';
 
       let label = this.roomLabelsById.get(room.id);
       if (!label) {
@@ -924,23 +1015,95 @@ export class ShipDeckScene extends Phaser.Scene {
       }
       return;
     }
+    if (this.toolMode === 'copy') {
+      const z = this.deckManager.getActiveDeck();
+      const rect = this.copyBoxStart
+        ? DeckManager.normalizeRect(this.copyBoxStart, this.copyBoxEnd ?? this.copyBoxStart)
+        : null;
+      const touched = new Map<string, RoomInstance>();
+      const addRoomAt = (x: number, y: number) => {
+        const room = this.sim.getRoomAt(x, y, z);
+        if (room) touched.set(room.id, room);
+      };
+      if (rect) {
+        for (let x = rect.x0; x <= rect.x1; x++) {
+          for (let y = rect.y0; y <= rect.y1; y++) {
+            addRoomAt(x, y);
+            GridInteraction.fillCellHighlight(
+              x,
+              y,
+              this.hoverGraphics,
+              this.gridOffsetX,
+              this.gridOffsetY,
+              0x6bcf8e,
+              0.2
+            );
+            GridInteraction.drawCellHighlight(
+              x,
+              y,
+              this.hoverGraphics,
+              this.gridOffsetX,
+              this.gridOffsetY,
+              0x6bcf8e,
+              0.9,
+              2
+            );
+          }
+        }
+      } else if (this.hoveredCell) {
+        addRoomAt(this.hoveredCell.x, this.hoveredCell.y);
+      }
+      // Paint the whole room footprint(s) that the box would grab, so a partial
+      // drag still shows the full zone that gets copied.
+      for (const room of touched.values()) {
+        for (const cell of room.cells) {
+          GridInteraction.fillCellHighlight(
+            cell.x,
+            cell.y,
+            this.hoverGraphics,
+            this.gridOffsetX,
+            this.gridOffsetY,
+            0x9ef0b8,
+            0.32
+          );
+          GridInteraction.drawCellHighlight(
+            cell.x,
+            cell.y,
+            this.hoverGraphics,
+            this.gridOffsetX,
+            this.gridOffsetY,
+            0x2fbf71,
+            0.95,
+            2.5
+          );
+        }
+      }
+      return;
+    }
     if (this.toolMode === 'build' && this.zoneDragStart && this.zoneDragEnd) {
       const z = this.deckManager.getActiveDeck();
       const rect = DeckManager.normalizeRect(this.zoneDragStart, this.zoneDragEnd);
       const blockedByWall = this.deckManager.hasInteriorWallInRect(rect, z);
       const accent = ROOM_CATALOG[this.buildRoomType].accentColor;
       const gangway = this.deckManager.getGangwayCell();
+      const originRoom = this.sim.getRoomAt(this.zoneDragStart.x, this.zoneDragStart.y, z);
+      const extendTarget =
+        originRoom && originRoom.typeId === this.buildRoomType ? originRoom : undefined;
       let hasOverlap = false;
       let cellCount = 0;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
           cellCount += 1;
-          if ((x === gangway.x && y === gangway.y) || this.sim.getRoomAt(x, y, z)) {
+          const occupant = this.sim.getRoomAt(x, y, z);
+          if (
+            (x === gangway.x && y === gangway.y) ||
+            (occupant && occupant !== extendTarget)
+          ) {
             hasOverlap = true;
           }
         }
       }
-      const tooSmall = isCrewCabinTooSmall(this.buildRoomType, cellCount);
+      const tooSmall = !extendTarget && isCrewCabinTooSmall(this.buildRoomType, cellCount);
       const invalid = blockedByWall || hasOverlap || tooSmall;
       const color = invalid ? 0xe57373 : accent;
       for (let x = rect.x0; x <= rect.x1; x++) {
@@ -1060,6 +1223,10 @@ export class ShipDeckScene extends Phaser.Scene {
 
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
     if (pointer.rightButtonDown()) {
+      if (this.toolMode === 'copy') {
+        this.cancelCopyMode();
+        return;
+      }
       if (this.wallStart) this.cancelWallPlacement();
       if (this.zoneDragStart) {
         this.zoneDragStart = null;
@@ -1108,6 +1275,15 @@ export class ShipDeckScene extends Phaser.Scene {
       return;
     }
 
+    if (this.toolMode === 'copy') {
+      if (this.hoveredCell) {
+        this.copyBoxStart = { ...this.hoveredCell };
+        this.copyBoxEnd = { ...this.hoveredCell };
+        this.redrawHover();
+      }
+      return;
+    }
+
     if (this.toolMode === 'build' && this.hoveredCell) {
       this.zoneDragStart = { ...this.hoveredCell };
       this.zoneDragEnd = { ...this.hoveredCell };
@@ -1131,6 +1307,11 @@ export class ShipDeckScene extends Phaser.Scene {
   };
 
   private readonly onPointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (this.toolMode === 'copy' && this.copyBoxStart) {
+      this.finalizeCopySelection();
+      return;
+    }
+
     if (this.demolishDragging) {
       this.cancelDemolishDrag();
       this.redrawHover();
@@ -1170,7 +1351,8 @@ export class ShipDeckScene extends Phaser.Scene {
         rect.x1,
         rect.y1,
         z,
-        expandCabin
+        expandCabin,
+        { x: this.zoneDragStart.x, y: this.zoneDragStart.y }
       );
       if (!res.ok && res.message) {
         this.hud.showToast(res.message, 'err');
@@ -1192,6 +1374,16 @@ export class ShipDeckScene extends Phaser.Scene {
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
     if (this.cameraController.isPanning()) return;
     this.updateHover(pointer);
+    if (this.toolMode === 'copy' && this.copyBoxStart && this.hoveredCell) {
+      if (
+        !this.copyBoxEnd ||
+        this.copyBoxEnd.x !== this.hoveredCell.x ||
+        this.copyBoxEnd.y !== this.hoveredCell.y
+      ) {
+        this.copyBoxEnd = { ...this.hoveredCell };
+        this.redrawHover();
+      }
+    }
     if (this.toolMode === 'build' && this.zoneDragStart && this.hoveredCell) {
       if (
         !this.zoneDragEnd ||
@@ -1256,6 +1448,208 @@ export class ShipDeckScene extends Phaser.Scene {
     this.demolishDragging = false;
     this.demolishedRoomIds.clear();
     this.demolishedWallKeys.clear();
+  }
+
+  /** Ctrl+C / Copy button: enter box-highlight mode so players can grab zones without over-dragging. */
+  private enterCopyMode(): void {
+    this.toolMode = 'copy';
+    this.copyBoxStart = null;
+    this.copyBoxEnd = null;
+    this.selectedCell = null;
+    this.zoneDragStart = null;
+    this.zoneDragEnd = null;
+    this.cancelWallPlacement();
+    this.cancelDemolishDrag();
+    this.hud.setToolState('copy');
+    this.redrawSelection();
+    this.redrawHover();
+    this.hud.showToast(
+      'Copy mode — drag a box around whole zones (or click one), then paste with Ctrl+V. Esc cancels.',
+      'ok'
+    );
+  }
+
+  /** Esc / Cancel button / right-click: leave copy mode without changing the clipboard. */
+  private cancelCopyMode(): void {
+    this.copyBoxStart = null;
+    this.copyBoxEnd = null;
+    this.toolMode = 'select';
+    this.hud.setToolState('select');
+    this.redrawHover();
+    this.hud.forceRefresh();
+  }
+
+  /** Snapshot every zone touched by the copy box (whole zones) plus nearby walls & doors. */
+  private finalizeCopySelection(): void {
+    const start = this.copyBoxStart;
+    const end = this.copyBoxEnd ?? start;
+    this.copyBoxStart = null;
+    this.copyBoxEnd = null;
+    if (!start || !end) {
+      this.redrawHover();
+      return;
+    }
+
+    const z = this.deckManager.getActiveDeck();
+    const rect = DeckManager.normalizeRect(start, end);
+    const roomsOnDeck = this.sim.getSnapshot().rooms.filter((r) => r.z === z);
+    const grabbed = roomsOnDeck.filter((room) =>
+      room.cells.some(
+        (c) => c.x >= rect.x0 && c.x <= rect.x1 && c.y >= rect.y0 && c.y <= rect.y1
+      )
+    );
+
+    if (grabbed.length === 0) {
+      this.redrawHover();
+      this.hud.showToast('Copy box touched no zones — drag across a room or hallway.', 'err');
+      return;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const room of grabbed) {
+      for (const c of room.cells) {
+        minX = Math.min(minX, c.x);
+        maxX = Math.max(maxX, c.x);
+        minY = Math.min(minY, c.y);
+        maxY = Math.max(maxY, c.y);
+      }
+    }
+    const inBox = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+
+    this.clipboard = {
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+      rooms: grabbed.map((room) => ({
+        typeId: room.typeId,
+        cells: room.cells.map((c) => ({ dx: c.x - minX, dy: c.y - minY })),
+      })),
+      walls: this.deckManager
+        .getWallSegments(z)
+        .filter((s) => inBox(s.x, s.y))
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge })),
+      doors: this.deckManager
+        .getDoorSegments(z)
+        .filter((s) => inBox(s.x, s.y))
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge })),
+    };
+
+    this.toolMode = 'select';
+    this.hud.setToolState('select');
+    this.selectedCell = null;
+    this.redrawSelection();
+    this.redrawHover();
+    this.hud.forceRefresh();
+    soundFx.playWall();
+    const what =
+      grabbed.length === 1
+        ? ROOM_CATALOG[grabbed[0].typeId].name
+        : `${grabbed.length} zones`;
+    this.hud.showToast(
+      `Copied ${what} (${this.clipboard.width}×${this.clipboard.height}) — hover a tile and press Ctrl+V to paste.`,
+      'ok'
+    );
+  }
+
+  /** Ctrl+V / Paste button: rebuild the copied zones + walls/doors at the hovered tile. */
+  private pasteClipboard(): void {
+    const clip = this.clipboard;
+    if (!clip) {
+      this.hud.showToast('Clipboard is empty — copy a zone first (Ctrl+C).', 'err');
+      return;
+    }
+    if (this.sim.getSnapshot().phase !== 'drydock') {
+      this.hud.showToast('Return to Drydock before pasting rooms.', 'err');
+      return;
+    }
+    const anchor = this.hoveredCell ?? this.selectedCell;
+    if (!anchor) {
+      this.hud.showToast('Hover an empty deck tile to paste.', 'err');
+      return;
+    }
+
+    const deckWidth = this.deckManager.getWidth();
+    const deckHeight = this.deckManager.getHeight();
+    if (anchor.x + clip.width > deckWidth || anchor.y + clip.height > deckHeight) {
+      this.hud.showToast(
+        `Copied zones are ${clip.width}×${clip.height} — move the cursor so they fit on this deck.`,
+        'err'
+      );
+      return;
+    }
+
+    const z = this.deckManager.getActiveDeck();
+    const snap = this.sim.getSnapshot();
+
+    // Preflight: don't spend money or place half a blueprint.
+    let totalCost = 0;
+    for (const room of clip.rooms) {
+      const def = ROOM_CATALOG[room.typeId];
+      totalCost += def.cost + Math.max(0, room.cells.length - 1) * def.costPerCell;
+      for (const c of room.cells) {
+        const x = anchor.x + c.dx;
+        const y = anchor.y + c.dy;
+        if (this.sim.getRoomAt(x, y, z)) {
+          this.hud.showToast(
+            `Can't paste — tile (${x}, ${y}) is occupied. Move the cursor to clear floor.`,
+            'err'
+          );
+          return;
+        }
+      }
+    }
+    if (snap.funds < totalCost) {
+      this.hud.showToast(
+        `Need $${totalCost.toLocaleString()} to paste ${clip.rooms.length} zone(s) (have $${Math.round(snap.funds).toLocaleString()}).`,
+        'err'
+      );
+      return;
+    }
+
+    let pasted = 0;
+    for (const room of clip.rooms) {
+      const cells = room.cells.map((c) => ({ x: anchor.x + c.dx, y: anchor.y + c.dy }));
+      const res = this.sim.placeRoomCells(room.typeId, cells, z);
+      if (!res.ok) {
+        if (res.message) this.hud.showToast(res.message, 'err');
+        break;
+      }
+      pasted += 1;
+    }
+    if (pasted === 0) return;
+
+    const width = this.deckManager.getWidth();
+    const height = this.deckManager.getHeight();
+    for (const w of clip.walls) {
+      const x = anchor.x + w.dx;
+      const y = anchor.y + w.dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      this.deckManager.addWall(x, y, w.edge, z);
+    }
+    for (const d of clip.doors) {
+      const x = anchor.x + d.dx;
+      const y = anchor.y + d.dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      if (!this.deckManager.hasDoor(x, y, d.edge, z)) {
+        this.deckManager.toggleDoor(x, y, d.edge, z);
+      }
+    }
+
+    this.selectedCell = { x: anchor.x, y: anchor.y };
+    this.redrawWalls();
+    this.sim.notifyLayoutChanged();
+    this.redrawRooms(true);
+    this.redrawOverlay();
+    this.redrawSelection();
+    this.redrawHover();
+    this.hud.forceRefresh();
+    soundFx.playBuild();
+    this.hud.showToast(
+      `Pasted ${pasted} zone${pasted === 1 ? '' : 's'} — walls & doors included.`,
+      'ok'
+    );
   }
 
   private handleWallClick(): void {
@@ -1418,6 +1812,7 @@ export class ShipDeckScene extends Phaser.Scene {
     const h = this.deckManager.getHeight();
     const decks = this.deckManager.getDeckCount();
     const toDeckRoomType = (typeId: RoomTypeId): RoomType => {
+      if (typeId === 'hallway') return 'hallway';
       if (typeId === 'staff_cabin') return 'staff';
       const cat = ROOM_CATALOG[typeId].category;
       if (cat === 'cabin') return 'passenger';
@@ -1452,6 +1847,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.hoveredEdge = null;
     this.zoneDragStart = null;
     this.zoneDragEnd = null;
+    this.copyBoxStart = null;
+    this.copyBoxEnd = null;
     this.cancelDemolishDrag();
     this.refreshRoomLabelFocus();
   }
