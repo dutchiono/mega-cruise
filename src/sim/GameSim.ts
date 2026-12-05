@@ -19,6 +19,7 @@ import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -1077,6 +1078,24 @@ export class GameSim {
     const legDuration = this.getCurrentLegDurationSec();
     const legProgress = this.phase === 'sailing' ? clamp(this.legElapsedSec / legDuration, 0, 1) : 0;
     const vessel = VESSEL_CLASSES[this.vesselClassId];
+    const roomStaffing = this.computeRoomStaffingMap();
+    const roomEnv = this.computeAllRoomEnv();
+    const capacity = this.getCapacity();
+    const demandPassengers = this.phase === 'sailing' ? this.passengers : capacity;
+    const routeChaos = this.selectedRoute.reduce((max, id) => {
+      const port = getPortById(id);
+      return port ? Math.max(max, port.chaosRating) : max;
+    }, 1);
+    const opsSatisfaction = computeOpsSatisfaction({
+      rooms: this.rooms,
+      staffing: roomStaffing,
+      roomEnv,
+      staff: this.staff,
+      smartManagerEnabled: this.smartManagerEnabled,
+      demandPassengers,
+      chaosRating: routeChaos,
+      cruiseLengthId: this.selectedCruiseLength,
+    });
     return {
       phase: this.phase,
       voyageNumber: this.voyageNumber,
@@ -1089,8 +1108,8 @@ export class GameSim {
       progressionTier: this.getProgressionTier(),
       nextStarRep: this.getNextStarRep(),
       hallwayReport: this.getHallwayReport(),
-      roomStaffing: this.computeRoomStaffingMap(),
-      roomEnv: this.computeAllRoomEnv(),
+      roomStaffing,
+      roomEnv,
       projectedPL: this.getProjectedVoyagePL(),
       vesselClassId: this.vesselClassId,
       shipClassName: vessel.name,
@@ -1100,9 +1119,10 @@ export class GameSim {
       maxCapacity: vessel.maxCapacity,
       hullAtMaxStats: this.isHullAtMaxStats(),
       passengers: this.passengers,
-      capacity: this.getCapacity(),
+      capacity,
       staffCapacity: this.getStaffCapacity(),
       serviceCapacity: this.getServiceCapacity(),
+      opsSatisfaction,
       milestones: this.buildMilestones(),
       unlockedAchievements: [...this.unlockedAchievements],
       latestAchievement: this.latestAchievement ? { ...this.latestAchievement } : null,

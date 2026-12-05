@@ -504,6 +504,31 @@ export interface SimSnapshot {
     utility: number;
     medical: number;
   };
+  /** Center ops tips: Food / Entertainment / Hygiene tiers + staffing fill counts. */
+  opsSatisfaction: {
+    food: {
+      tier: 'nonexistent' | 'lacking' | 'sufficient' | 'abundant';
+      coverageRatio: number;
+      ratePerSec: number;
+      projectedDelta: number;
+      horizonSec: number;
+    };
+    entertainment: {
+      tier: 'nonexistent' | 'lacking' | 'sufficient' | 'abundant';
+      coverageRatio: number;
+      ratePerSec: number;
+      projectedDelta: number;
+      horizonSec: number;
+    };
+    hygiene: {
+      tier: 'nonexistent' | 'lacking' | 'sufficient' | 'abundant';
+      coverageRatio: number;
+      ratePerSec: number;
+      projectedDelta: number;
+      horizonSec: number;
+    };
+    staffing: { covering: number; required: number };
+  };
   milestones: MilestoneProgress[];
   unlockedAchievements: string[];
   latestAchievement: { id: string; title: string; icon: string; rewardFunds: number; seq: number } | null;
