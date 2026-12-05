@@ -122,6 +122,11 @@ export class GameSim {
   private unlockedTech = new Set<TechId>();
   private completedRefits = new Set<string>();
   private smartManagerEnabled = false;
+  /**
+   * Best-fit auto stations locked at voyage start for unassigned crew.
+   * Prevents per-tick retarget thrash (1–2 frame "cleaning" teleports).
+   */
+  private voyageDispatchLock = new Map<string, string>();
 
   private selectedRoute: string[] = ['bait_bay'];
   private currentLegIndex = 0;
@@ -1553,6 +1558,7 @@ export class GameSim {
       if (s.role === 'housekeeping') s.assignedRoomId = s.assignedRoomIds[0] ?? null;
       if (s.activeRoomId === room.id) s.activeRoomId = null;
     }
+    this.invalidateVoyageLocksForRoom(room.id);
     this.pushLog(
       `Cleared ${def.name} (${room.code}, ${cellCount} cell${cellCount === 1 ? '' : 's'}) — salvaged $${refund}.`,
       'info'
@@ -1830,6 +1836,7 @@ export class GameSim {
       tipsEarned: 0,
     };
     this.staff.push(member);
+    if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
     this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerLeg}/leg).`, 'good');
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
@@ -1841,6 +1848,7 @@ export class GameSim {
     const idx = this.staff.findIndex((s) => s.id === staffId);
     if (idx === -1) return;
     const [removed] = this.staff.splice(idx, 1);
+    this.voyageDispatchLock.delete(removed.id);
     this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
@@ -1856,6 +1864,8 @@ export class GameSim {
         member.assignedRoomIds = [];
         member.assignedRoomId = null;
         member.activeRoomId = null;
+        if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
+        else this.voyageDispatchLock.delete(member.id);
         this.pushLog(
           `${member.name} set to ${this.smartManagerEnabled ? 'Smart Manager Auto-Dispatch' : 'Unassigned'}.`,
           'info'
@@ -1885,6 +1895,7 @@ export class GameSim {
     member.assignedRoomIds = roomId ? [roomId] : [];
     member.activeRoomId = roomId;
     if (roomId) {
+      this.voyageDispatchLock.delete(member.id);
       const room = this.rooms.find((r) => r.id === roomId);
       if (room) {
         this.pushLog(
@@ -1893,6 +1904,8 @@ export class GameSim {
         );
       }
     } else {
+      if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
+      else this.voyageDispatchLock.delete(member.id);
       this.pushLog(
         `${member.name} set to ${this.smartManagerEnabled ? 'Smart Manager Auto-Dispatch' : 'Unassigned'}.`,
         'info'
@@ -1936,6 +1949,9 @@ export class GameSim {
     member.assignedRoomIds = ids;
     member.assignedRoomId = ids[0] ?? null;
     member.activeRoomId = ids[0] ?? null;
+    if (ids.length > 0) this.voyageDispatchLock.delete(member.id);
+    else if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
+    else this.voyageDispatchLock.delete(member.id);
     const used = ids.reduce((s, id) => {
       const r = this.rooms.find((x) => x.id === id);
       return s + (r ? housekeepingWeightForRoom(r.typeId) : 0);
@@ -2074,6 +2090,7 @@ export class GameSim {
     this.funds += totalTickets - this.voyagePortFees;
     this.wasInIntlWaters = false;
 
+    this.lockVoyageDispatch();
     this.scheduleLegEvents(routePorts[0]?.chaosRating ?? 1);
     this.pushLog(
       this.isPerpetualVoyage
@@ -2235,10 +2252,13 @@ export class GameSim {
               return category !== 'cabin' && category !== 'hallway' && room.typeId !== 'staff_cabin';
             })
           : this.rooms.filter((room) => room.typeId !== 'hallway');
-      const target = [...assigned, ...pool]
-        .filter((room, index, all) => all.findIndex((item) => item.id === room.id) === index)
-        .sort((a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness)[0];
-      if (!target || (!target.broken && target.cleanliness >= 100)) {
+      // Prefer sticky targeting so drydock cleaners don't thrash room-to-room every tick.
+      const candidates = [...assigned, ...pool].filter(
+        (room, index, all) => all.findIndex((item) => item.id === room.id) === index
+      );
+      const needsWork = candidates.filter((room) => room.broken || room.cleanliness < 100);
+      const target = this.pickStickyDirtTarget(needsWork, member.activeRoomId);
+      if (!target) {
         member.activeRoomId = null;
         continue;
       }
@@ -2312,12 +2332,17 @@ export class GameSim {
         target = this.rooms.find((r) => r.id === assignedIds[0]);
         efficiency = 1.3;
         isManual = true;
-      } else if (this.smartManagerEnabled) {
-        target = this.pickSmartTarget(member.role, member.activeRoomId);
-        efficiency = 1.0;
       } else {
-        target = this.pickSmartTarget(member.role, member.activeRoomId);
-        efficiency = 0.35;
+        // Voyage-locked auto station — no per-tick retarget thrash.
+        const lockedId = this.voyageDispatchLock.get(member.id);
+        const locked = lockedId ? this.rooms.find((r) => r.id === lockedId) : undefined;
+        if (locked) {
+          target = locked;
+        } else {
+          target = this.pickSmartTarget(member.role, member.activeRoomId);
+          if (target) this.voyageDispatchLock.set(member.id, target.id);
+        }
+        efficiency = this.smartManagerEnabled ? 1.0 : 0.35;
       }
 
       member.activeRoomId = target?.id ?? null;
@@ -2465,6 +2490,63 @@ export class GameSim {
       return dirtiest;
     }
     return current;
+  }
+
+  /** Snapshot best-fit auto stations for every unassigned crew member at cast-off. */
+  private lockVoyageDispatch(): void {
+    this.voyageDispatchLock.clear();
+    const claimed = new Set<string>();
+    // Honor manual stations first so auto picks don't collide with them.
+    for (const member of this.staff) {
+      const assigned = getAssignedRoomIds(member);
+      for (const id of assigned) claimed.add(id);
+    }
+    for (const member of this.staff) {
+      if (getAssignedRoomIds(member).length > 0) continue;
+      this.lockStaffVoyageDispatch(member, claimed);
+    }
+  }
+
+  private lockStaffVoyageDispatch(member: StaffMember, claimed?: Set<string>): void {
+    if (getAssignedRoomIds(member).length > 0) {
+      this.voyageDispatchLock.delete(member.id);
+      return;
+    }
+    const used = claimed ?? new Set<string>(this.voyageDispatchLock.values());
+    const eligible = getEligibleRoomsForRole(member.role, this.rooms).filter(
+      (room) => room.cells.length > 0
+    );
+    if (eligible.length === 0) {
+      this.voyageDispatchLock.delete(member.id);
+      return;
+    }
+    // Prefer unclaimed eligible rooms; cleaners bias toward dirtier rooms.
+    const ranked = [...eligible].sort((a, b) => {
+      const aClaimed = used.has(a.id) ? 1 : 0;
+      const bClaimed = used.has(b.id) ? 1 : 0;
+      if (aClaimed !== bClaimed) return aClaimed - bClaimed;
+      if (a.broken !== b.broken) return a.broken ? -1 : 1;
+      if (a.cleanliness !== b.cleanliness) return a.cleanliness - b.cleanliness;
+      return a.id.localeCompare(b.id);
+    });
+    const pick = ranked[0];
+    if (!pick) {
+      this.voyageDispatchLock.delete(member.id);
+      return;
+    }
+    this.voyageDispatchLock.set(member.id, pick.id);
+    used.add(pick.id);
+    member.activeRoomId = pick.id;
+  }
+
+  private invalidateVoyageLocksForRoom(roomId: string): void {
+    for (const [staffId, lockedRoomId] of [...this.voyageDispatchLock.entries()]) {
+      if (lockedRoomId !== roomId) continue;
+      this.voyageDispatchLock.delete(staffId);
+      if (this.phase !== 'sailing') continue;
+      const member = this.staff.find((s) => s.id === staffId);
+      if (member) this.lockStaffVoyageDispatch(member);
+    }
   }
 
   private pickSmartTarget(
@@ -2641,6 +2723,7 @@ export class GameSim {
   private finishVoyage(returnedEarly = false): void {
     this.phase = 'docked';
     this.activeEvent = null;
+    this.voyageDispatchLock.clear();
 
     const avgHappiness =
       this.voyageStatSamples > 0
