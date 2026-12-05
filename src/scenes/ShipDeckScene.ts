@@ -220,7 +220,6 @@ export class ShipDeckScene extends Phaser.Scene {
           : null,
       onCopyRoom: () => this.copyRoomUnderCursor(),
       onPasteRoom: () => this.pasteClipboard(),
-      onRotateView: (direction) => this.cameraController.rotateBy(direction * (Math.PI / 12)),
     });
 
     this.wireKeyboardShortcuts();
@@ -327,13 +326,8 @@ export class ShipDeckScene extends Phaser.Scene {
           this.stepDeck(-1);
         } else if (key === 'e' || e.key === 'PageUp') {
           this.stepDeck(1);
-        } else if (key === '[') {
-          // Rotate the view in 15° steps for trackpads / no-middle-button mice.
-          this.cameraController.rotateBy(-Math.PI / 12);
-        } else if (key === ']') {
-          this.cameraController.rotateBy(Math.PI / 12);
         } else if (key === 'r') {
-          // Reset the view rotation without moving the camera.
+          // Reset a middle-mouse view rotation without moving the camera.
           this.cameraController.resetRotation();
           this.hud.showToast('View rotation reset.', 'ok');
         } else if (key === 'escape') {
@@ -1138,8 +1132,6 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
-    // An orbit drag (middle / Ctrl+left) shouldn't also select or paint.
-    if (this.cameraController.isRotatingView()) return;
     if (pointer.rightButtonDown()) {
       if (this.wallStart) this.cancelWallPlacement();
       if (this.zoneDragStart) {

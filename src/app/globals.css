@@ -798,28 +798,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border: 1px solid #2b425b;
   color: var(--muted);
 }
-.minimap-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.minimap-rot {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border-radius: 4px;
-  background: #132132;
-  border: 1px solid #2b425b;
-  color: #cfe0f0;
-  font-size: 0.8rem;
-  line-height: 1;
-  cursor: pointer;
-}
-.minimap-rot:hover {
-  background: #1c3a54;
-  border-color: var(--accent);
-  color: #fff;
-}
 .overlay-bar {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

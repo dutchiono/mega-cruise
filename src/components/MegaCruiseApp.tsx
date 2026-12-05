@@ -199,11 +199,7 @@ export function MegaCruiseApp() {
       <aside id="minimap-panel" className="minimap-panel">
         <div className="minimap-head">
           <span>DECK MAP &amp; OVERLAYS</span>
-          <div className="minimap-tools">
-            <button type="button" className="minimap-rot" id="view-rotate-left" title="Rotate view left ([)">⟲</button>
-            <button type="button" className="minimap-rot" id="view-rotate-right" title="Rotate view right (])">⟳</button>
-            <span className="minimap-hint" title="Press O to cycle overlays · Ctrl+left-drag (or middle-drag) to rotate view · [ / ] step · R resets">O</span>
-          </div>
+          <span className="minimap-hint" title="Press O to cycle overlays · Middle-drag to rotate view · R resets rotation">O</span>
         </div>
         <div className="overlay-bar" id="overlay-bar">
           <button type="button" className="ov-btn active" data-overlay="normal" title="Standard View">👁</button>
