@@ -1,0 +1,252 @@
+import { test, expect, Page } from '@playwright/test';
+import * as THREE from 'three';
+
+const STORAGE_KEY = 'mega_cruise_save_v2';
+type Cell = { x: number; y: number };
+type SavedRoom = { id: string; code: string; typeId: string; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
+type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number }[]; doors: { x: number; y: number; z: number; edge: number }[] };
+
+/** World-space fixtures are projected independently of the input implementation. */
+function project(page: Page, x: number, y: number, w = 10, h = 6, deck = 0, azimuth = Math.PI / 4, zoom = 1): Cell {
+  const viewport = page.viewportSize()!;
+  const span = Math.max(11, (w + h) * 0.72);
+  const aspect = viewport.width / viewport.height;
+  const camera = new THREE.OrthographicCamera(-span * aspect / 2, span * aspect / 2, span / 2, -span / 2, 0.1, 180);
+  const target = new THREE.Vector3((w - 1) / 2, 0.9 + deck * 1.35 * 0.75, (h - 1) / 2);
+  camera.position.set(target.x + 40 * Math.sin(Math.PI / 3) * Math.sin(azimuth), target.y + 20, target.z + 40 * Math.sin(Math.PI / 3) * Math.cos(azimuth));
+  camera.zoom = zoom;
+  camera.updateProjectionMatrix();
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
+  const point = new THREE.Vector3(x, 0.9 + deck * 1.35, y).project(camera);
+  return { x: (point.x + 1) * viewport.width / 2, y: (1 - point.y) * viewport.height / 2 };
+}
+
+async function drag(page: Page, from: Cell, to: Cell): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+async function saved(page: Page): Promise<SavedGame | null> {
+  return page.evaluate((key) => JSON.parse(localStorage.getItem(key) || 'null'), STORAGE_KEY);
+}
+
+async function zone(page: Page, category: string, type: string, x: number, y: number, nx = x, ny = y): Promise<void> {
+  await page.locator(`[data-bottom-menu="${category}"]`).click();
+  await page.locator(`[data-build-room="${type}"]`).click();
+  await drag(page, project(page, x, y), project(page, nx, ny));
+}
+
+async function seed(page: Page, save: SavedGame): Promise<void> {
+  await page.addInitScript(({ key, data }) => {
+    if (sessionStorage.getItem('test-seeded')) return;
+    localStorage.setItem(key, JSON.stringify(data));
+    sessionStorage.setItem('test-seeded', 'yes');
+  }, { key: STORAGE_KEY, data: save });
+}
+
+function room(id: number, typeId: string, x: number, y: number, z = 0, width = 2, height = 2): SavedRoom {
+  const cells: Cell[] = [];
+  for (let dx = 0; dx < width; dx++) for (let dy = 0; dy < height; dy++) cells.push({ x: x + dx, y: y + dy });
+  return { id: `room-${id}`, code: `${z + 1}${String.fromCharCode(64 + id)}`, typeId, x, y, z, cells, cleanliness: 100, broken: false };
+}
+
+function starterSave(): SavedGame {
+  return {
+    sim: { v: 1, funds: 100_000, hullWidth: 10, hullHeight: 6, deckCount: 1, vesselClassId: 'coastal_bucket', nextRoomSeq: 10,
+      rooms: [room(1, 'bunk', 0, 1), room(2, 'staff_cabin', 3, 4), room(3, 'snack', 4, 1), room(4, 'toilet', 8, 1, 0, 1, 2)] },
+    walls: [], doors: [],
+  };
+}
+
+test('renders Three.js, zones rooms, inspects and saves the playable layout across reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error' && !message.text().includes('favicon')) errors.push(message.text()); });
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await zone(page, 'cabins', 'bunk', 0, 1, 1, 2);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
+  await zone(page, 'cabins', 'staff_cabin', 3, 4, 4, 5);
+  await zone(page, 'food', 'snack', 4, 1, 5, 2);
+  await zone(page, 'ops', 'toilet', 8, 1, 8, 2);
+  await zone(page, 'fun', 'slots', 7, 4, 8, 5);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(5);
+  const layout = await saved(page);
+  await page.locator('#dock-tool-select').click();
+  const p = project(page, 0, 1);
+  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))?.sim.rooms).toEqual(layout?.sim.rooms);
+  await expect(page.locator('#top-funds')).toHaveText(`$${layout!.sim.funds.toLocaleString('en-US')}`);
+  await expect(page.locator('#btn-sail')).toBeEnabled();
+  await page.locator('#dock-tool-demolish').click();
+  await drag(page, project(page, 0, 1), project(page, 1, 2));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(4);
+  expect((await saved(page))?.sim.rooms.some((room) => room.id === 'room-1')).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('wall and door tools preserve edges; demolish and pointer cancellation work in 3D', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#dock-tool-wall').click();
+  const a = project(page, 2, 1.53);
+  const b = project(page, 4, 1.53);
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.click(b.x, b.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((w) => w.y === 1 && w.edge === 2 || w.y === 2 && w.edge === 0).length).toBe(3);
+  await page.locator('#dock-tool-door').click();
+  const middle = project(page, 3, 1.53);
+  await page.mouse.click(middle.x, middle.y);
+  await expect.poll(async () => (await saved(page))?.doors.length).toBe(1);
+  await page.locator('#dock-tool-demolish').click();
+  await page.mouse.click(middle.x, middle.y);
+  await expect.poll(async () => (await saved(page))?.doors.length).toBe(0);
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  const start = project(page, 6, 3);
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  await page.locator('canvas').dispatchEvent('pointercancel');
+  await page.mouse.up();
+  expect((await saved(page))?.sim.rooms).toHaveLength(0);
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))?.walls.length).toBeGreaterThan(0);
+});
+
+test('voyages, crew, pause and return-to-dock remain playable', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#top-btn-crew').click();
+  await page.locator('[data-hire-role="housekeeping"]').click();
+  await expect(page.locator('#top-crew-pill')).toContainText('1/2');
+  await page.keyboard.press('Escape');
+  await page.locator('#btn-sail').click();
+  await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
+  await expect(page.locator('#top-passengers')).toContainText('1/');
+  await page.keyboard.press('Space');
+  await expect(page.locator('#btn-speed-0')).toHaveClass(/active/);
+  await page.keyboard.press('2');
+  await expect(page.locator('#btn-speed-2')).toHaveClass(/active/);
+  await page.locator('#btn-return-now').click();
+  await expect(page.locator('#top-phase-pill')).not.toHaveClass(/sailing/);
+  await expect.poll(async () => (await saved(page))?.sim.staff?.length).toBe(1);
+});
+
+test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a single usable canvas', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-widen-hull]').click();
+  await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
+  await page.locator('[data-stamp-deck]').click();
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('q');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  await page.keyboard.press('o');
+  await expect(page.locator('[data-overlay="view"]')).toHaveClass(/active/);
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 930, y: 550 });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, -200);
+  for (const [width, height] of [[1920, 1080], [1366, 768], [2560, 1440], [3440, 1440], [1024, 640]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('canvas')).toHaveJSProperty('clientWidth', width);
+    await expect(page.locator('canvas')).toHaveJSProperty('clientHeight', height);
+  }
+  await page.locator('#btn-view-home').click();
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await expect.poll(async () => (await saved(page))?.sim.deckCount).toBe(2);
+  await page.reload();
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
+  await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
+});
+
+test('all room models and the largest six-deck liner render from the existing save format', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const types = ['bunk', 'staff_cabin', 'snack', 'cocktail_bar', 'toilet', 'slots', 'cabin', 'buffet', 'restaurant', 'blackjack', 'medbay', 'deluxe_cabin', 'pool', 'theater', 'brig'];
+  const save: SavedGame = { sim: { v: 1, funds: 100000, hullWidth: 22, hullHeight: 13, deckCount: 6, vesselClassId: 'mega_leviathan', reputation: 100, voyageNumber: 10,
+    rooms: types.map((type, i) => room(i + 1, type, i % 5 * 4, 1 + Math.floor(i / 5) * 4, 5, 3, 2)) }, walls: [], doors: [] };
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 6/6');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: 'test-results/three-largest-liner.png' });
+  expect(errors).toEqual([]);
+});
+
+test('fresh ship reset clears the prior layout instead of saving it again during unload', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.locator('#btn-reset-ship').click();
+  await expect(page.locator('#top-funds')).toHaveText('$10,000');
+  await expect(page.locator('#top-crew-pill')).toContainText('0/0');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/1');
+  await page.reload();
+  await expect(page.locator('#top-funds')).toHaveText('$10,000');
+});
+
+test('ray picking still builds and selects the correct cells on an elevated, rotated, zoomed deck', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-stamp-deck]').click();
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  await page.keyboard.press('Escape');
+  await page.locator('#btn-view-home').click();
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  await drag(page, project(page, 4, 2, 10, 6, 1), project(page, 5, 3, 10, 6, 1));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(1);
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 900, y: 500 });
+  await page.keyboard.up('Alt');
+  const azimuth = Math.PI / 4 - 0.6;
+  await drag(page, project(page, 7, 2, 10, 6, 1, azimuth), project(page, 8, 3, 10, 6, 1, azimuth));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(2);
+  const upperRooms = (await saved(page))!.sim.rooms.filter((room) => room.z === 1);
+  expect(upperRooms[1].cells).toEqual(expect.arrayContaining([{ x: 7, y: 2 }, { x: 8, y: 3 }]));
+  await page.mouse.wheel(0, -150);
+  await page.waitForTimeout(100);
+  await page.locator('#dock-tool-select').click();
+  const point = project(page, 7, 2, 10, 6, 1, azimuth, Math.exp(0.15));
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText(`Room ${upperRooms[1].code}`);
+});
+
+test('room upgrades retain room identity and footprint while updating the 3D model', async ({ page }) => {
+  const save = starterSave();
+  save.sim.vesselClassId = 'resort_liner';
+  save.sim.reputation = 80;
+  save.sim.voyageNumber = 4;
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  const point = project(page, 0, 1);
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#insp-upgrade-zone')).toBeEnabled();
+  await page.locator('#insp-upgrade-zone').click();
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].typeId).toBe('cabin');
+  await page.locator('#insp-upgrade-zone').click();
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].typeId).toBe('deluxe_cabin');
+  expect((await saved(page))?.sim.rooms[0].id).toBe('room-1');
+  expect((await saved(page))?.sim.rooms[0].cells).toEqual(save.sim.rooms[0].cells);
+});

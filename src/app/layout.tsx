@@ -4,6 +4,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Mega Cruise',
   description: 'Isometric cruise-ship SimTower management game',
+  icons: { icon: '/icon.svg' },
 };
 
 export default function RootLayout({

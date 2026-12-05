@@ -39,7 +39,7 @@
    - **Sail (Real-Time Cruise):** Watch funds and the 4 core passenger stats (**Happiness, Hunger, Boredom, Health**) tick as passengers use rooms, staff service/clean them, and chaotic events fire. Hit **⚓ Return to Dock** anytime to bail out early or cash out a Perpetual Casino run!
    - **Dock (Debrief):** Tally ticket fares, onboard spend, micro tips, upkeep, wages, and fines; grow Star Rating / Reputation; unlock new ports, rooms, flags, and hull refits.
 5. **Jam Compliance:**
-   - Desktop browser game, mouse + keyboard controls (no mobile layout compromises), full responsive window resizing (`Phaser.Scale.RESIZE`), procedural in-engine Phaser graphics.
+   - Desktop browser game, mouse + keyboard controls, responsive window resizing via `ResizeObserver`, and locally generated Three.js geometry and materials.
 
 ---
 
@@ -68,7 +68,7 @@
 ---
 
 ## 4. Decoupled Co-Dev Architecture (`src/sim/*`)
-All gameplay simulation lives in pure TypeScript under `src/sim/` with **zero Phaser dependency**, so Michael's spatial rendering, walls, elevators, and pathfinding integrate cleanly:
+All gameplay simulation lives in pure TypeScript under `src/sim/`, independently of Three.js. Spatial rendering, walls, and pathfinding integrate through callbacks:
 
 - `src/sim/types.ts` — Shared immutable snapshot & data types (`RoomInstance`, `StaffMember`, `PortDef`, `EventDef`, `SimSnapshot`)
 - `src/sim/data/catalog.ts` — Room definitions, hull/deck refit tiers, tech unlocks (including Smart Manager & Dealers)
