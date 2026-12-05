@@ -2,7 +2,7 @@
 export type HudIconName =
   | 'trophy' | 'crew' | 'port' | 'flag' | 'sail' | 'sound' | 'muted'
   | 'reset' | 'settings' | 'anchor' | 'ship' | 'select' | 'wall' | 'door'
-  | 'clear' | 'cabins' | 'food' | 'fun' | 'eye' | 'layers' | 'hygiene'
+  | 'stairs' | 'clear' | 'cabins' | 'food' | 'fun' | 'eye' | 'layers' | 'hygiene'
   | 'flow' | 'wrench' | 'star' | 'gift' | 'log' | 'chat';
 
 export function hudIconMarkup(name: HudIconName): string {

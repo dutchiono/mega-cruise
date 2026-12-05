@@ -77,6 +77,8 @@ export interface RoomEnvInfo {
 
 export interface HallwayReport {
   gangwayCell: { x: number; y: number };
+  /** Player-placed stair cells across all decks (access seeds for pathing). */
+  stairCells: { x: number; y: number; z: number }[];
   connectedRoomIds: string[];
   disconnectedRoomIds: string[];
   disconnectedRoomCodes: string[];

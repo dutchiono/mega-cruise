@@ -19,6 +19,7 @@
   <symbol id="select" viewBox="0 0 24 24"><path d="m5 2 15 11-7 1 4 7-3 2-4-8-5 6Z" fill="url(#cyan)"/></symbol>
   <symbol id="wall" viewBox="0 0 24 24"><path d="M1 3h22v19H1Z" fill="#ff5925" stroke="#ef8f45"/><path d="M1 9h22M1 16h22M8 3v6m8-6v6M5 9v7m10-7v7M9 16v6m10-6v6" stroke="#ffedb9" stroke-width="1.5"/><path d="M2 4h5m3 0h5m3 0h4" stroke="#ffae60"/></symbol>
   <symbol id="door" viewBox="0 0 24 24"><path d="M4 2h16v21H4Z" fill="#a68143"/><path d="M6 3h12v19H6Z" fill="url(#gold)"/><path d="M7 4h10v17H7Z" fill="#ffd87f" fill-opacity=".65"/><circle cx="15" cy="13" r="1.2" fill="#302106"/></symbol>
+  <symbol id="stairs" viewBox="0 0 24 24"><path d="M3 20h5v-4h4v-4h4V8h5" stroke="url(#gold)" stroke-width="2.4"/><path d="M3 20h18M8 16h4m0-4h4m0-4h5" stroke="#ffe39a" stroke-width="1.6"/></symbol>
   <symbol id="clear" viewBox="0 0 24 24"><path d="M5 7h14l-1 15H6Z" stroke="url(#silver)" stroke-width="2"/><path d="M2 5h20M9 2h6m-6 8v8m6-8v8" stroke="#e7f3fc" stroke-width="2"/></symbol>
   <symbol id="cabins" viewBox="0 0 24 24"><path d="M2 20V5m20 15V8M2 17h20" stroke="#f5caff" stroke-width="2.5"/><path d="M3 11h16c2 0 3 2 3 4v2H3Z" fill="url(#pink)"/><path d="M4 7h5v4H4Z" fill="#fff2ff"/><path d="M11 7h6v4h-6Z" fill="#e6b8ef"/></symbol>
   <symbol id="food" viewBox="0 0 24 24"><path d="M2 17C2 5 22 5 22 17Z" fill="url(#gold)"/><path d="M1 19h22M4 22h16M11 4h2" stroke="#ffe35d" stroke-width="2"/><path d="M6 13c1-3 3-4 6-4" stroke="#fff8cb" stroke-width="1.5"/></symbol>

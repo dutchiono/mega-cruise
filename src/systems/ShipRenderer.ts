@@ -115,9 +115,26 @@ export class ShipRenderer {
     lines.userData.ownedGeometry = lines.userData.ownedMaterial = true;
     this.floors.add(lines);
     const gangway = deck.getGangwayCell();
-    this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
-    if (deck.getActiveDeck() > 0) {
-      for (let i = 0; i < 7; i++) this.assets.box(this.floors, gangway.x, i * 0.065 + 0.04, gangway.y - 0.35 + i * 0.105, 0.65, 0.08, 0.1, 0xd8d5c2);
+    const z = deck.getActiveDeck();
+    // Boarding gangway stays gold on deck 0; player stairs tint every stair cell.
+    if (z === 0) this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
+    for (const stair of deck.getStairsOnDeck(z)) {
+      this.cell(this.floors, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
+      this.drawStairMesh(stair.x, stair.y, stair.graphic);
+    }
+    // Legacy mid-bow shaft on upper decks (empty reserved walkway) until the player places stairs.
+    if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
+      this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.22, 0.02);
+    }
+  }
+
+  private drawStairMesh(x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
+    const steps = graphic === 'down' ? 5 : 7;
+    const stepH = graphic === 'up' || graphic === 'up_down' || graphic === 'column' ? 0.105 : 0.08;
+    const startY = graphic === 'down' ? y - 0.2 : y - 0.35;
+    for (let i = 0; i < steps; i++) {
+      const rise = graphic === 'down' ? (steps - 1 - i) * 0.055 + 0.04 : i * 0.065 + 0.04;
+      this.assets.box(this.floors, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
     }
   }
 
@@ -290,9 +307,24 @@ export class ShipRenderer {
       }
     }
     const gangway = deck.getGangwayCell();
-    const label = this.assets.label(z === 0 ? 'BOARDING' : 'STAIRS', '#ffe3a0', 0.95);
-    label.position.set(gangway.x, this.elevation + 0.4, gangway.y);
-    this.labels.add(label);
+    if (z === 0) {
+      const label = this.assets.label('BOARDING', '#ffe3a0', 0.95);
+      label.position.set(gangway.x, this.elevation + 0.4, gangway.y);
+      this.labels.add(label);
+    }
+    for (const stair of deck.getStairsOnDeck(z)) {
+      const text =
+        stair.graphic === 'up'
+          ? 'UP'
+          : stair.graphic === 'down'
+            ? 'DOWN'
+            : stair.graphic === 'up_down'
+              ? 'UP/DN'
+              : 'STAIRS';
+      const label = this.assets.label(text, '#ffe3a0', 0.85);
+      label.position.set(stair.x, this.elevation + 0.4, stair.y);
+      this.labels.add(label);
+    }
   }
 
   overlay(mode: OverlayMode, data: DeckOverlayData, rooms: RoomInstance[], snap: SimSnapshot, reachable: Set<string>): void {
