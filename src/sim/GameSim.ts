@@ -5,6 +5,7 @@ import {
   CRUISE_LENGTHS,
   HOUSEKEEPING_BUDGET,
   HULL_REFITS,
+  JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   SHIP_CLASSES,
@@ -23,10 +24,15 @@ import {
   getCabinSizeFit,
   getEligibleRoomsForRole,
   getUncoveredCabinIds,
+  getUncoveredJanitorRoomIds,
   housekeepingBudgetRemaining,
   housekeepingWeightForRoom,
+  isCrewCabin,
+  isJanitorEligibleRoom,
   isPassengerCabin,
   isStaffAssignedToRoom,
+  janitorBudgetRemaining,
+  janitorCellCostForRoom,
   normalizeStaffMember,
   sumCabinSizeHappyDrag,
 } from '@/sim/staffing';
@@ -345,29 +351,45 @@ export class GameSim {
         const hkCovered =
           isPassengerCabin(r.typeId) &&
           this.staff.some((s) => s.role === 'housekeeping' && isStaffAssignedToRoom(s, r.id));
+        const janitorCovered =
+          isJanitorEligibleRoom(r) &&
+          this.staff.some((s) => s.role === 'janitor' && isStaffAssignedToRoom(s, r.id));
         const sizeFit = getCabinSizeFit(r);
-        let label = manualHere || hkCovered ? '★ Boosted' : 'Self-Serve';
+        let label = manualHere || hkCovered || janitorCovered ? '★ Boosted' : 'Self-Serve';
         if (isPassengerCabin(r.typeId) && !hkCovered) {
           label = 'Needs Housekeeping';
+        } else if (isJanitorEligibleRoom(r) && !janitorCovered && !isCrewCabin(r.typeId)) {
+          label = 'Needs Janitor';
+        }
+        if (isCrewCabin(r.typeId)) {
+          label = 'Crew Quarters';
         }
         if (sizeFit?.fit === 'off') {
           label = `${label} · Odd size`;
         }
-        const mult = r.broken ? 0 : manualHere || hkCovered ? 1.15 : 1;
+        const boosted = manualHere || hkCovered || janitorCovered;
+        const mult = r.broken ? 0 : boosted ? 1.15 : 1;
         result[r.id] = {
           roomId: r.id,
           status:
             isPassengerCabin(r.typeId) && !hkCovered
               ? 'understaffed'
-              : manualHere || hkCovered
-                ? 'boosted'
-                : 'staffed',
+              : isJanitorEligibleRoom(r) && !janitorCovered
+                ? 'understaffed'
+                : boosted
+                  ? 'boosted'
+                  : 'staffed',
           multiplier: mult,
           rawCapacity: rawCap,
           effectiveCapacity: Math.round(rawCap * mult),
-          requiredStaffCount: isPassengerCabin(r.typeId) ? 1 : 0,
-          coveringStaffCount: hkCovered || manualHere ? 1 : 0,
-          primaryRole: isPassengerCabin(r.typeId) ? 'housekeeping' : def.preferredRole,
+          requiredStaffCount:
+            isPassengerCabin(r.typeId) || isJanitorEligibleRoom(r) ? 1 : 0,
+          coveringStaffCount: hkCovered || janitorCovered || manualHere ? 1 : 0,
+          primaryRole: isPassengerCabin(r.typeId)
+            ? 'housekeeping'
+            : isJanitorEligibleRoom(r)
+              ? 'janitor'
+              : def.preferredRole,
           label,
         };
         continue;
@@ -607,6 +629,7 @@ export class GameSim {
     const understaffedNotes: string[] = [];
     const softFitNotes: string[] = [];
     const uncovered = getUncoveredCabinIds(this.rooms, this.staff);
+    const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
 
     if (estPassengers > 0) {
       for (const room of this.rooms) {
@@ -620,6 +643,11 @@ export class GameSim {
         if (uncovered.has(room.id)) {
           understaffedNotes.push(
             `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty!`
+          );
+        }
+        if (uncoveredJanitor.has(room.id)) {
+          understaffedNotes.push(
+            `Room ${room.code} (${def.shortLabel}) under-covered — assign Janitor (${room.cells.length} cell${room.cells.length === 1 ? '' : 's'}) or it gets dirty!`
           );
         }
         if (stInfo?.status === 'closed') {
@@ -1514,7 +1542,7 @@ export class GameSim {
       if (!isStaffAssignedToRoom(s, room.id)) continue;
       const stillOk = getEligibleRoomsForRole(s.role, this.rooms).some((r) => r.id === room.id);
       if (stillOk) continue;
-      if (s.role === 'housekeeping') {
+      if (s.role === 'housekeeping' || s.role === 'janitor') {
         s.assignedRoomIds = getAssignedRoomIds(s).filter((id) => id !== room.id);
         s.assignedRoomId = s.assignedRoomIds[0] ?? null;
       } else {
@@ -1555,7 +1583,9 @@ export class GameSim {
     for (const s of this.staff) {
       if (s.assignedRoomId === room.id) s.assignedRoomId = null;
       s.assignedRoomIds = (s.assignedRoomIds ?? []).filter((id) => id !== room.id);
-      if (s.role === 'housekeeping') s.assignedRoomId = s.assignedRoomIds[0] ?? null;
+      if (s.role === 'housekeeping' || s.role === 'janitor') {
+        s.assignedRoomId = s.assignedRoomIds[0] ?? null;
+      }
       if (s.activeRoomId === room.id) s.activeRoomId = null;
     }
     this.invalidateVoyageLocksForRoom(room.id);
@@ -1854,7 +1884,7 @@ export class GameSim {
     this.emit();
   }
 
-  /** Single-room station (or clear). Housekeeping uses toggleHousekeepingRoom for multi-select. */
+  /** Single-room station (or clear). Housekeeping / Janitor use multi-select toggles. */
   assignStaffToRoom(staffId: string, roomId: string | null): void {
     const member = this.staff.find((s) => s.id === staffId);
     if (!member) return;
@@ -1872,6 +1902,24 @@ export class GameSim {
         );
       } else {
         this.toggleHousekeepingRoom(staffId, roomId);
+        return;
+      }
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return;
+    }
+
+    if (member.role === 'janitor') {
+      if (roomId === null) {
+        member.assignedRoomIds = [];
+        member.assignedRoomId = null;
+        member.activeRoomId = null;
+        this.pushLog(
+          `${member.name} set to ${this.smartManagerEnabled ? 'Smart Manager Auto-Dispatch' : 'Unassigned'}.`,
+          'info'
+        );
+      } else {
+        this.toggleJanitorRoom(staffId, roomId);
         return;
       }
       this.deckCallbacks.onRoomsChanged?.();
@@ -1960,6 +2008,58 @@ export class GameSim {
       ids.length === 0
         ? `${member.name} cleared cabin coverage.`
         : `${member.name} covers ${ids.length} cabin(s) · weight ${used}/${HOUSEKEEPING_BUDGET}.`,
+      'info'
+    );
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
+  }
+
+  /**
+   * Janitor multi-select: toggle food / entertainment / utility rooms on/off
+   * while the cell budget remains. Cost = room footprint (cells).
+   */
+  toggleJanitorRoom(
+    staffId: string,
+    roomId: string
+  ): { ok: boolean; message?: string } {
+    const member = this.staff.find((s) => s.id === staffId);
+    if (!member || member.role !== 'janitor') {
+      return { ok: false, message: 'Only Janitors can multi-cover service rooms.' };
+    }
+    const room = this.rooms.find((r) => r.id === roomId);
+    if (!room || !isJanitorEligibleRoom(room)) {
+      return {
+        ok: false,
+        message: 'Janitors cover food, entertainment, and utility rooms (not cabins).',
+      };
+    }
+    const ids = [...getAssignedRoomIds(member)];
+    const idx = ids.indexOf(roomId);
+    if (idx >= 0) {
+      ids.splice(idx, 1);
+    } else {
+      const cells = janitorCellCostForRoom(room);
+      const remaining = janitorBudgetRemaining(member, this.rooms);
+      if (cells > remaining) {
+        return {
+          ok: false,
+          message: `Need ${cells} cells (have ${remaining} left). Deselect a room or hire another janitor.`,
+        };
+      }
+      ids.push(roomId);
+    }
+    member.assignedRoomIds = ids;
+    member.assignedRoomId = ids[0] ?? null;
+    member.activeRoomId = ids[0] ?? null;
+    const used = ids.reduce((s, id) => {
+      const r = this.rooms.find((x) => x.id === id);
+      return s + (r ? janitorCellCostForRoom(r) : 0);
+    }, 0);
+    this.pushLog(
+      ids.length === 0
+        ? `${member.name} cleared janitor coverage.`
+        : `${member.name} covers ${ids.length} room(s) · ${used}/${JANITOR_CELL_BUDGET} cells.`,
       'info'
     );
     this.deckCallbacks.onRoomsChanged?.();
@@ -2244,20 +2344,35 @@ export class GameSim {
       const assigned = assignedIds
         .map((id) => this.rooms.find((room) => room.id === id))
         .filter((room): room is RoomInstance => Boolean(room));
-      const pool = member.role === 'housekeeping'
-        ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
-        : member.role === 'mechanic'
-          ? this.rooms.filter((room) => {
-              const category = ROOM_CATALOG[room.typeId].category;
-              return category !== 'cabin' && category !== 'hallway' && room.typeId !== 'staff_cabin';
-            })
-          : this.rooms.filter((room) => room.typeId !== 'hallway');
-      // Prefer sticky targeting so drydock cleaners don't thrash room-to-room every tick.
-      const candidates = [...assigned, ...pool].filter(
-        (room, index, all) => all.findIndex((item) => item.id === room.id) === index
-      );
-      const needsWork = candidates.filter((room) => room.broken || room.cleanliness < 100);
-      const target = this.pickStickyDirtTarget(needsWork, member.activeRoomId);
+      const pool =
+        member.role === 'housekeeping'
+          ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
+          : member.role === 'janitor'
+            ? this.rooms.filter((room) => isJanitorEligibleRoom(room))
+            : member.role === 'mechanic'
+              ? this.rooms.filter((room) => {
+                  const category = ROOM_CATALOG[room.typeId].category;
+                  return (
+                    category !== 'cabin' &&
+                    category !== 'hallway' &&
+                    room.typeId !== 'staff_cabin'
+                  );
+                })
+              : this.rooms.filter((room) => room.typeId !== 'hallway' && !isCrewCabin(room.typeId));
+      // Prefer sticky multi-room coverage when manually assigned; otherwise roam the role pool.
+      const candidatePool =
+        (member.role === 'housekeeping' || member.role === 'janitor') && assigned.length > 0
+          ? assigned
+          : [...assigned, ...pool].filter(
+              (room, index, all) => all.findIndex((item) => item.id === room.id) === index
+            );
+      const needsWork = candidatePool.filter((room) => room.broken || room.cleanliness < 100);
+      const target =
+        member.role === 'housekeeping' || member.role === 'janitor'
+          ? this.pickStickyDirtTarget(needsWork, member.activeRoomId)
+          : needsWork.sort(
+              (a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness
+            )[0];
       if (!target) {
         member.activeRoomId = null;
         continue;
@@ -2287,12 +2402,20 @@ export class GameSim {
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
     const guestScale = Math.max(0.6, this.passengers / 10);
     const uncoveredCabins = getUncoveredCabinIds(this.rooms, this.staff);
+    const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
 
-    // Cleanliness decay — under-covered passenger cabins get dirtier faster
+    // Cleanliness decay — under-covered cabins / janitor rooms get dirtier faster.
+    // Crew cabins generate no dirt.
     for (const room of this.rooms) {
+      if (isCrewCabin(room.typeId)) {
+        room.cleanliness = 100;
+        room.broken = false;
+        continue;
+      }
       const def = ROOM_CATALOG[room.typeId];
       const hasManualStaff = this.staff.some((s) => isStaffAssignedToRoom(s, room.id));
-      const uncovered = uncoveredCabins.has(room.id);
+      const uncovered =
+        uncoveredCabins.has(room.id) || uncoveredJanitor.has(room.id);
       const decayMult = (hasManualStaff ? 0.72 : 1) * (uncovered ? 1.55 : 1);
       const decay = def.messRate * guestScale * 0.48 * dt * decayMult;
       room.cleanliness = clamp(room.cleanliness - decay, 0, 100);
@@ -2320,8 +2443,11 @@ export class GameSim {
       let isManual = false;
       const assignedIds = getAssignedRoomIds(member);
 
-      if (member.role === 'housekeeping' && assignedIds.length > 0) {
-        // Multi-cabin coverage: stick to one cabin until clean enough (avoids NPC path thrash).
+      if (
+        (member.role === 'housekeeping' || member.role === 'janitor') &&
+        assignedIds.length > 0
+      ) {
+        // Multi-room coverage: stick to one room until clean enough (avoids NPC path thrash).
         const covered = assignedIds
           .map((id) => this.rooms.find((r) => r.id === id))
           .filter((r): r is RoomInstance => Boolean(r));

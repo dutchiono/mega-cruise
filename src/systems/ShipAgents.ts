@@ -470,7 +470,10 @@ export class ShipAgents {
       .map((id) => snap.rooms.find((r) => r.id === id))
       .filter((r): r is RoomInstance => Boolean(r && r.cells.length > 0));
 
-    if (member.role === 'housekeeping' && assigned.length > 0) {
+    if (
+      (member.role === 'housekeeping' || member.role === 'janitor') &&
+      assigned.length > 0
+    ) {
       const agent = this.crewById.get(member.id);
       const idx = agent ? agent.hkCycleIndex % assigned.length : 0;
       return assigned[idx] ?? assigned[0];

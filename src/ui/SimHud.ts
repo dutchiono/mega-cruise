@@ -4,6 +4,7 @@ import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
   HOUSEKEEPING_BUDGET,
+  JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   STAFF_BUNK_RULE_LABEL,
@@ -18,6 +19,8 @@ import {
   housekeepingBudgetRemaining,
   housekeepingWeightForRoom,
   isStaffAssignedToRoom,
+  janitorBudgetRemaining,
+  janitorCellCostForRoom,
 } from '@/sim/staffing';
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
@@ -1200,16 +1203,25 @@ export class SimHud {
                   const on = isStaffAssignedToRoom(s, room.id);
                   const weight =
                     s.role === 'housekeeping' ? housekeepingWeightForRoom(room.typeId) : 0;
+                  const cellCost =
+                    s.role === 'janitor' ? janitorCellCostForRoom(room) : 0;
                   const remaining =
                     s.role === 'housekeeping'
                       ? housekeepingBudgetRemaining(s, snap.rooms)
-                      : 0;
+                      : s.role === 'janitor'
+                        ? janitorBudgetRemaining(s, snap.rooms)
+                        : 0;
                   const dim =
-                    s.role === 'housekeeping' && !on && weight > remaining;
+                    (s.role === 'housekeeping' && !on && weight > remaining) ||
+                    (s.role === 'janitor' && !on && cellCost > remaining);
+                  const budgetTag =
+                    s.role === 'housekeeping'
+                      ? ` · ${remaining}/${HOUSEKEEPING_BUDGET}`
+                      : s.role === 'janitor'
+                        ? ` · ${remaining}/${JANITOR_CELL_BUDGET} cells`
+                        : '';
                   return `<button type="button" class="assign-chip ${on ? 'selected' : ''} ${dim ? 'dimmed' : ''}" data-insp-toggle-staff="${s.id}" data-room="${room.id}" ${dim ? 'disabled' : ''}>
-                    ${on ? '★ ' : ''}${s.name} · ${STAFF_ROLE_INFO[s.role].label}${
-                      s.role === 'housekeeping' ? ` · ${remaining}/${HOUSEKEEPING_BUDGET}` : ''
-                    }
+                    ${on ? '★ ' : ''}${s.name} · ${STAFF_ROLE_INFO[s.role].label}${budgetTag}
                   </button>`;
                 })
                 .join('')}
@@ -1269,6 +1281,9 @@ export class SimHud {
         if (isStaffAssignedToRoom(member, room.id)) {
           if (member.role === 'housekeeping') {
             const res = this.sim.toggleHousekeepingRoom(staffId, room.id);
+            if (!res.ok && res.message) this.showToast(res.message, 'err');
+          } else if (member.role === 'janitor') {
+            const res = this.sim.toggleJanitorRoom(staffId, room.id);
             if (!res.ok && res.message) this.showToast(res.message, 'err');
           } else {
             this.sim.assignStaffToRoom(staffId, null);
@@ -1731,15 +1746,21 @@ export class SimHud {
                           : `<span class="pill warn-pill">Roam (35%)</span>`;
                     const eligible = getEligibleRoomsForRole(m.role, snap.rooms);
                     const remaining =
-                      m.role === 'housekeeping' ? housekeepingBudgetRemaining(m, snap.rooms) : 0;
+                      m.role === 'housekeeping'
+                        ? housekeepingBudgetRemaining(m, snap.rooms)
+                        : m.role === 'janitor'
+                          ? janitorBudgetRemaining(m, snap.rooms)
+                          : 0;
+                    const budgetHint =
+                      m.role === 'housekeeping'
+                        ? ` · Budget left: ${remaining}/${HOUSEKEEPING_BUDGET}`
+                        : m.role === 'janitor'
+                          ? ` · Cells left: ${remaining}/${JANITOR_CELL_BUDGET}`
+                          : '';
                     const chips =
                       eligible.length === 0
                         ? `<div class="assign-hint">${eligibleAssignmentHint(m.role, 0)}</div>`
-                        : `<div class="assign-hint">${eligibleAssignmentHint(m.role, eligible.length)}${
-                            m.role === 'housekeeping'
-                              ? ` · Budget left: ${remaining}/${HOUSEKEEPING_BUDGET}`
-                              : ''
-                          }</div>
+                        : `<div class="assign-hint">${eligibleAssignmentHint(m.role, eligible.length)}${budgetHint}</div>
                           <div class="assign-chip-row">
                             <button type="button" class="assign-chip ${assignedIds.length === 0 ? 'selected' : ''}" data-assign-clear="${m.id}">
                               ${snap.smartManagerEnabled ? 'Auto' : 'Unassigned'}
@@ -1748,12 +1769,18 @@ export class SimHud {
                               .map((r) => {
                                 const on = isStaffAssignedToRoom(m, r.id);
                                 const w = housekeepingWeightForRoom(r.typeId);
+                                const cells = janitorCellCostForRoom(r);
                                 const dim =
-                                  m.role === 'housekeeping' && !on && w > remaining;
-                                const weightTag =
-                                  m.role === 'housekeeping' ? ` · ${w}` : '';
+                                  (m.role === 'housekeeping' && !on && w > remaining) ||
+                                  (m.role === 'janitor' && !on && cells > remaining);
+                                const costTag =
+                                  m.role === 'housekeeping'
+                                    ? ` · ${w}`
+                                    : m.role === 'janitor'
+                                      ? ` · ${cells}c`
+                                      : '';
                                 return `<button type="button" class="assign-chip ${on ? 'selected' : ''} ${dim ? 'dimmed' : ''}" data-assign-room="${m.id}" data-room="${r.id}" ${dim ? 'disabled' : ''}>
-                                  ${on ? '★ ' : ''}${r.code} ${ROOM_CATALOG[r.typeId].shortLabel}${weightTag}
+                                  ${on ? '★ ' : ''}${r.code} ${ROOM_CATALOG[r.typeId].shortLabel}${costTag}
                                 </button>`;
                               })
                               .join('')}
@@ -2088,6 +2115,9 @@ export class SimHud {
         if (!member) return;
         if (member.role === 'housekeeping') {
           const res = this.sim.toggleHousekeepingRoom(staffId, roomId);
+          if (!res.ok && res.message) this.showToast(res.message, 'err');
+        } else if (member.role === 'janitor') {
+          const res = this.sim.toggleJanitorRoom(staffId, roomId);
           if (!res.ok && res.message) this.showToast(res.message, 'err');
         } else if (isStaffAssignedToRoom(member, roomId)) {
           this.sim.assignStaffToRoom(staffId, null);
