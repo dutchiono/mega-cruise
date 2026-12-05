@@ -47,11 +47,6 @@ export function MegaCruiseApp() {
         {bootError && <div className="viewport-error" role="alert">The 3D view could not start. Enable hardware acceleration in your browser, then reload the game.</div>}
       </main>
 
-      <div className="camera-tools" aria-label="Camera controls">
-        <span>Right drag <b>Pan</b><i />Alt + drag <b>Orbit</b><i />Scroll <b>Zoom</b></span>
-        <button type="button" id="btn-view-home" title="Reset camera (R)">Reset view <kbd>R</kbd></button>
-      </div>
-
       {/* FLOATING TOP TELEMETRY BAR */}
       <header id="topbar">
         <div className="top-cluster">
@@ -92,7 +87,7 @@ export function MegaCruiseApp() {
             id="top-btn-voyage"
             title="Route: Ports of Call & Cruise Duration"
           >
-            <HudIcon name="port" /><span id="top-route-pill">PortMiami</span>
+            <HudIcon name="port" /><span id="top-route-pill">Bait Bay</span>
             <span className="caret">▾</span>
           </button>
           <button
@@ -195,6 +190,24 @@ export function MegaCruiseApp() {
           <span>Staffing</span><strong id="ops-crew">0 / 0</strong>
         </button>
       </section>
+
+      {/* Drydock-only voyage tracker (dismissible). Sailing route graphic lives in the Voyage Planner (#15). */}
+      <div id="voyage-tracker" className="voyage-tracker" hidden>
+        <div className="vt-head">
+          <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
+          <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
+          <button type="button" id="btn-dismiss-voyage-tracker" className="vt-dismiss" aria-label="Dismiss voyage tracker" aria-controls="voyage-tracker" title="Hide while in drydock">×</button>
+        </div>
+        <div className="vt-map-wrap">
+          <svg
+            id="vt-map"
+            className="vt-map"
+            viewBox="0 0 100 20"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          />
+        </div>
+      </div>
 
       {/* COMPACT LEFT PROGRESSION & SHIP UPGRADE RAIL (Always shows boat upgrade path, next upgrade & achievements!) */}
       <aside id="left-rail" className="left-rail">

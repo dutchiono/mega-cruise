@@ -3,7 +3,7 @@ import { PortDef } from '@/sim/types';
 export const HOME_PORT = {
   id: 'home_pier',
   name: 'Pier 9 Drydock',
-  shortName: 'PortMiami',
+  shortName: 'Bait Bay',
   mapX: 14,
   mapY: 54,
 };

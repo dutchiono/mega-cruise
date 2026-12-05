@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 
+const HOME_AZIMUTH = Math.PI * 3 / 4;
+const HOME_POLAR = THREE.MathUtils.degToRad(68);
+const HOME_ZOOM = 1.35;
+
 /** Right-drag pan, middle/Alt-drag orbit, wheel zoom. */
 export class CameraController {
   readonly camera = new THREE.OrthographicCamera(-10, 10, 7, -7, 0.1, 180);
   readonly target = new THREE.Vector3();
   private abort = new AbortController();
   private drag: { x: number; y: number; mode: 'pan' | 'orbit' } | null = null;
-  private azimuth = Math.PI / 4;
-  private preferredFacingLeft = false;
-  private polar = Math.PI / 3;
+  private azimuth = HOME_AZIMUTH;
+  private polar = HOME_POLAR;
   private span = 13;
-  private targetY = 0.9;
+  private targetY = 0;
   private deckY = 0.9;
   private width = 1;
   private height = 1;
@@ -52,23 +55,26 @@ export class CameraController {
       event.preventDefault();
       this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * Math.exp(-event.deltaY * 0.001), 0.4, 3.5);
       this.camera.updateProjectionMatrix();
+      this.sync();
     }, { ...options, passive: false });
   }
 
   frame(width: number, height: number, elevation: number, reset = false): void {
-    this.span = Math.max(11, (width + height) * 0.72);
+    // Include the workshop and the repair floor around the hull at the home view.
+    this.span = Math.max(22, (width + height) * 1.3);
     this.deckY = elevation;
-    // Keep both the active deck and the lower hull in frame as the vessel grows upward.
-    this.targetY = elevation - Math.max(0, elevation - 0.9) * 0.25;
+    // Aim below the deck to include its hull supports and the repair floor.
+    // Follow upper decks at the same rate as the existing deck transitions.
+    this.targetY = (elevation - 0.9) * 0.75;
     this.target.set((width - 1) / 2, this.targetY, (height - 1) / 2);
     if (reset) {
-      this.azimuth = Math.PI / 4 + (this.preferredFacingLeft ? Math.PI : 0);
-      this.polar = Math.PI / 3;
+      this.azimuth = HOME_AZIMUTH;
+      this.polar = HOME_POLAR;
       // Match #11 portrait-phone framing: pull back so the full basin still fits.
       const phone = typeof window !== 'undefined'
         && window.matchMedia('(max-width: 900px) and (pointer: coarse)').matches;
       const portrait = phone && window.innerHeight > window.innerWidth;
-      this.camera.zoom = portrait ? 0.64 : 1;
+      this.camera.zoom = portrait ? 0.64 : HOME_ZOOM;
     }
     this.resize(this.width, this.height);
   }
@@ -76,19 +82,6 @@ export class CameraController {
   setDeck(elevation: number): void {
     this.targetY += (elevation - this.deckY) * 0.75;
     this.deckY = elevation;
-  }
-
-  isFacingLeft(): boolean { return Math.cos(this.azimuth) < 0; }
-
-  setFacingLeft(facingLeft: boolean): void {
-    this.preferredFacingLeft = facingLeft;
-    this.azimuth = Math.PI / 4 + (facingLeft ? Math.PI : 0);
-    this.sync();
-  }
-
-  flip(): boolean {
-    this.setFacingLeft(!this.isFacingLeft());
-    return this.preferredFacingLeft;
   }
 
   resize(width: number, height: number): void {
@@ -112,7 +105,15 @@ export class CameraController {
   }
 
   private sync(): void {
-    const distance = 40;
+    // Pull the orthographic camera back as its view grows. Otherwise its near
+    // plane cuts through the ground and leaves a straight void at wide zoom.
+    const viewHeight = this.span / this.camera.zoom;
+    const distance = Math.max(40, (viewHeight * 0.5 * Math.sin(this.polar) + 12) / Math.cos(this.polar));
+    const far = Math.max(180, distance + viewHeight * 4);
+    if (this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.position.set(
       this.target.x + distance * Math.sin(this.polar) * Math.sin(this.azimuth),
       this.target.y + distance * Math.cos(this.polar),

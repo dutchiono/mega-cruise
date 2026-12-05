@@ -47,6 +47,7 @@ import {
   LogEntry,
   MilestoneProgress,
   PassengerStats,
+  PlacementRotation,
   ProgressionTier,
   ProjectedVoyagePL,
   RoomEnvInfo,
@@ -1184,14 +1185,18 @@ export class GameSim {
     y1: number,
     z: number,
     expandCabin = false,
-    origin?: { x: number; y: number }
+    origin?: { x: number; y: number },
+    rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
     const minX = Math.min(x0, x1);
     const maxX = Math.max(x0, x1);
     const minY = Math.min(y0, y1);
     const maxY = Math.max(y0, y1);
+    if (minX < 0 || minY < 0 || maxX >= this.hullWidth || maxY >= this.hullHeight) {
+      return { ok: false, message: 'The rotated room must fit entirely on the deck.' };
+    }
     if (minX === maxX && minY === maxY) {
-      return this.placeRoom(typeId, minX, minY, z, expandCabin);
+      return this.placeRoom(typeId, minX, minY, z, expandCabin, rotation);
     }
 
     if (this.phase !== 'drydock') {
@@ -1256,7 +1261,7 @@ export class GameSim {
         };
       }
       this.funds -= totalCost;
-      extendTarget.cells.push(...cells);
+      extendTarget.cells.push(...cells.map((cell) => rotation === (extendTarget.rotation ?? 0) ? cell : { ...cell, rotation }));
       const serveCap = extendTarget.cells.length * def.servePerCell;
       const bunks = staffBunksForRoom(typeId, extendTarget.cells.length);
       this.pushLog(
@@ -1294,7 +1299,7 @@ export class GameSim {
         return { ok: false, message: `Need $${totalCost.toLocaleString()} for ${cells.length} tiles (Loans always available!).` };
       }
       this.funds -= totalCost;
-      adjacentSame.cells.push(...cells);
+      adjacentSame.cells.push(...cells.map((cell) => rotation === (adjacentSame!.rotation ?? 0) ? cell : { ...cell, rotation }));
       const serveCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         typeId === 'hallway'
@@ -1322,7 +1327,7 @@ export class GameSim {
     }
 
     this.funds -= totalCost;
-    const room = this.createRoomInternal(typeId, cells[0].x, cells[0].y, z);
+    const room = this.createRoomInternal(typeId, cells[0].x, cells[0].y, z, rotation);
     room.cells = cells;
     const w = maxX - minX + 1;
     const h = maxY - minY + 1;
@@ -1346,7 +1351,8 @@ export class GameSim {
     x: number,
     y: number,
     z: number,
-    expandCabin = false
+    expandCabin = false,
+    rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock before building rooms.' };
@@ -1382,7 +1388,7 @@ export class GameSim {
         return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
       }
       this.funds -= tileCost;
-      adjacentSame.cells.push({ x, y });
+      adjacentSame.cells.push(rotation === (adjacentSame.rotation ?? 0) ? { x, y } : { x, y, rotation });
       const newCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         def.countMode === 'per_cell'
@@ -1415,7 +1421,7 @@ export class GameSim {
       return { ok: false, message: `Need $${buildCost} (have $${Math.round(this.funds)} — take a Bank Loan anytime!).` };
     }
     this.funds -= buildCost;
-    const room = this.createRoomInternal(typeId, x, y, z);
+    const room = this.createRoomInternal(typeId, x, y, z, rotation);
     this.pushLog(
       typeId === 'hallway'
         ? `Zoned 1×1 ${def.name} (${room.code}) on Deck ${z + 1} — free walkway.`
@@ -1436,8 +1442,9 @@ export class GameSim {
    */
   placeRoomCells(
     typeId: RoomTypeId,
-    cells: { x: number; y: number }[],
-    z: number
+    cells: { x: number; y: number; rotation?: PlacementRotation }[],
+    z: number,
+    rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string; roomId?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock before pasting rooms.' };
@@ -1491,7 +1498,7 @@ export class GameSim {
 
     this.funds -= totalCost;
     const anchor = cells[0];
-    const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z);
+    const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z, rotation);
     room.cells = cells.map((c) => ({ ...c }));
     this.pushLog(
       typeId === 'hallway'
@@ -1637,12 +1644,13 @@ export class GameSim {
     return { ok: true, roomId: room.id };
   }
 
-  private createRoomInternal(typeId: RoomTypeId, x: number, y: number, z: number): RoomInstance {
+  private createRoomInternal(typeId: RoomTypeId, x: number, y: number, z: number, rotation: PlacementRotation = 0): RoomInstance {
     const code = this.nextCodeForDeck(z);
     const room: RoomInstance = {
       id: `room-${this.nextRoomSeq++}`,
       code,
       typeId,
+      rotation,
       x,
       y,
       z,

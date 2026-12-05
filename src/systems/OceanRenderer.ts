@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SimSnapshot } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { DrydockRenderer } from '@/systems/DrydockRenderer';
 
 const vertexShader = `
   varying vec3 vWorld;
@@ -17,6 +18,9 @@ const fragmentShader = `
   uniform float uTravel;
   uniform float uSailing;
   uniform float uIntl;
+  uniform float uDrydock;
+  uniform vec4 uBasinBounds;
+  uniform vec4 uSecondBasinBounds;
   uniform vec2 uSize;
   float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   float noise(vec2 p) {
@@ -25,6 +29,9 @@ const fragmentShader = `
   }
   void main() {
     vec2 p=vWorld.xz;
+    // The repair basin is drained below sea level; retain the harbor outside it.
+    if(uDrydock>0.5 && p.x>uBasinBounds.x && p.x<uBasinBounds.z && p.y>uBasinBounds.y && p.y<uBasinBounds.w) discard;
+    if(uDrydock>0.5 && p.x>uSecondBasinBounds.x && p.x<uSecondBasinBounds.z && p.y>uSecondBasinBounds.y && p.y<uSecondBasinBounds.w) discard;
     vec2 q=p+vec2(uTravel,0.0);
     float swell=sin(q.x*0.72+q.y*0.43+uTime*0.32)*0.5;
     swell+=sin(q.x*1.24-q.y*0.93-uTime*0.43)*0.25;
@@ -60,17 +67,21 @@ const fragmentShader = `
 export class OceanRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   readonly pier = new THREE.Group();
+  private readonly drydock: DrydockRenderer;
   private time = 0;
   private travel = 0;
   private sailing = 0;
   private signature = '';
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
+    this.drydock = new DrydockRenderer(scene, assets);
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader,
       uniforms: {
-        uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 },
+        uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 }, uDrydock: { value: 0 },
         uSize: { value: new THREE.Vector2(10, 6) },
+        uBasinBounds: { value: this.drydock.waterCutout },
+        uSecondBasinBounds: { value: this.drydock.secondaryWaterCutout },
       },
     });
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), material);
@@ -92,7 +103,9 @@ export class OceanRenderer {
     uniforms.uSailing.value = this.sailing;
     uniforms.uIntl.value += ((snap.inInternationalWaters ? 1 : 0) - uniforms.uIntl.value) * Math.min(1, dt);
     uniforms.uSize.value.set(width, height);
-    this.pier.visible = !sailing;
+    uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
+    this.pier.visible = snap.phase === 'docked';
+    this.drydock.update(snap.phase === 'drydock', width, height);
     const signature = `${width},${height}`;
     if (signature !== this.signature) {
       this.signature = signature;
@@ -131,6 +144,7 @@ export class OceanRenderer {
   }
 
   dispose(): void {
+    this.drydock.dispose();
     this.assets.clear(this.pier);
     this.pier.removeFromParent();
     this.water.removeFromParent();

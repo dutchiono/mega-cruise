@@ -1,6 +1,6 @@
 /** Shared, resolution-independent artwork for the React shell and live HUD. */
 export type HudIconName =
-  | 'trophy' | 'crew' | 'port' | 'flag' | 'sail' | 'flip' | 'sound' | 'muted'
+  | 'trophy' | 'crew' | 'port' | 'flag' | 'sail' | 'sound' | 'muted'
   | 'reset' | 'settings' | 'anchor' | 'ship' | 'select' | 'wall' | 'door'
   | 'clear' | 'cabins' | 'food' | 'fun' | 'eye' | 'layers' | 'hygiene'
   | 'flow' | 'wrench' | 'star' | 'gift' | 'log' | 'chat';

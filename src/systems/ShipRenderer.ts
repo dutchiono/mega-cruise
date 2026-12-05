@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
-import { OverlayMode, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
+import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
 import { DECK_HEIGHT, deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
 
 export interface EdgeCell { x: number; y: number; edge: WallEdge }
 export interface HighlightCell { x: number; y: number; color: number }
+export interface PlacementPreview { typeId: RoomTypeId; rotation: PlacementRotation; cells: { x: number; y: number; rotation?: PlacementRotation }[] }
 
 /** Real 3D hull, deck cutaways, room furnishings, bulkheads, and build previews. */
 export class ShipRenderer {
@@ -28,6 +29,7 @@ export class ShipRenderer {
   private labelSignature = '';
   private floorGeometry = new THREE.PlaneGeometry(1, 1);
   private transparentMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private ghostMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
   private elevation = deckElevation(0);
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
@@ -55,7 +57,7 @@ export class ShipRenderer {
   redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
     this.elevation = deckElevation(deck.getActiveDeck());
     const rooms = snap.rooms.filter((room) => room.z === deck.getActiveDeck());
-    const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.typeId}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`).join(';');
+    const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y},${c.rotation ?? ''}`).join('/')}`).join(';');
     if (signature === this.roomSignature) return;
     this.roomSignature = signature;
     this.assets.clear(this.rooms);
@@ -77,8 +79,8 @@ export class ShipRenderer {
           }
         }
         const isCabin = ROOM_CATALOG[room.typeId].category === 'cabin' || room.typeId === 'staff_cabin';
-        const showFurniture = room.typeId !== 'hallway' && (isCabin ? index === 0 : room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0);
-        if (showFurniture) this.models.build(room.typeId, this.rooms, cell.x, cell.y);
+        const showFurniture = room.typeId !== 'hallway' && (isCabin ? index === 0 : cell.rotation !== undefined || (room.typeId === 'pool' ? index % 4 === 0 : room.cells.length <= 2 || index % 2 === 0));
+        if (showFurniture) this.models.build(room.typeId, this.rooms, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
       });
     }
     this.assets.batch(this.rooms);
@@ -314,12 +316,47 @@ export class ShipRenderer {
     }
   }
 
-  highlight(cells: HighlightCell[], walls: EdgeCell[] = [], door = false, demolish = false): void {
+  /**
+   * Build / wall / door / demolish / paste preview.
+   * 4th arg is either demolish (boolean) from Clear tool, or placement furniture ghosts from #17 rotation.
+   */
+  highlight(
+    cells: HighlightCell[],
+    walls: EdgeCell[] = [],
+    door = false,
+    demolishOrPlacements: boolean | PlacementPreview[] = false,
+    doors: EdgeCell[] = []
+  ): void {
     this.assets.clear(this.preview);
     this.preview.position.y = this.elevation;
     for (const cell of cells) this.cell(this.preview, cell.x, cell.y, cell.color, 0.4, 0.065);
+    const demolish = demolishOrPlacements === true;
+    const placements = Array.isArray(demolishOrPlacements) ? demolishOrPlacements : [];
     const ghostColor = demolish ? 0xf27765 : 0x70d5c5;
     for (const wall of walls) this.wall(this.preview, wall, door, true, ghostColor);
+    for (const segment of doors) this.wall(this.preview, segment, true, true, ghostColor);
+    if (placements.length) {
+      const furniture = new THREE.Group();
+      for (const placement of placements) {
+        const cell = placement.cells[0];
+        if (cell) this.models.build(placement.typeId, furniture, cell.x, cell.y, cell.rotation ?? placement.rotation);
+      }
+      furniture.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
+        let ghost = this.ghostMaterials.get(object.material);
+        if (!ghost) {
+          ghost = object.material.clone();
+          ghost.transparent = true;
+          ghost.opacity = 0.5;
+          ghost.depthWrite = false;
+          this.ghostMaterials.set(object.material, ghost);
+        }
+        object.material = ghost;
+      });
+      this.assets.batch(furniture);
+      furniture.traverse((object) => { object.castShadow = false; object.renderOrder = 6; });
+      this.preview.add(furniture);
+    }
   }
 
   select(cell: { x: number; y: number } | null): void {
@@ -351,5 +388,6 @@ export class ShipRenderer {
     this.materials.dispose();
     this.floorGeometry.dispose();
     this.transparentMaterials.forEach((material) => material.dispose());
+    this.ghostMaterials.forEach((material) => material.dispose());
   }
 }
