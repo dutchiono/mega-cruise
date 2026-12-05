@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { DrydockMaterials } from '@/systems/DrydockMaterials';
-import { createDrydockLayout, DockLock } from '@/systems/DrydockLayout';
+import { createDrydockLayout, DockLock, DRYDOCK_DETAIL_SCALE } from '@/systems/DrydockLayout';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { buildPier9Hangar } from '@/systems/Pier9Hangar';
 
 const FLOOR = -1.3;
 const APRON = 2.35;
@@ -15,6 +16,9 @@ export class DrydockRenderer {
   readonly secondaryWaterCutout = new THREE.Vector4();
   private readonly solids = new THREE.Group();
   private readonly lights = new THREE.Group();
+  private readonly hangar = new THREE.Group();
+  private solidTarget = this.solids;
+  private lightTarget = this.lights;
   private readonly materials: DrydockMaterials;
   private signature = '';
 
@@ -22,7 +26,7 @@ export class DrydockRenderer {
     this.materials = new DrydockMaterials(assets);
     this.root.name = 'pier-9-drydock';
     this.root.visible = false;
-    this.root.add(this.solids, this.lights);
+    this.root.add(this.solids, this.lights, this.hangar);
     scene.add(this.root);
   }
 
@@ -37,7 +41,7 @@ export class DrydockRenderer {
 
   private box(x: number, y: number, z: number, w: number, h: number, d: number,
     color: number, metalness = 0): THREE.Mesh {
-    return this.assets.box(this.solids, x, y, z, w, h, d, color, metalness);
+    return this.assets.box(this.solidTarget, x, y, z, w, h, d, color, metalness);
   }
 
   private surface(x: number, y: number, z: number, w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
@@ -64,21 +68,41 @@ export class DrydockRenderer {
     mesh.rotation.set(horizontal ? -Math.PI / 2 : 0, horizontal ? 0 : Math.PI, 0);
     mesh.receiveShadow = true;
     mesh.userData.ownedGeometry = true;
-    (material === this.materials.glow ? this.lights : this.solids).add(mesh);
+    (material === this.materials.glow ? this.lightTarget : this.solidTarget).add(mesh);
     return mesh;
+  }
+
+  private withTargets(solids: THREE.Group, lights: THREE.Group, build: () => void): void {
+    const previousSolids = this.solidTarget, previousLights = this.lightTarget;
+    this.solidTarget = solids; this.lightTarget = lights;
+    try { build(); }
+    finally { this.solidTarget = previousSolids; this.lightTarget = previousLights; }
+  }
+
+  private scaledDetails(name: string, source: THREE.Vector3, target: THREE.Vector3, build: () => void,
+    scale = new THREE.Vector3().setScalar(DRYDOCK_DETAIL_SCALE)): void {
+    const solids = new THREE.Group(), lights = new THREE.Group();
+    solids.name = name; lights.name = `${name}-lighting`;
+    this.withTargets(solids, lights, build);
+    for (const group of [solids, lights]) {
+      group.scale.copy(scale);
+      group.position.copy(target).sub(source.clone().multiply(scale));
+    }
+    this.solidTarget.add(solids); this.lightTarget.add(lights);
   }
 
   private build(width: number, height: number): void {
     const a = this.assets;
     a.clear(this.solids);
     a.clear(this.lights);
+    a.clear(this.hangar);
     const layout = createDrydockLayout(width, height);
-    const { left, right, back, secondBack, secondFront, coast } = layout;
+    const { left, right, back, front, secondBack, secondFront, coast } = layout;
     const [mainBasin, secondBasin] = layout.basins;
     this.waterCutout.set(mainBasin.minX, mainBasin.minZ, mainBasin.maxX, mainBasin.maxZ);
     this.secondaryWaterCutout.set(secondBasin.minX, secondBasin.minZ, secondBasin.maxX, secondBasin.maxZ);
-    const facade = back + 3.1;
-    const stairs = [width + 7.5];
+    const facade = back + 2.15;
+    const stairs = [width + 6];
 
     // Continuous raised land surrounds both drained floors. The entrances stay
     // open through the quay, exposing real harbor water between the lock gates.
@@ -135,28 +159,63 @@ export class DrydockRenderer {
       this.plane(left + 1.0, FLOOR + 0.018, z, 2.0, 3.1, this.materials.glow);
       this.beacon(left, APRON, z);
     }
-    for (const x of stairs) this.staircase(x, back);
-    this.staircase(width + 7.5, secondBack);
-    this.workZone(width + 6, (secondFront + secondBack) / 2, 5.0, 3.4);
-    this.crate(width + 5.0, FLOOR, secondBack - 5.0, 1.1);
-    this.cargoTank(width + 7.0, FLOOR, secondBack - 5.0);
+    // Narrower stair footprints still connect the original floor and lock-quay levels.
+    for (const z of [back, secondBack]) {
+      const anchor = new THREE.Vector3(stairs[0], FLOOR, z);
+      this.scaledDetails('yard-stairs', anchor, anchor, () => this.staircase(stairs[0], z),
+        new THREE.Vector3(DRYDOCK_DETAIL_SCALE, 1, DRYDOCK_DETAIL_SCALE));
+    }
+    const secondCenter = (secondFront + secondBack) / 2;
+    this.scaledDetails('secondary-workshop', new THREE.Vector3(width + 6, FLOOR, secondCenter),
+      new THREE.Vector3(width + 4, FLOOR, secondCenter), () => {
+        this.workZone(width + 6, secondCenter, 5.0, 3.4);
+        this.crate(width + 5.0, FLOOR, secondBack - 5.0, 1.1);
+        this.cargoTank(width + 7.0, FLOOR, secondBack - 5.0);
+      });
 
-    this.warehouse(left, right, facade);
+    // Author the complete hangar at its original proportions, then fit it to the
+    // compact quay. Its floor stays on the apron; ship and lock transforms stay untouched.
+    const authoredRight = Math.max(32, width + 20);
+    buildPier9Hangar(this.hangar, a, this.materials, left, authoredRight, 0, APRON);
+    const apronEquipment = new THREE.Group(), apronLights = new THREE.Group();
+    this.withTargets(apronEquipment, apronLights, () => {
+      this.cabinet(5.2, APRON, -0.65, 0x285e80);
+      this.cabinet(9.3, APRON, -0.7, 0xb13b28);
+      this.cargoTank(7.3, APRON, -0.9);
+      this.drum(4.2, APRON, -0.8, 0x337083);
+      this.crate(-6.7, APRON, -0.8, 0.8);
+      this.forklift(-1.4, APRON, -0.8);
+    });
+    a.batch(apronEquipment);
+    this.hangar.add(apronEquipment, apronLights);
+    const hangarScaleX = (right - left) / (authoredRight - left);
+    this.hangar.scale.set(hangarScaleX, DRYDOCK_DETAIL_SCALE, DRYDOCK_DETAIL_SCALE);
+    this.hangar.position.set(left * (1 - hangarScaleX), APRON * (1 - DRYDOCK_DETAIL_SCALE), facade);
+    this.hangar.traverse(object => {
+      if (object instanceof THREE.PointLight) {
+        object.distance *= DRYDOCK_DETAIL_SCALE;
+        object.intensity *= DRYDOCK_DETAIL_SCALE ** 2;
+      }
+    });
     // Service lines and drains follow the edge, leaving an open repair floor.
-    this.workZone(width + 7, 1.0, 5.2, 3.2);
-    this.crate(width + 5.8, FLOOR, 1.4, 1.35);
-    this.pallet(width + 8, FLOOR, 0.8);
-    this.pallet(width + 8.15, FLOOR + 0.18, 0.82);
-    this.trolley(width + 9, FLOOR, -0.4);
-
-    this.workZone(-2.8, -5.3, 6.0, 3.8);
-    this.bench(-3.4, FLOOR, -4.5);
-    this.cabinet(-2.1, FLOOR, -6.0, 0xb33c29);
-    for (let i = 0; i < 3; i++) this.drum(-5.2 + i * 0.5, FLOOR, -4.2, i % 2 ? 0x3c5660 : 0xb4892b);
-    this.hose(-1.7, FLOOR + 0.07, -4.7);
-    for (const x of [-5.5, 0.0]) this.bollard(x, FLOOR, -7.0);
-
-    this.workZone(left + 2.0, back - 4.0, 2.7, 3.4, true);
+    this.scaledDetails('main-workshop', new THREE.Vector3(width + 7, FLOOR, 1), new THREE.Vector3(width + 4, FLOOR, 1), () => {
+      this.workZone(width + 7, 1.0, 5.2, 3.2);
+      this.crate(width + 5.8, FLOOR, 1.4, 1.35);
+      this.pallet(width + 8, FLOOR, 0.8);
+      this.pallet(width + 8.15, FLOOR + 0.18, 0.82);
+      this.trolley(width + 9, FLOOR, -0.4);
+    });
+    this.scaledDetails('forecourt-workshop', new THREE.Vector3(-2.8, FLOOR, -5.3), new THREE.Vector3(-3, FLOOR, front + 2), () => {
+      this.workZone(-2.8, -5.3, 6.0, 3.8);
+      this.bench(-3.4, FLOOR, -4.5);
+      this.cabinet(-2.1, FLOOR, -6.0, 0xb33c29);
+      for (let i = 0; i < 3; i++) this.drum(-5.2 + i * 0.5, FLOOR, -4.2, i % 2 ? 0x3c5660 : 0xb4892b);
+      this.hose(-1.7, FLOOR + 0.07, -4.7);
+      for (const x of [-5.5, 0.0]) this.bollard(x, FLOOR, -7.0);
+    });
+    const inspectionArea = new THREE.Vector3(left + 2, FLOOR, back - 4);
+    this.scaledDetails('inspection-area', inspectionArea, inspectionArea,
+      () => this.workZone(left + 2.0, back - 4.0, 2.7, 3.4, true));
     for (let x = 0; x < width; x += 2) for (const z of [-0.72, height - 0.28]) this.shipStand(x, z);
     for (let x = 1; x < width; x += 3) this.box(x, (FLOOR - 0.48) / 2, (height - 1) / 2, 0.8, -0.48 - FLOOR, 0.75, 0x514c43);
 
@@ -234,7 +293,7 @@ export class DrydockRenderer {
         deck.rotation.y = yaw;
         for (const offset of [-0.3, 0.3]) this.beam(new THREE.Vector3(hinge.x + offset, APRON + 0.9, hinge.z),
           new THREE.Vector3(tip.x + offset, APRON + 0.9, tip.z), 0.045);
-        this.assets.cylinder(this.solids, hinge.x, (APRON + FLOOR) / 2, hinge.z, 0.32, APRON - FLOOR + 0.2, 0x597375, 0.65);
+        this.assets.cylinder(this.solidTarget, hinge.x, (APRON + FLOOR) / 2, hinge.z, 0.32, APRON - FLOOR + 0.2, 0x597375, 0.65);
         const equipmentZ = hinge.z + side * 0.85;
         const landDirection = gateX === lock.outerX ? 1 : -1;
         const equipmentX = gateX + landDirection * 0.8;
@@ -247,7 +306,7 @@ export class DrydockRenderer {
     }
     const label = this.assets.label(`LOCK ${String(index).padStart(2, '0')}`, '#ffe4a4', 2.8, true);
     label.position.set(lock.innerX + 0.5, APRON + 1.3, low - 1.4);
-    this.solids.add(label);
+    this.solidTarget.add(label);
   }
 
   private railing(x: number, z: number, nx: number, nz: number, y: number, gaps: number[] = []): void {
@@ -286,89 +345,6 @@ export class DrydockRenderer {
     this.railing(x + 0.76, top - 0.5, x + 0.76, back + 0.2, APRON);
   }
 
-  private warehouse(left: number, right: number, front: number): void {
-    const base = APRON, eave = 7.0, depth = 8.8;
-    const wallTop = eave - 0.1;
-    this.surface((left + right) / 2, wallTop - 0.75, front, right - left, 1.5, 0.18, this.materials.steel);
-    this.surface((left + right) / 2, base + 2.2, front + depth, right - left, 4.4, 0.15, this.materials.steel);
-    this.surface(left, base + 2.3, front + depth / 2, 0.18, 4.6, depth, this.materials.steel);
-    this.surface(right, base + 2.3, front + depth / 2, 0.18, 4.6, depth, this.materials.steel);
-    const bays = [-5.6, -1.6, 2.4];
-    // Open workshop bays have their own actual floors, back walls and furnishings.
-    for (const x of bays) {
-      for (const dx of [-1.8, 1.8]) {
-        this.surface(x + dx, base + 1.8, front, 0.45, 3.6, 0.23, this.materials.steel);
-        this.hazardPost(x + dx, base + 0.65, front - 0.13);
-      }
-      this.box(x, base + 3.34, front - 0.08, 3.7, 0.15, 0.26, 0x777c79, 0.65);
-      this.box(x, base + 3.05, front - 0.09, 3.3, 0.24, 0.15, 0x554e3b, 0.6);
-      this.surface(x, base + 3.0, front - 0.19, 3.1, 0.045, 0.1, this.materials.lamp);
-      this.box(x, base + 0.015, front + 2.1, 3.3, 0.06, 4.2, 0x80755d);
-      this.box(x, base + 1.75, front + 4.3, 3.3, 3.5, 0.15, 0x272e30);
-      this.shelf(x, base, front + 3.8);
-      this.bench(x - 0.5, base, front + 2.2);
-      this.cabinet(x + 1.05, base, front + 1.2, 0xbc772a);
-      this.crate(x - 1.15, base, front + 1.1, 0.65);
-      const light = new THREE.PointLight(0xffb84c, 17, 10, 2);
-      light.position.set(x, base + 2.6, front + 0.4);
-      this.lights.add(light);
-      this.plane(x, base + 0.055, front - 0.8, 5.6, 6.3, this.materials.glow);
-      this.wallLamp(x, base + 3.7, front - 0.15, base);
-    }
-    for (const [x0, x1] of [[left, -7.6], [4.4, right]]) {
-      for (let x = x0; x < x1; x += 1.6) this.surface(x + Math.min(1.6, x1 - x) / 2, base + 1.8, front, Math.min(1.6, x1 - x), 3.6, 0.18, this.materials.steel);
-    }
-    // A curved corrugated roof, built in world space, retains its silhouette while orbiting.
-    const vertices: number[] = [], uv: number[] = [], indices: number[] = [];
-    const divisions = 32;
-    for (let i = 0; i <= divisions; i++) {
-      const t = i / divisions;
-      const z = front + depth * t;
-      const y = eave + Math.sin(t * Math.PI) * 1.5;
-      vertices.push(left - 0.3, y, z, right + 0.35, y, z);
-      uv.push(0, t * depth / 3, (right - left) / 3, t * depth / 3);
-      if (i < divisions) { const n = i * 2; indices.push(n, n + 2, n + 1, n + 1, n + 2, n + 3); }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setIndex(indices); geometry.computeVertexNormals();
-    const roof = new THREE.Mesh(geometry, this.materials.roof);
-    roof.castShadow = roof.receiveShadow = true; roof.userData.ownedGeometry = true;
-    this.solids.add(roof);
-    for (let x = left; x <= right; x += 3.2) for (let i = 0; i < 16; i++) {
-      const t = i / 16, nt = (i + 1) / 16;
-      this.beam(new THREE.Vector3(x, eave + Math.sin(t * Math.PI) * 1.5 + 0.025, front + depth * t),
-        new THREE.Vector3(x, eave + Math.sin(nt * Math.PI) * 1.5 + 0.025, front + depth * nt), 0.027, 0x9b9280);
-    }
-    this.box((left + right) / 2, eave - 0.03, front - 0.02, right - left + 0.7, 0.11, 0.15, 0xc1b29a, 0.65);
-    for (const x of [0, 8, 17, 27]) {
-      this.box(x, 8.72, front + depth / 2, 1.5, 0.75, 1.25, 0x7a807f, 0.45);
-      this.box(x, 9.12, front + depth / 2, 1.65, 0.08, 1.4, 0xb7b8ac, 0.45);
-      for (let i = 0; i < 7; i++) this.box(x - 0.56 + i * 0.18, 8.72, front + depth / 2 - 0.64, 0.07, 0.5, 0.025, DARK, 0.5);
-      const fan = this.assets.cylinder(this.solids, x, 9.18, front + depth / 2, 0.68, 0.08, 0x485052, 0.6);
-      fan.receiveShadow = true;
-    }
-    this.plane(7.0, 5.0, front - 0.13, 4.5, 2.82, this.materials.sign, false);
-    this.wallLamp(7.0, 6.7, front - 0.2, base);
-    for (const x of [4.6, 10.0]) {
-      this.box(x, 4.6, front - 0.3, 0.09, 4.4, 0.09, 0x978d73, 0.7);
-      for (const y of [3.2, 4.8, 6.3]) this.box(x, y, front - 0.28, 0.19, 0.07, 0.13, 0xb7aa8d, 0.6);
-    }
-    this.box(27, base + 1.4, front - 0.13, 4.5, 2.8, 0.1, 0x242d32, 0.6);
-    for (let i = 0; i < 22; i++) this.box(27, base + 0.09 + i * 0.122, front - 0.21, 4.25, 0.055, 0.08, 0x6b706e, 0.5);
-    this.box(22.7, base + 1.05, front - 0.16, 1.0, 2.1, 0.12, 0x586064, 0.6);
-    this.surface(22.7, base + 1.52, front - 0.24, 0.58, 0.42, 0.025, this.materials.lamp);
-    this.wallLamp(22.7, base + 2.5, front - 0.22, base);
-    this.cabinet(5.2, base, front - 0.65, 0x285e80);
-    this.cabinet(9.3, base, front - 0.7, 0xb13b28);
-    this.cargoTank(7.3, base, front - 0.9);
-    this.drum(4.2, base, front - 0.8, 0x337083);
-    this.crate(-6.7, base, front - 0.8, 0.8);
-    this.forklift(-1.4, base, front - 0.8);
-    this.cabinet(-6.1, base, front + 0.4, 0x235f8b);
-  }
-
   private wallLamp(x: number, y: number, z: number, floor = FLOOR): void {
     this.box(x, y + 0.06, z, 0.45, 0.14, 0.22, DARK, 0.6);
     this.surface(x, y - 0.03, z - 0.08, 0.31, 0.055, 0.18, this.materials.lamp);
@@ -378,17 +354,9 @@ export class DrydockRenderer {
 
   private beacon(x: number, y: number, z: number): void {
     this.box(x, y + 0.04, z, 0.24, 0.08, 0.24, DARK, 0.6);
-    this.assets.cylinder(this.solids, x, y + 0.42, z, 0.11, 0.76, YELLOW, 0.5);
+    this.assets.cylinder(this.solidTarget, x, y + 0.42, z, 0.11, 0.76, YELLOW, 0.5);
     this.surface(x, y + 0.65, z, 0.12, 0.28, 0.12, this.materials.lamp);
-    this.assets.cylinder(this.solids, x, y + 0.84, z, 0.2, 0.07, YELLOW, 0.6);
-  }
-
-  private hazardPost(x: number, y: number, z: number): void {
-    this.box(x, y, z, 0.3, 1.3, 0.04, 0x252d2e);
-    for (let i = 0; i < 5; i++) {
-      const stripe = this.box(x, y - 0.5 + i * 0.24, z - 0.025, 0.34, 0.11, 0.025, YELLOW);
-      stripe.rotation.z = -0.65;
-    }
+    this.assets.cylinder(this.solidTarget, x, y + 0.84, z, 0.2, 0.07, YELLOW, 0.6);
   }
 
   private workZone(x: number, z: number, w: number, d: number, hatched = false): void {
@@ -440,13 +408,13 @@ export class DrydockRenderer {
         this.box(x + side * 0.5, y + dy, z, 0.025, 0.025, 0.94, 0x7b8988, 0.7);
       }
     }
-    this.assets.cylinder(this.solids, x, y + 1.22, z, 0.15, 0.04, DARK);
+    this.assets.cylinder(this.solidTarget, x, y + 1.22, z, 0.15, 0.04, DARK);
     this.box(x, y + 0.34, z - 0.5, 0.12, 0.1, 0.12, 0x364e5b, 0.5);
   }
 
   private drum(x: number, y: number, z: number, color: number): void {
-    this.assets.cylinder(this.solids, x, y + 0.36, z, 0.43, 0.72, color, 0.5);
-    for (const dy of [0.05, 0.22, 0.53, 0.71]) this.assets.cylinder(this.solids, x, y + dy, z, 0.45, 0.025, 0x847960, 0.6);
+    this.assets.cylinder(this.solidTarget, x, y + 0.36, z, 0.43, 0.72, color, 0.5);
+    for (const dy of [0.05, 0.22, 0.53, 0.71]) this.assets.cylinder(this.solidTarget, x, y + dy, z, 0.45, 0.025, 0x847960, 0.6);
   }
 
   private bench(x: number, y: number, z: number): void {
@@ -457,17 +425,9 @@ export class DrydockRenderer {
     for (let i = 0; i < 4; i++) this.box(x - 0.5 + i * 0.19, y + 0.92, z + 0.12, 0.1, 0.05, 0.22, 0xbaa789, 0.5);
   }
 
-  private shelf(x: number, y: number, z: number): void {
-    for (const dx of [-1.45, 0, 1.45]) this.box(x + dx, y + 1.4, z, 0.07, 2.8, 0.6, 0xb48224, 0.5);
-    for (let level = 0; level < 4; level++) {
-      this.box(x, y + 0.12 + level * 0.79, z, 3.0, 0.075, 0.8, 0x9c7b3a, 0.4);
-      for (let i = 0; i < 5; i++) this.box(x - 1.15 + i * 0.55, y + 0.39 + level * 0.79, z, 0.4, 0.48, 0.55, [0x9b814e, 0xb68b3c, 0x6a756c][(i + level) % 3]);
-    }
-  }
-
   private trolley(x: number, y: number, z: number): void {
     this.box(x, y + 0.2, z, 1.0, 0.08, 0.72, 0x8a8b73, 0.5);
-    for (const dx of [-0.4, 0.4]) for (const dz of [-0.25, 0.25]) this.assets.sphere(this.solids, x + dx, y + 0.1, z + dz, 0.16, DARK);
+    for (const dx of [-0.4, 0.4]) for (const dz of [-0.25, 0.25]) this.assets.sphere(this.solidTarget, x + dx, y + 0.1, z + dz, 0.16, DARK);
     this.railing(x - 0.45, z + 0.31, x + 0.45, z + 0.31, y + 0.2);
   }
 
@@ -477,12 +437,12 @@ export class DrydockRenderer {
       return new THREE.Vector3(x + Math.cos(t) * (0.25 + i * 0.012), y, z + Math.sin(t) * (0.25 + i * 0.008));
     });
     const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 70, 0.025, 5, false), this.assets.material(YELLOW, 0.2));
-    mesh.userData.ownedGeometry = true; this.solids.add(mesh);
+    mesh.userData.ownedGeometry = true; this.solidTarget.add(mesh);
   }
 
   private bollard(x: number, y: number, z: number): void {
-    this.assets.cylinder(this.solids, x, y + 0.4, z, 0.14, 0.8, YELLOW, 0.5);
-    this.assets.cylinder(this.solids, x, y + 0.82, z, 0.24, 0.08, YELLOW, 0.5);
+    this.assets.cylinder(this.solidTarget, x, y + 0.4, z, 0.14, 0.8, YELLOW, 0.5);
+    this.assets.cylinder(this.solidTarget, x, y + 0.82, z, 0.24, 0.08, YELLOW, 0.5);
     this.box(x, y + 0.18, z - 0.09, 0.2, 0.12, 0.13, DARK);
   }
 
@@ -490,7 +450,7 @@ export class DrydockRenderer {
     this.box(x, y + 0.4, z, 0.78, 0.55, 1.2, 0xc7951e, 0.5);
     this.box(x, y + 0.85, z + 0.2, 0.5, 0.35, 0.4, DARK);
     for (const dx of [-0.43, 0.43]) for (const dz of [-0.4, 0.4]) {
-      const wheel = this.assets.cylinder(this.solids, x + dx, y + 0.25, z + dz, 0.4, 0.16, 0x242d2d);
+      const wheel = this.assets.cylinder(this.solidTarget, x + dx, y + 0.25, z + dz, 0.4, 0.16, 0x242d2d);
       wheel.rotation.z = Math.PI / 2;
     }
     for (const dx of [-0.3, 0.3]) {
@@ -510,6 +470,7 @@ export class DrydockRenderer {
   dispose(): void {
     this.assets.clear(this.solids);
     this.assets.clear(this.lights);
+    this.assets.clear(this.hangar);
     this.materials.dispose();
     this.root.removeFromParent();
   }

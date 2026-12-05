@@ -1,14 +1,18 @@
 export interface DockRect { minX: number; minZ: number; maxX: number; maxZ: number }
 export interface DockLock { centerZ: number; width: number; outerX: number; innerX: number }
+export const DRYDOCK_DETAIL_SCALE = 0.68;
 
 /** Two drained berths, a central working quay and full-length entrance locks. */
 export function createDrydockLayout(width: number, height: number) {
   const left = -8;
-  const right = Math.max(32, width + 20);
-  const back = height + 5.6;
-  const front = -Math.max(12, height + 5);
-  const secondBack = front - 5;
-  const secondFront = secondBack - Math.max(24, height * 2 + 10);
+  const right = width + 8;
+  const back = height + 3.6;
+  const front = -5.5;
+  // The existing lock centers, channel lengths and gate widths are fixed.
+  // Compact the drained floors around them instead of scaling the whole port.
+  const secondCenter = -Math.max(12, height + 5) - 5 - Math.max(24, height * 2 + 10) / 2;
+  const secondBack = secondCenter + (height + 9.5) / 2;
+  const secondFront = secondCenter - (height + 9.5) / 2;
   const coast = left - Math.max(18, width + 6);
   const extent = 768;
   const basins: DockRect[] = [
@@ -17,7 +21,7 @@ export function createDrydockLayout(width: number, height: number) {
   ];
   const locks: DockLock[] = [
     { centerZ: (height - 1) / 2, width: height + 5, outerX: coast, innerX: left },
-    { centerZ: (secondBack + secondFront) / 2, width: height + 5, outerX: coast, innerX: left },
+    { centerZ: secondCenter, width: height + 5, outerX: coast, innerX: left },
   ];
   const land: DockRect[] = [
     { minX: coast, minZ: back, maxX: extent, maxZ: extent },

@@ -1227,7 +1227,7 @@ export class GameSim {
           return {
             ok: false,
             message: z === 0
-              ? 'Keep the Boarding Gangway tile clear so passengers can board!'
+              ? 'The Gangway is reserved and cannot be built on.'
               : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
           };
         }
@@ -1370,7 +1370,7 @@ export class GameSim {
       return {
         ok: false,
         message: z === 0
-          ? 'Keep the Boarding Gangway tile clear so passengers can board!'
+          ? 'The Gangway is reserved and cannot be built on.'
           : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
       };
     }
@@ -1467,7 +1467,7 @@ export class GameSim {
         return {
           ok: false,
           message: z === 0
-            ? 'Keep the Boarding Gangway tile clear so passengers can board!'
+            ? 'The Gangway is reserved and cannot be built on.'
             : 'Keep the Deck Stairs tile clear so passengers can reach this deck!',
         };
       }

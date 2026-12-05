@@ -429,30 +429,43 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
   });
 }
 
-test('free-camera orbit preserves deck picking; drydock tracker is dismissible', async ({ page }) => {
+test('reference home view overrides the retired flip setting and preserves picking after reload', async ({ page }) => {
   await seed(page, starterSave());
   await page.addInitScript(() => localStorage.setItem('mega_cruise_view_facing_left', 'true'));
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('#btn-flip-view')).toHaveCount(0);
-  // Drydock-only tracker exists but is not a mid-screen sailing route strip.
-  await expect(page.locator('#voyage-tracker')).toHaveCount(1);
   await expect(page.locator('#voyage-tracker')).toBeVisible();
   await page.locator('#btn-dismiss-voyage-tracker').click();
   await expect(page.locator('#voyage-tracker')).toBeHidden();
-  const canvas = page.locator('canvas[data-renderer="three"]');
-  const box = await canvas.boundingBox();
-  expect(box).toBeTruthy();
-  const cx = box!.x + box!.width / 2;
-  const cy = box!.y + box!.height / 2;
-  // Middle-drag orbit (free camera) — flip-view button removed as redundant.
-  await page.mouse.move(cx, cy);
+  await page.mouse.move(800, 500);
   await page.mouse.down({ button: 'middle' });
-  await page.mouse.move(cx + 80, cy + 20);
+  await page.mouse.move(880, 500, { steps: 5 });
   await page.mouse.up({ button: 'middle' });
+  const orbited = project(page, 0, 1, 10, 6, 0, Math.PI * 3 / 4 - 0.48);
+  await page.mouse.click(orbited.x, orbited.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.keyboard.press('v');
   const point = project(page, 0, 1);
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.keyboard.down('Alt');
+  await drag(page, { x: 800, y: 500 }, { x: 910, y: 540 });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, 300);
+  await page.mouse.move(1100, 650);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(1180, 690, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.press('v');
+  const crewCabin = project(page, 3, 4);
+  await page.mouse.click(crewCabin.x, crewCabin.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1B');
+  await page.mouse.wheel(0, -250);
   await page.keyboard.press('v');
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
@@ -526,5 +539,28 @@ test('drydock land leaves both basins and full-length lock channels clear for ev
         }
       }
     }
+  }
+});
+
+test('compact drydock preserves the original locks and fits every unchanged ship footprint', () => {
+  // Recorded lock anchors for the base and maximum size of each existing vessel.
+  for (const [width, height, outerX, secondCenter] of [
+    [10, 6, -26, -29], [12, 7, -26, -29], [12, 8, -26, -31], [14, 9, -28, -33],
+    [16, 10, -30, -35], [18, 11, -32, -37], [20, 12, -34, -39], [22, 13, -36, -41],
+  ]) {
+    const layout = createDrydockLayout(width, height);
+    expect(layout.locks).toEqual([
+      { centerZ: (height - 1) / 2, width: height + 5, outerX, innerX: -8 },
+      { centerZ: secondCenter, width: height + 5, outerX, innerX: -8 },
+    ]);
+    const [basin] = layout.basins;
+    expect(basin.minX).toBeLessThan(-2);
+    expect(basin.maxX).toBeGreaterThan(width + 2);
+    expect(basin.minZ).toBeLessThan(-2);
+    expect(basin.maxZ).toBeGreaterThan(height + 2);
+    const area = layout.basins.reduce((total, rect) => total + (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ), 0);
+    const previousArea = (Math.max(32, width + 20) + 8)
+      * (height + 5.6 + Math.max(12, height + 5) + Math.max(24, height * 2 + 10));
+    expect(area).toBeLessThan(previousArea * 0.5);
   }
 });
