@@ -986,7 +986,7 @@ export class SimHud {
       btn.setAttribute('aria-pressed', String(btn.dataset.overlay === mode));
     });
 
-    const sig = `${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
+    const sig = `${snap.phase}|${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
       roomsOnDeck.map((r) => `${r.id}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 10)}`).join(',') +
       `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}`;
     if (sig === this.lastMinimapSig) return;
@@ -999,6 +999,7 @@ export class SimHud {
     }
     const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
     const gw = snap.hallwayReport.gangwayCell;
+    const showEntry = deck.activeDeck > 0 || snap.phase === 'drydock';
 
     const cellPx = Math.max(8, Math.min(20, Math.floor(208 / Math.max(deck.width, 1))));
     const svgW = deck.width * cellPx + 2;
@@ -1012,7 +1013,7 @@ export class SimHud {
         let fill = '#001724';
 
         if (mode === 'normal') {
-          if (x === gw.x && y === gw.y) fill = '#2b6cb0';
+          if (showEntry && x === gw.x && y === gw.y) fill = deck.activeDeck === 0 ? '#ff8c24' : '#2b6cb0';
           else if (room) {
             const category = ROOM_CATALOG[room.typeId].category;
             fill = room.broken
@@ -1076,7 +1077,9 @@ export class SimHud {
 
     const gwCx = 1 + gw.x * cellPx + cellPx / 2;
     const gwCy = 1 + gw.y * cellPx + cellPx / 2;
-    const gwMark = `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="#ffd54f" stroke="#0b131e" stroke-width="1" />`;
+    const gwMark = showEntry
+      ? `<circle cx="${gwCx}" cy="${gwCy}" r="${Math.max(2.5, cellPx * 0.24)}" fill="${deck.activeDeck === 0 ? '#ff8c24' : '#ffd54f'}" stroke="#0b131e" stroke-width="1" />`
+      : '';
 
     const deckTabs = Array.from({ length: deck.deckCount }, (_, z) => {
       const cnt = snap.rooms.filter((r) => r.z === z).length;
@@ -1084,7 +1087,8 @@ export class SimHud {
     }).join('');
 
     const legendByMode: Record<OverlayMode, string> = {
-      normal: 'Blueprint · Gold dot = Gangway / Stairs',
+      normal: deck.activeDeck > 0 ? 'Blueprint · Gold dot = Stairs'
+        : showEntry ? 'Blueprint · Orange = Gangway (not buildable)' : 'Blueprint',
       view: '🌊 Ocean View: Cyan hull edges = +25% Cabin Fare!',
       noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
       hygiene: '🦠 Hygiene: Green = Smell/Clogs · Walls block odor!',

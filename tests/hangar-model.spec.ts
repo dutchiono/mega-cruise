@@ -66,6 +66,27 @@ test('workshop entrances open into a real interior while service doors and roof 
   } finally { dispose(); }
 });
 
+test('steel has physical corrugations and consistent sheet scale while the original sign stays in place', () => {
+  const { root, materials, front, dispose } = fixture();
+  try {
+    // Pick a clear wall panel, away from pipes, sign, doorways and panel flashings.
+    const wall = [13, 13.1].map(x => hit(root, [x, 5.1, front - 0.5], [0, 0, 1], 1)!);
+    wall.forEach(intersection => expect((intersection.object as THREE.Mesh).material).toBe(materials.hangarCladding));
+    expect(wall[0].point.z - wall[1].point.z).toBeGreaterThan(0.03);
+    expect(wall[1].uv!.x - wall[0].uv!.x).toBeCloseTo(0.1 / 1.6, 4);
+    const roof = [13, 13.1].map(x => hit(root, [x, 10, front + 2.55], [0, -1, 0], 3)!);
+    roof.forEach(intersection => expect((intersection.object as THREE.Mesh).material).toBe(materials.hangarRoof));
+    expect(roof[0].point.y - roof[1].point.y).toBeGreaterThan(0.03);
+
+    const sign = root.getObjectsByProperty('material', materials.sign)[0] as THREE.Mesh;
+    const bounds = new THREE.Box3().setFromObject(sign);
+    const center = bounds.getCenter(new THREE.Vector3()), size = bounds.getSize(new THREE.Vector3());
+    expect(center.x).toBeCloseTo(7.6); expect(center.y).toBeCloseTo(4.9); expect(center.z).toBeCloseTo(front - 0.25);
+    expect(size.x).toBeCloseTo(4.7); expect(size.y).toBeCloseTo(2.94);
+    expect(hit(root, [7.6, 4.9, front - 0.5], [0, 0, 1], 1)!.object).toBe(sign);
+  } finally { dispose(); }
+});
+
 test('every vessel gets finite, batched hangar geometry behind the basin and releases it on rebuild', () => {
   for (const vessel of Object.values(VESSEL_CLASSES)) for (const [w, h] of [
     [vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight],

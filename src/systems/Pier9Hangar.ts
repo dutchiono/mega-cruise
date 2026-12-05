@@ -9,6 +9,9 @@ const TRIM = 0xb8b6a4;
 const DEPTH = 8.8;
 const EAVE = 7;
 const RISE = 1.65;
+const RIB_PITCH = 0.2;
+const RIB_STEP = RIB_PITCH / 4;
+const ROOF_SEGMENTS = 14;
 type HangarMaterials = Pick<DrydockMaterials, 'concrete' | 'wall' | 'hangarCladding' | 'hangarRoof'
   | 'glazing' | 'hangarSigns' | 'sign' | 'lamp' | 'glow'>;
 
@@ -92,6 +95,40 @@ class HangarBuilder {
 
   private roofY(t: number): number { return EAVE + Math.sin(t * Math.PI) * RISE; }
 
+  /** Thin formed sheets over the existing solid backing; openings and framing stay intact. */
+  private cladding(x: number, y: number, z: number, width: number, height: number, depth: number, yaw = 0): void {
+    const backing = this.box(x, y, z, width, height, depth, this.materials.hangarCladding);
+    backing.rotation.y = yaw;
+    const phase = yaw ? -z : x;
+    const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+    const columns = [-width / 2];
+    // Align samples globally so adjacent sheet edges share the same rib profile.
+    for (let u = (Math.floor((phase - width / 2) / RIB_STEP) + 1) * RIB_STEP - phase;
+      u < width / 2 - 0.0001; u += RIB_STEP) columns.push(u);
+    columns.push(width / 2);
+    for (const normal of [-1, 1]) {
+      const offset = positions.length / 3;
+      for (const u of columns) {
+        const rib = 0.006 + (1 - Math.cos((u + phase) * Math.PI * 2 / RIB_PITCH)) * 0.018;
+        for (const v of [-height / 2, height / 2]) {
+          positions.push(u, v, normal * (depth / 2 + rib));
+          uvs.push((u + phase) / 1.6, (v + y) / 3.2);
+        }
+      }
+      for (let i = 0; i < columns.length - 1; i++) {
+        const n = offset + i * 2;
+        if (normal > 0) indices.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
+        else indices.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices); geometry.computeVertexNormals();
+    const sheet = this.geometry(geometry, this.materials.hangarCladding);
+    sheet.position.set(x, y, z); sheet.rotation.y = yaw;
+  }
+
   private shell(): void {
     const { left: l, right: r, front: f, base: b } = this;
     const width = r - l, rear = f + DEPTH;
@@ -102,8 +139,8 @@ class HangarBuilder {
     // Continuous plinths and separate panels leave actual window and door openings.
     for (const x of [l, r]) {
       this.box(x, b + 0.2, f + DEPTH / 2, 0.24, 0.4, DEPTH, this.materials.wall);
-      this.box(x, b + 1.7, f + DEPTH / 2, 0.16, 3, DEPTH, this.materials.hangarCladding);
-      this.box(x, 6.78, f + DEPTH / 2, 0.16, 0.44, DEPTH, this.materials.hangarCladding);
+      this.cladding(x, b + 1.7, f + DEPTH / 2, DEPTH, 3, 0.16, Math.PI / 2);
+      this.cladding(x, 6.78, f + DEPTH / 2, DEPTH, 0.44, 0.16, Math.PI / 2);
       for (let z = f; z < rear; z += 1.1) {
         this.box(x, 6.05, z + 0.55, 0.14, 0.95, 1.07, this.materials.glazing);
         this.box(x, 6.05, z, 0.22, 1.05, 0.045, TRIM);
@@ -121,6 +158,33 @@ class HangarBuilder {
       const gable = new THREE.ExtrudeGeometry(profile, { depth: 0.18, bevelEnabled: false, steps: 1 });
       gable.rotateY(-Math.PI / 2); gable.translate(x + 0.09, EAVE, f);
       this.geometry(gable, this.materials.hangarCladding);
+      // Match the corrugated wall finish all the way up to the original curved edge.
+      const gablePositions: number[] = [], gableUvs: number[] = [], gableIndices: number[] = [];
+      const columns = Math.ceil(DEPTH / RIB_STEP);
+      for (const normal of [-1, 1]) {
+        const offset = gablePositions.length / 3;
+        for (let i = 0; i <= columns; i++) {
+          const t = i / columns, z = f + t * DEPTH;
+          const rib = 0.006 + (1 - Math.cos(z * Math.PI * 2 / RIB_PITCH)) * 0.018;
+          // Interpolate the existing 32-segment gable instead of changing its outline.
+          const step = Math.min(31, Math.floor(t * 32)), fraction = t * 32 - step;
+          const top = THREE.MathUtils.lerp(this.roofY(step / 32), this.roofY((step + 1) / 32), fraction);
+          for (const y of [EAVE, top]) {
+            gablePositions.push(x + normal * (0.09 + rib), y, z);
+            gableUvs.push(z / 1.6, y / 3.2);
+          }
+        }
+        for (let i = 0; i < columns; i++) {
+          const n = offset + i * 2;
+          if (normal > 0) gableIndices.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
+          else gableIndices.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
+        }
+      }
+      const gableSheet = new THREE.BufferGeometry();
+      gableSheet.setAttribute('position', new THREE.Float32BufferAttribute(gablePositions, 3));
+      gableSheet.setAttribute('uv', new THREE.Float32BufferAttribute(gableUvs, 2));
+      gableSheet.setIndex(gableIndices); gableSheet.computeVertexNormals();
+      this.geometry(gableSheet, this.materials.hangarCladding);
       for (const z of [f + 0.2, rear - 0.2]) {
         this.box(x, (b + EAVE) / 2, z, 0.3, EAVE - b, 0.25, STEEL);
         this.box(x, b + 0.06, z, 0.52, 0.12, 0.48, DARK);
@@ -128,9 +192,9 @@ class HangarBuilder {
     }
     for (let x = l; x < r; x += 1.6) {
       const w = Math.min(1.6, r - x), center = x + w / 2;
-      this.box(center, b + 1.6, rear, w, 3.2, 0.18, this.materials.hangarCladding);
+      this.cladding(center, b + 1.6, rear, w, 3.2, 0.18);
       this.box(x, b + 1.6, rear + 0.11, 0.035, 3.2, 0.045, STEEL);
-      this.box(center, 6.77, rear, w, 0.46, 0.18, this.materials.hangarCladding);
+      this.cladding(center, 6.77, rear, w, 0.46, 0.18);
       this.window(center, 6.05, rear, w - 0.1, 0.95);
       this.box(x, 6.05, rear, 0.12, 1.07, 0.2, TRIM);
     }
@@ -154,12 +218,13 @@ class HangarBuilder {
     const count = Math.ceil((r - l) / 4), step = (r - l) / count;
     const patch = (x0: number, x1: number, t0: number, t1: number, glass = false) => {
       const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
-      const across = Math.ceil((x1 - x0) / 0.08), along = 24;
+      const across = Math.ceil((x1 - x0) / (glass ? 0.08 : RIB_STEP));
+      const along = glass ? 24 : Math.max(2, Math.ceil((t1 - t0) * ROOF_SEGMENTS));
       for (let j = 0; j <= along; j++) for (let i = 0; i <= across; i++) {
         const x = THREE.MathUtils.lerp(x0, x1, i / across), t = THREE.MathUtils.lerp(t0, t1, j / along);
-        const corrugation = glass ? 0.035 : Math.cos((x - l) * Math.PI * 12) * 0.018;
+        const corrugation = glass ? 0.035 : Math.cos((x - l) * Math.PI * 2 / RIB_PITCH) * 0.022;
         positions.push(x, this.roofY(t) + corrugation, f + t * DEPTH);
-        uvs.push((x - l) / 2, t * DEPTH / 2);
+        uvs.push((x - l) / (glass ? 2 : 1.6), t * DEPTH / (glass ? 2 : 3.2));
         if (i < across && j < along) {
           const n = j * (across + 1) + i;
           indices.push(n, n + across + 1, n + 1, n + 1, n + across + 1, n + across + 2);
@@ -179,6 +244,34 @@ class HangarBuilder {
         for (const t of [0.36, 0.49, 0.62]) this.box((x0 + x1) / 2, this.roofY(t) + 0.075,
           f + t * DEPTH, x1 - x0, 0.065, 0.06, TRIM);
       } else patch(x0, x1, 0, 1);
+      // Narrow lapped courses follow the formed sheet, stopping at skylight openings.
+      for (const t of [0.22, 0.5, 0.78]) {
+        if (i % 3 === 1 && t === 0.5) continue;
+        const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+        const across = Math.ceil((x1 - x0) / RIB_STEP);
+        for (let j = 0; j <= across; j++) {
+          const x = THREE.MathUtils.lerp(x0, x1, j / across);
+          const rib = Math.cos((x - l) * Math.PI * 2 / RIB_PITCH) * 0.022;
+          for (const offset of [-0.003, 0.003]) {
+            // Sit on the existing faceted roof, including the partial skylight patches.
+            const start = i % 3 === 1 && t > 0.62 ? 0.62 : 0;
+            const end = i % 3 === 1 && t < 0.36 ? 0.36 : 1;
+            const segments = Math.ceil((end - start) * ROOF_SEGMENTS);
+            const sample = (t + offset - start) / (end - start) * segments;
+            const lower = Math.floor(sample), fraction = sample - lower;
+            const y = THREE.MathUtils.lerp(this.roofY(start + lower / segments * (end - start)),
+              this.roofY(start + (lower + 1) / segments * (end - start)), fraction);
+            positions.push(x, y + rib + 0.008, f + (t + offset) * DEPTH);
+            uvs.push((x - l) / 1.6, (t + offset) * DEPTH / 3.2);
+          }
+          if (j < across) { const n = j * 2; indices.push(n, n + 1, n + 2, n + 1, n + 3, n + 2); }
+        }
+        const lap = new THREE.BufferGeometry();
+        lap.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        lap.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        lap.setIndex(indices); lap.computeVertexNormals();
+        this.geometry(lap, this.assets.material(0x7b888d, 0.65, 0.52));
+      }
     }
     for (let i = 0; i <= count; i++) {
       const x = l + step * i;
@@ -221,12 +314,12 @@ class HangarBuilder {
     const openings = [...bayCenters.map(x => [x - 1.55, x + 1.55]), [22.15, 23.25], [24.75, 29.25]];
     let cursor = l;
     for (const [start, end] of openings) {
-      if (start > cursor) this.box((cursor + start) / 2, b + 1.75, f, start - cursor, 3.5, 0.2, this.materials.hangarCladding);
+      if (start > cursor) this.cladding((cursor + start) / 2, b + 1.75, f, start - cursor, 3.5, 0.2);
       cursor = end;
     }
-    this.box((cursor + r) / 2, b + 1.75, f, r - cursor, 3.5, 0.2, this.materials.hangarCladding);
+    this.cladding((cursor + r) / 2, b + 1.75, f, r - cursor, 3.5, 0.2);
     this.box((l + r) / 2, 5.98, f, r - l, 0.28, 0.24, STEEL);
-    this.box((l + r) / 2, 6.83, f, r - l, 0.34, 0.2, this.materials.hangarCladding);
+    this.cladding((l + r) / 2, 6.83, f, r - l, 0.34, 0.2);
     for (let x = l + 0.8; x < r - 0.5; x += 1.6) {
       this.window(x, 6.39, f, 1.45, 0.5);
       this.box(x - 0.8, 6.39, f, 0.16, 0.6, 0.2, TRIM);

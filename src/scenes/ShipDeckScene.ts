@@ -202,6 +202,7 @@ export class ShipDeckScene {
     if (this.inDrydock !== (snap.phase === 'drydock')) {
       this.inDrydock = snap.phase === 'drydock';
       this.zoneDragStart = this.zoneDragEnd = null;
+      this.refreshRoomLabelFocus();
       this.redrawHover();
     }
     this.lighting.update(dt, snap);
@@ -456,7 +457,15 @@ export class ShipDeckScene {
   }
 
   private redrawWalls(): void { this.renderer.redrawWalls(this.deckManager); }
-  private redrawSelection(): void { this.renderer.select(this.selectedCell); this.refreshRoomLabelFocus(); }
+  private isEntryCell(cell: { x: number; y: number }): boolean {
+    const entry = this.deckManager.getGangwayCell();
+    return cell.x === entry.x && cell.y === entry.y;
+  }
+
+  private redrawSelection(): void {
+    this.renderer.select(this.selectedCell && !this.isEntryCell(this.selectedCell) ? this.selectedCell : null);
+    this.refreshRoomLabelFocus();
+  }
   private refreshRoomLabelFocus(): void {
     this.renderer.updateLabels(this.deckManager, this.sim.getSnapshot(), this.getSelectFocusRoomIds(this.deckManager.getActiveDeck()));
   }
@@ -494,7 +503,7 @@ export class ShipDeckScene {
         || cell.y >= this.deckManager.getHeight() || cell.x === gangway.x && cell.y === gangway.y || this.sim.getRoomAt(cell.x, cell.y, z)));
       for (const room of placements) for (const cell of room.cells) cells.push({ ...cell, color: invalid ? 0xe57373 : 0x6bcf8e });
       const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge });
-      this.renderer.highlight(cells, clip.walls.map(edgeAtAnchor), false, placements, clip.doors.map(edgeAtAnchor));
+      this.renderer.highlight(cells, clip.walls.map(edgeAtAnchor), false, invalid ? [] : placements, clip.doors.map(edgeAtAnchor));
       return;
     }
     if (this.toolMode === 'copy') {
@@ -532,12 +541,12 @@ export class ShipDeckScene {
       }
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++)
         cells.push({ x, y, color: invalid ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor });
-    } else if (this.hoveredCell) {
+    } else if (this.hoveredCell && !this.isEntryCell(this.hoveredCell)) {
       const occupied = this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck());
       const color = this.toolMode === 'demolish' ? 0xf27765 : this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
       cells.push({ ...this.hoveredCell, color });
     }
-    const placements: PlacementPreview[] = this.toolMode === 'build' && cells.length
+    const placements: PlacementPreview[] = this.toolMode === 'build' && cells.length && !cells.some((cell) => this.isEntryCell(cell))
       ? [{ typeId: this.buildRoomType, rotation: this.placementRotation, cells }] : [];
     this.renderer.highlight(cells, [], false, placements);
   }

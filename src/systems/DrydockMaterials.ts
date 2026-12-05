@@ -90,12 +90,56 @@ export class DrydockMaterials {
     this.roof.emissiveIntensity = 0.45;
     this.roof.side = THREE.DoubleSide;
 
-    this.hangarCladding = this.steel.clone();
-    this.hangarCladding.bumpMap = this.steel.map;
-    this.hangarCladding.bumpScale = 0.035;
-    this.hangarRoof = this.roof.clone();
-    this.hangarRoof.bumpMap = this.steel.map;
-    this.hangarRoof.bumpScale = 0.025;
+    // Hangar sheets have their own physical UV scale and linear surface maps.
+    // Keep the yard steel and the original sign artwork independent of this finish.
+    const sheet = canvas(512, 1024), relief = canvas(512, 1024), roughness = canvas(512, 1024);
+    let sheetSeed = 19381;
+    const sheetRandom = () => { sheetSeed = (Math.imul(sheetSeed, 1664525) + 1013904223) >>> 0; return sheetSeed / 4294967296; };
+    sheet.ctx.fillStyle = '#52616d'; sheet.ctx.fillRect(0, 0, 512, 1024);
+    relief.ctx.fillStyle = '#808080'; relief.ctx.fillRect(0, 0, 512, 1024);
+    roughness.ctx.fillStyle = '#a3a3a3'; roughness.ctx.fillRect(0, 0, 512, 1024);
+    // Broad paint variation, zinc grain, fine scratches and rain streaks. Large ribs
+    // are modeled, so the albedo does not bake in a second, conflicting light direction.
+    for (let x = 0; x < 512; x += 64) {
+      sheet.ctx.fillStyle = `rgba(164,183,191,${0.02 + sheetRandom() * 0.055})`;
+      sheet.ctx.fillRect(x, 0, 64, 1024);
+    }
+    for (let i = 0; i < 24000; i++) {
+      const x = sheetRandom() * 512, y = sheetRandom() * 1024, value = Math.floor(100 + sheetRandom() * 80);
+      sheet.ctx.fillStyle = i % 2 ? 'rgba(203,213,212,0.08)' : 'rgba(22,33,40,0.07)';
+      sheet.ctx.fillRect(x, y, 1 + sheetRandom() * 2, 1 + sheetRandom() * 3);
+      relief.ctx.fillStyle = `rgb(${value},${value},${value})`; relief.ctx.fillRect(x, y, 1, 2);
+      roughness.ctx.fillStyle = `rgb(${value + 25},${value + 25},${value + 25})`; roughness.ctx.fillRect(x, y, 2, 3);
+    }
+    for (let i = 0; i < 100; i++) {
+      const x = sheetRandom() * 512, y = sheetRandom() * 1024, length = 20 + sheetRandom() * 260;
+      const streak = sheet.ctx.createLinearGradient(0, y, 0, y + length);
+      streak.addColorStop(0, i % 4 ? 'rgba(19,29,36,0.12)' : 'rgba(132,87,53,0.16)');
+      streak.addColorStop(1, 'rgba(36,44,49,0)');
+      sheet.ctx.fillStyle = streak; sheet.ctx.fillRect(x, y, 1 + sheetRandom() * 3, length);
+    }
+    // Lapped sheet ends and washer fixings repeat every 1.6 by 3.2 authored metres.
+    for (const y of [0, 1020]) {
+      sheet.ctx.fillStyle = '#34434e'; sheet.ctx.fillRect(0, y, 512, 2);
+      sheet.ctx.fillStyle = '#819097'; sheet.ctx.fillRect(0, y + 2, 512, 1);
+      relief.ctx.fillStyle = '#525252'; relief.ctx.fillRect(0, y, 512, 2);
+      roughness.ctx.fillStyle = '#c2c2c2'; roughness.ctx.fillRect(0, y, 512, 4);
+    }
+    for (const y of [18, 512, 1005]) for (let x = 32; x < 512; x += 64) {
+      sheet.ctx.fillStyle = 'rgba(24,34,41,0.65)'; sheet.ctx.beginPath(); sheet.ctx.arc(x + 1, y + 1, 3.3, 0, Math.PI * 2); sheet.ctx.fill();
+      sheet.ctx.fillStyle = '#9ca8ab'; sheet.ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      relief.ctx.fillStyle = '#b4b4b4'; relief.ctx.fillRect(x - 2, y - 2, 4, 4);
+    }
+    const sheetMap = assets.texture(sheet.surface), bumpMap = assets.texture(relief.surface), roughnessMap = assets.texture(roughness.surface);
+    bumpMap.colorSpace = roughnessMap.colorSpace = THREE.NoColorSpace;
+    this.hangarCladding = new THREE.MeshStandardMaterial({ name: 'hangar-corrugated-steel', map: sheetMap,
+      bumpMap, bumpScale: 0.006, roughnessMap, roughness: 0.86, metalness: 0.62,
+      color: 0xd5dee4, emissive: 0x1a2632, emissiveIntensity: 0.12 });
+    this.hangarRoof = this.hangarCladding.clone();
+    this.hangarRoof.name = 'hangar-corrugated-roof';
+    this.hangarRoof.color.set(0xc3d1e1);
+    this.hangarRoof.roughness = 0.78;
+    this.hangarRoof.side = THREE.DoubleSide;
 
     const glass = canvas(256);
     glass.ctx.fillStyle = '#527d88'; glass.ctx.fillRect(0, 0, 256, 256);
