@@ -277,14 +277,14 @@ export class ShipAgents {
               ? this.activeDeck
               : 0;
         const roomsOnDeck = accessibleFor(preferredDeck);
-        const gw = snap.hallwayReport.gangwayCell;
         p.z = preferredDeck;
         if (roomsOnDeck.length === 0 || i % 2 === 0) {
-          // Gangway is on deck 0; off-deck guests start in a room on their deck.
+          // Prefer boarding/stairs access; fall back to a room on upper decks without stairs.
           if (preferredDeck === 0 || roomsOnDeck.length === 0) {
-            p.gx = gw.x;
-            p.gy = gw.y;
-            p.z = 0;
+            const access = accessCellForDeck(snap, preferredDeck === 0 ? 0 : preferredDeck);
+            p.gx = access.x;
+            p.gy = access.y;
+            p.z = access.z;
           } else {
             const startRoom = roomsOnDeck[i % roomsOnDeck.length];
             const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
@@ -385,7 +385,6 @@ export class ShipAgents {
     findPath?: TilePathFinder
   ): void {
     const activeIds = new Set<string>();
-    const gw = snap.hallwayReport.gangwayCell;
 
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
@@ -399,9 +398,10 @@ export class ShipAgents {
       const tKey = `${targetRoom.z}:${targetRoom.id}`;
 
       if (!agent) {
-        // Spawn at gangway on the station deck (or a soft offset) — never parked on cells[0].
-        const spawnX = clamp(gw.x + ((this.crewById.size % 3) - 1) * 0.35, 0.1, width - 0.9);
-        const spawnY = clamp(gw.y + ((this.crewById.size % 5) - 2) * 0.2, 0.1, height - 0.9);
+        // Spawn at boarding/stairs on the station deck (or a soft offset) — never parked on cells[0].
+        const access = accessCellForDeck(snap, targetRoom.z);
+        const spawnX = clamp(access.x + ((this.crewById.size % 3) - 1) * 0.35, 0.1, width - 0.9);
+        const spawnY = clamp(access.y + ((this.crewById.size % 5) - 2) * 0.2, 0.1, height - 0.9);
         agent = {
           staffId: member.id,
           role: member.role,
@@ -681,4 +681,20 @@ function pickRoomCell(
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+/** Boarding gangway on deck 0; otherwise a player stair on that deck, else fall back to gangway/deck 0. */
+function accessCellForDeck(
+  snap: SimSnapshot,
+  z: number
+): { x: number; y: number; z: number } {
+  const gw = snap.hallwayReport.gangwayCell;
+  if (z === 0) return { x: gw.x, y: gw.y, z: 0 };
+  const stairs = snap.hallwayReport.stairCells.filter((s) => s.z === z);
+  if (stairs.length > 0) {
+    const pick = stairs[Math.floor(Math.random() * stairs.length)];
+    return { x: pick.x, y: pick.y, z };
+  }
+  // Empty upper deck mid-bow shaft (legacy walkable seed) before stairs are placed.
+  return { x: gw.x, y: gw.y, z };
 }

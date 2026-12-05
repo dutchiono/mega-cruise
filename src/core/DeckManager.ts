@@ -7,6 +7,19 @@ import { RoomType, roomFloorColor } from '@/config/rooms';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 
+/** Player stairs placement mode from the Stairs dock popup. */
+export type StairMode = 'column' | 'up_down' | 'up' | 'down';
+
+/** Per-cell stair graphic written by a placement mode (may differ across decks). */
+export type StairGraphic = 'column' | 'up_down' | 'up' | 'down';
+
+export interface StairCell {
+  x: number;
+  y: number;
+  z: number;
+  graphic: StairGraphic;
+}
+
 export interface DeckCell {
   /** Optional floor tint override; undefined = checkerboard. */
   color?: number;
@@ -41,6 +54,8 @@ export class DeckManager {
   private walls: Map<string, true>[] = [];
   /** Per-deck cabin doors keyed like walls. Block room merge; walkable. */
   private doors: Map<string, true>[] = [];
+  /** Per-deck player stairs keyed `"x,y"`. Walkable corridor seeds; block rooms. */
+  private stairs: Map<string, StairGraphic>[] = [];
   private activeDeck = 0;
 
   constructor(width: number, height: number, deckCount: number) {
@@ -55,6 +70,7 @@ export class DeckManager {
       this.decks.push(new Map());
       this.walls.push(new Map());
       this.doors.push(new Map());
+      this.stairs.push(new Map());
     }
   }
 
@@ -103,6 +119,7 @@ export class DeckManager {
     this.decks.push(new Map());
     this.walls.push(new Map());
     this.doors.push(new Map());
+    this.stairs.push(new Map());
     return this.decks.length - 1;
   }
 
@@ -148,6 +165,15 @@ export class DeckManager {
       const y = Number(ys);
       if (x < 0 || y < 0 || x >= width || y >= height) {
         doorMap.delete(key);
+      }
+    }
+    const stairMap = this.stairs[z];
+    for (const key of [...stairMap.keys()]) {
+      const [xs, ys] = key.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      if (x < 0 || y < 0 || x >= width || y >= height) {
+        stairMap.delete(key);
       }
     }
   }
@@ -399,15 +425,100 @@ export class DeckManager {
     return true;
   }
 
-  /** Reserved Boarding Gangway (Deck 0) / Deck Stairs (Deck 1+) entry tile. */
+  /** Reserved Boarding Gangway entry tile (Deck 0). Same XY footprint on every deck. */
   getGangwayCell(): { x: number; y: number } {
     return { x: Math.floor(this.footprint.width / 2), y: 0 };
   }
 
+  /** True when (x,y) is the boarding gangway on deck 0. */
+  isBoardingGangway(x: number, y: number, z = this.activeDeck): boolean {
+    if (z !== 0) return false;
+    const gw = this.getGangwayCell();
+    return x === gw.x && y === gw.y;
+  }
+
+  hasStair(x: number, y: number, z = this.activeDeck): boolean {
+    return this.stairs[z]?.has(`${x},${y}`) ?? false;
+  }
+
+  getStairGraphic(x: number, y: number, z = this.activeDeck): StairGraphic | null {
+    return this.stairs[z]?.get(`${x},${y}`) ?? null;
+  }
+
+  /** Stairs + boarding gangway — rooms cannot occupy these cells. */
+  isReservedAccessCell(x: number, y: number, z = this.activeDeck): boolean {
+    return this.isBoardingGangway(x, y, z) || this.hasStair(x, y, z);
+  }
+
+  getStairsOnDeck(z = this.activeDeck): { x: number; y: number; graphic: StairGraphic }[] {
+    const map = this.stairs[z];
+    if (!map) return [];
+    const out: { x: number; y: number; graphic: StairGraphic }[] = [];
+    for (const [key, graphic] of map) {
+      const [xs, ys] = key.split(',');
+      out.push({ x: Number(xs), y: Number(ys), graphic });
+    }
+    return out;
+  }
+
+  setStair(x: number, y: number, graphic: StairGraphic, z = this.activeDeck): void {
+    this.assertInBounds(x, y);
+    this.stairs[z].set(`${x},${y}`, graphic);
+  }
+
+  clearStair(x: number, y: number, z = this.activeDeck): boolean {
+    return this.stairs[z]?.delete(`${x},${y}`) ?? false;
+  }
+
   /**
-   * Unzoned empty tiles and painted Hallway zones form walkable corridors.
-   * BFS from the Gangway/Stairs tile across non-walled edges determines reachable hallways,
-   * and every room must touch at least one reachable hallway tile across an open (non-walled) edge.
+   * Cells a stair placement mode would write, relative to the targeted deck cell.
+   * Returns null when the mode cannot apply (e.g. Up with no higher deck).
+   * Up/Down writes whichever neighbors exist (needs at least one).
+   */
+  planStairPlacement(
+    mode: StairMode,
+    x: number,
+    y: number,
+    z = this.activeDeck
+  ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
+    this.assertInBounds(x, y);
+    const deckCount = this.decks.length;
+    if (mode === 'column') {
+      const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [];
+      for (let dz = 0; dz < deckCount; dz++) {
+        cells.push({ x, y, z: dz, graphic: 'column' });
+      }
+      return cells;
+    }
+    if (mode === 'up_down') {
+      const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [
+        { x, y, z, graphic: 'up_down' },
+      ];
+      if (z + 1 < deckCount) cells.push({ x, y, z: z + 1, graphic: 'down' });
+      if (z - 1 >= 0) cells.push({ x, y, z: z - 1, graphic: 'up' });
+      // Need at least one vertical neighbor — single-deck ships use Stair Column instead.
+      if (cells.length < 2) return null;
+      return cells;
+    }
+    if (mode === 'up') {
+      if (z + 1 >= deckCount) return null;
+      return [
+        { x, y, z, graphic: 'up' },
+        { x, y, z: z + 1, graphic: 'down' },
+      ];
+    }
+    // down
+    if (z - 1 < 0) return null;
+    return [
+      { x, y, z, graphic: 'down' },
+      { x, y, z: z - 1, graphic: 'up' },
+    ];
+  }
+
+  /**
+   * Unzoned empty tiles, painted Hallway zones, and stair cells form walkable corridors.
+   * BFS seeds from the boarding gangway (deck 0) and every player stair on the deck.
+   * Every non-hallway room must touch a reachable corridor tile across an open edge.
    */
   computeHallwayConnectivity(
     roomsOnDeck: { id: string; typeId?: string; cells: { x: number; y: number }[] }[],
@@ -429,15 +540,25 @@ export class DeckManager {
         if (r.typeId === 'hallway') hallwayCells.add(key);
       }
     }
-    const isWalkable = (key: string) => hallwayCells.has(key) || !occupied.has(key);
+    // Stairs stay walkable even if a stale room tag somehow overlapped.
+    const stairKeys = new Set(this.getStairsOnDeck(z).map((s) => `${s.x},${s.y}`));
+    const isWalkable = (key: string) =>
+      stairKeys.has(key) || hallwayCells.has(key) || !occupied.has(key);
 
     const reachableHallwayKeys = new Set<string>();
     const queue: { x: number; y: number }[] = [];
-    const startKey = `${gangway.x},${gangway.y}`;
-    if (isWalkable(startKey)) {
-      reachableHallwayKeys.add(startKey);
-      queue.push(gangway);
-    }
+    const seed = (x: number, y: number) => {
+      const key = `${x},${y}`;
+      if (!isWalkable(key) || reachableHallwayKeys.has(key)) return;
+      reachableHallwayKeys.add(key);
+      queue.push({ x, y });
+    };
+
+    // Deck 0 always seeds from the boarding gangway. Upper decks seed from stairs;
+    // keep mid-bow walkable as a legacy shaft seed when empty so older layouts still route.
+    if (z === 0) seed(gangway.x, gangway.y);
+    else if (isWalkable(`${gangway.x},${gangway.y}`)) seed(gangway.x, gangway.y);
+    for (const s of this.getStairsOnDeck(z)) seed(s.x, s.y);
 
     const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
       { dx: 0, dy: -1, edge: 0 },
@@ -575,11 +696,22 @@ export class DeckManager {
     return out;
   }
 
-  /** Wipe every wall and door on every deck (fresh redesign after buying a new vessel). */
+  exportAllStairs(): StairCell[] {
+    const out: StairCell[] = [];
+    for (let z = 0; z < this.decks.length; z++) {
+      for (const s of this.getStairsOnDeck(z)) {
+        out.push({ ...s, z });
+      }
+    }
+    return out;
+  }
+
+  /** Wipe every wall, door, and stair on every deck (fresh redesign after buying a new vessel). */
   clearAllWallsAndDoors(): void {
     for (let z = 0; z < this.walls.length; z++) {
       this.walls[z].clear();
       this.doors[z].clear();
+      this.stairs[z].clear();
     }
   }
 
@@ -601,16 +733,19 @@ export class DeckManager {
     height: number,
     deckCount: number,
     walls: { x: number; y: number; edge: WallEdge; z: number }[],
-    doors: { x: number; y: number; edge: WallEdge; z: number }[] = []
+    doors: { x: number; y: number; edge: WallEdge; z: number }[] = [],
+    stairs: StairCell[] = []
   ): void {
     this.footprint = { width, height };
     this.decks = [];
     this.walls = [];
     this.doors = [];
+    this.stairs = [];
     for (let i = 0; i < deckCount; i++) {
       this.decks.push(new Map());
       this.walls.push(new Map());
       this.doors.push(new Map());
+      this.stairs.push(new Map());
     }
     this.activeDeck = 0;
     for (const w of walls) {
@@ -621,6 +756,19 @@ export class DeckManager {
     for (const d of doors) {
       if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < width && d.y >= 0 && d.y < height) {
         this.toggleDoor(d.x, d.y, d.edge, d.z);
+      }
+    }
+    for (const s of stairs) {
+      if (
+        s.z >= 0 &&
+        s.z < deckCount &&
+        s.x >= 0 &&
+        s.x < width &&
+        s.y >= 0 &&
+        s.y < height &&
+        (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
+      ) {
+        this.setStair(s.x, s.y, s.graphic, s.z);
       }
     }
   }

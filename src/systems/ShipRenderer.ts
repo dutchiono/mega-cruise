@@ -44,7 +44,12 @@ export class ShipRenderer {
 
   redraw(deck: DeckManager, snap: SimSnapshot): void {
     this.elevation = deckElevation(deck.getActiveDeck());
-    const signature = `${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}`;
+    const stairsSig = deck
+      .getStairsOnDeck(deck.getActiveDeck())
+      .map((s) => `${s.x},${s.y},${s.graphic}`)
+      .sort()
+      .join(';');
+    const signature = `${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}|${stairsSig}`;
     if (signature !== this.hullSignature) {
       this.hullSignature = signature;
       this.buildHull(deck.getWidth(), deck.getHeight(), deck.getActiveDeck());
@@ -120,14 +125,33 @@ export class ShipRenderer {
     lines.userData.ownedGeometry = lines.userData.ownedMaterial = true;
     this.floors.add(lines);
     const gangway = deck.getGangwayCell();
-    if (deck.getActiveDeck() === 0) {
+    const z = deck.getActiveDeck();
+    // #24: orange drydock-only gangway marker on D0 (separate group, toggled by phase).
+    if (z === 0) {
       this.cell(this.gangway, gangway.x, gangway.y, 0xff8c24, 0.65, 0.08).renderOrder = 6;
       const label = this.assets.label('GANGWAY', '#ffad5c', 1.15);
       label.position.set(gangway.x, 0.4, gangway.y);
       this.gangway.add(label);
-    } else {
       this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
-      for (let i = 0; i < 7; i++) this.assets.box(this.floors, gangway.x, i * 0.065 + 0.04, gangway.y - 0.35 + i * 0.105, 0.65, 0.08, 0.1, 0xd8d5c2);
+    }
+    // #25: player-placed stairs tint + mesh on every stair cell.
+    for (const stair of deck.getStairsOnDeck(z)) {
+      this.cell(this.floors, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
+      this.drawStairMesh(stair.x, stair.y, stair.graphic);
+    }
+    // Legacy mid-bow shaft on upper decks (empty reserved walkway) until the player places stairs.
+    if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
+      this.cell(this.floors, gangway.x, gangway.y, 0xd3ac58, 0.22, 0.02);
+    }
+  }
+
+  private drawStairMesh(x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
+    const steps = graphic === 'down' ? 5 : 7;
+    const stepH = graphic === 'up' || graphic === 'up_down' || graphic === 'column' ? 0.105 : 0.08;
+    const startY = graphic === 'down' ? y - 0.2 : y - 0.35;
+    for (let i = 0; i < steps; i++) {
+      const rise = graphic === 'down' ? (steps - 1 - i) * 0.055 + 0.04 : i * 0.065 + 0.04;
+      this.assets.box(this.floors, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
     }
   }
 
@@ -272,7 +296,12 @@ export class ShipRenderer {
     this.gangway.visible = z === 0 && snap.phase === 'drydock';
     const rooms = snap.rooms.filter((room) => room.z === z);
     const disconnected = new Set(snap.hallwayReport.disconnectedRoomIds);
-    const signature = `${z}|${[...focusIds].join(',')}|` + rooms.map((r) => `${r.id}:${r.code}:${r.typeId}:${r.cells.length}:${r.broken}:${Math.floor(r.cleanliness / 5)}:${disconnected.has(r.id)}:${snap.roomStaffing[r.id]?.status}:${snap.roomStaffing[r.id]?.multiplier}:${snap.roomStaffing[r.id]?.requiredStaffCount}:${snap.roomStaffing[r.id]?.coveringStaffCount}`).join(';') + snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.assignedRoomIds?.join(',')}`).join(';');
+    const stairsSig = deck
+      .getStairsOnDeck(z)
+      .map((s) => `${s.x},${s.y},${s.graphic}`)
+      .sort()
+      .join(';');
+    const signature = `${z}|${stairsSig}|${[...focusIds].join(',')}|` + rooms.map((r) => `${r.id}:${r.code}:${r.typeId}:${r.cells.length}:${r.broken}:${Math.floor(r.cleanliness / 5)}:${disconnected.has(r.id)}:${snap.roomStaffing[r.id]?.status}:${snap.roomStaffing[r.id]?.multiplier}:${snap.roomStaffing[r.id]?.requiredStaffCount}:${snap.roomStaffing[r.id]?.coveringStaffCount}`).join(';') + snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.assignedRoomIds?.join(',')}`).join(';');
     if (signature === this.labelSignature) return;
     this.labelSignature = signature;
     this.assets.clear(this.labels);
@@ -300,10 +329,24 @@ export class ShipRenderer {
         this.cell(this.labels, cell.x, cell.y, warning ? 0xe56c57 : 0xd9b45b, 0.16, this.elevation + 0.032);
       }
     }
-    if (z > 0) {
-      const gangway = deck.getGangwayCell();
+    // D0 boarding label lives on the #24 gangway marker group (drydock-only).
+    const gangway = deck.getGangwayCell();
+    if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
       const label = this.assets.label('STAIRS', '#ffe3a0', 0.95);
       label.position.set(gangway.x, this.elevation + 0.4, gangway.y);
+      this.labels.add(label);
+    }
+    for (const stair of deck.getStairsOnDeck(z)) {
+      const text =
+        stair.graphic === 'up'
+          ? 'UP'
+          : stair.graphic === 'down'
+            ? 'DOWN'
+            : stair.graphic === 'up_down'
+              ? 'UP/DN'
+              : 'STAIRS';
+      const label = this.assets.label(text, '#ffe3a0', 0.85);
+      label.position.set(stair.x, this.elevation + 0.4, stair.y);
       this.labels.add(label);
     }
   }
