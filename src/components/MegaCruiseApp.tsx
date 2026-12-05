@@ -139,7 +139,7 @@ export function MegaCruiseApp() {
           </div>
           <div className="need-chip guest-chip" title="Guests aboard / Passenger berths">
             <div className="need-head">
-              <span>Passengers</span>
+              <span>Guests</span>
               <span id="top-passengers">0/24</span>
             </div>
             <div className="need-bar">
@@ -147,7 +147,7 @@ export function MegaCruiseApp() {
             </div>
           </div>
           <span className="phase-pill pax-pill" id="top-rep" title="Ship Reputation">
-            5★
+            1★
           </span>
         </div>
 
