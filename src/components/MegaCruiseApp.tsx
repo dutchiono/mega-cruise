@@ -181,22 +181,19 @@ export function MegaCruiseApp() {
         </div>
       </header>
 
-      {/* ALWAYS-VISIBLE MANAGEMENT READOUT: provided capacity versus what this ship needs. */}
-      <section id="operations-hud" aria-label="Ship readiness">
-        <div className="ops-metric primary" title="Passengers aboard / available berths">
-          <span>Passengers</span><strong id="ops-passengers">0 / 0</strong>
+      {/* ALWAYS-VISIBLE OPS TIPS: Food / Entertainment / Hygiene satisfaction + staffing fill. */}
+      <section id="operations-hud" aria-label="Ship operations tips">
+        <div className="ops-metric" id="ops-food-card" title="Food Service vs Fed meter trajectory over the selected cruise">
+          <span>Food Service</span><strong id="ops-food">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-restrooms-card" title="Restroom service provided / required">
-          <span>Restrooms</span><strong id="ops-restrooms">0 / 0 required</strong>
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment vs Fun meter trajectory over the selected cruise">
+          <span>Entertainment</span><strong id="ops-fun">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-food-card" title="Food service provided / required">
-          <span>Food service</span><strong id="ops-food">0 / 0 required</strong>
+        <div className="ops-metric" id="ops-hygiene-card" title="Hygiene vs Health meter trajectory (toilets, medbay, filth, broken, smell, medics)">
+          <span>Hygiene</span><strong id="ops-hygiene">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-fun-card" title="Entertainment provided / required">
-          <span>Entertainment</span><strong id="ops-fun">0 / 0 required</strong>
-        </div>
-        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management">
-          <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
+        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management — filled roles vs needed">
+          <span>Staffing</span><strong id="ops-crew">0 / 0</strong>
         </button>
       </section>
 

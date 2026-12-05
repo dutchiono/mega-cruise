@@ -34,6 +34,7 @@ import {
   VesselClassId,
   VoyageSummary,
 } from '@/sim/types';
+import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
@@ -443,29 +444,33 @@ export class SimHud {
     }
     this.setTextCached('top-crew-pill', `${snap.staff.length}/${snap.staffCapacity}`);
 
-    const demand = snap.phase === 'sailing' ? snap.passengers : snap.capacity;
-    const staffing = Object.values(snap.roomStaffing);
-    const requiredStaff = Math.ceil(staffing.reduce((sum, room) => sum + room.requiredStaffCount, 0));
-    const coveringStaff = Math.min(
-      requiredStaff,
-      Math.floor(staffing.reduce((sum, room) => sum + room.coveringStaffCount, 0))
-    );
-    this.setTextCached('ops-passengers', `${snap.passengers} aboard / ${snap.capacity} berths`);
-    this.setTextCached('ops-restrooms', `${snap.serviceCapacity.utility} / ${demand} required`);
-    this.setTextCached('ops-food', `${snap.serviceCapacity.food} / ${demand} required`);
-    this.setTextCached('ops-fun', `${snap.serviceCapacity.fun} / ${demand} required`);
-    this.setTextCached('ops-crew', `${coveringStaff} / ${requiredStaff} required`);
-    const setReadiness = (id: string, supplied: number, needed: number) => {
+    const ops = snap.opsSatisfaction;
+    this.setTextCached('ops-food', OPS_TIER_LABEL[ops.food.tier]);
+    this.setTextCached('ops-fun', OPS_TIER_LABEL[ops.entertainment.tier]);
+    this.setTextCached('ops-hygiene', OPS_TIER_LABEL[ops.hygiene.tier]);
+    this.setTextCached('ops-crew', `${ops.staffing.covering} / ${ops.staffing.required}`);
+    const setOpsTier = (id: string, tier: OpsSatisfactionTier) => {
       const el = document.getElementById(id);
       if (!el) return;
-      const state = needed <= 0 || supplied >= needed ? 'ready' : supplied <= 0 ? 'critical' : 'short';
-      el.classList.remove('ready', 'short', 'critical');
-      el.classList.add(state);
+      el.classList.remove('ready', 'short', 'critical', 'abundant', 'sufficient', 'lacking', 'nonexistent');
+      el.classList.add(tier);
+      // Keep legacy readiness aliases for existing CSS hooks.
+      if (tier === 'abundant' || tier === 'sufficient') el.classList.add('ready');
+      else if (tier === 'lacking') el.classList.add('short');
+      else el.classList.add('critical');
     };
-    setReadiness('ops-restrooms-card', snap.serviceCapacity.utility, demand);
-    setReadiness('ops-food-card', snap.serviceCapacity.food, demand);
-    setReadiness('ops-fun-card', snap.serviceCapacity.fun, demand);
-    setReadiness('ops-crew-card', coveringStaff, requiredStaff);
+    setOpsTier('ops-food-card', ops.food.tier);
+    setOpsTier('ops-fun-card', ops.entertainment.tier);
+    setOpsTier('ops-hygiene-card', ops.hygiene.tier);
+    {
+      const crewCard = document.getElementById('ops-crew-card');
+      if (crewCard) {
+        const { covering, required } = ops.staffing;
+        const state = required <= 0 || covering >= required ? 'ready' : covering <= 0 ? 'critical' : 'short';
+        crewCard.classList.remove('ready', 'short', 'critical', 'abundant', 'sufficient', 'lacking', 'nonexistent');
+        crewCard.classList.add(state);
+      }
+    }
     const firstPortName = getPortById(snap.selectedRoute[0] ?? '')?.name ?? 'Route';
     this.setTextCached(
       'top-route-pill',
@@ -796,15 +801,12 @@ export class SimHud {
     const nextIdx = VESSEL_ORDER.indexOf(snap.vesselClassId) + 1;
     const nextV = nextIdx < VESSEL_ORDER.length ? VESSEL_CLASSES[VESSEL_ORDER[nextIdx]] : null;
 
-    const sc = snap.serviceCapacity;
     const pl = snap.projectedPL;
     const hall = snap.hallwayReport;
     const hasCabins = snap.capacity > 0;
-    const hasFood = sc.food > 0;
-    const hasHeads = sc.utility > 0;
     const hallOk = hall.disconnectedRoomCodes.length === 0;
 
-    // 1. Clean Voyage Forecast & Readiness Grid (no duplicate cramped build buttons or awkward wrapping!)
+    // 1. Voyage Forecast — Food/Toilet readiness lives on the center ops tips, not here.
     const plVerdictColor =
       pl.blockers.length > 0 ? '#ffe500' : pl.estNetProfit >= 0 ? '#00e98c' : '#ff7b7b';
     const plVerdictText =
@@ -821,12 +823,6 @@ export class SimHud {
         </span>
         <button type="button" class="ready-chip ${hasCabins ? 'ok' : ''}" data-open-bottom="cabins" title="Zone Passenger Cabins in Bottom Dock">
           ${hasCabins ? '✓' : '○'} Cabins ${snap.capacity > 0 ? `(${snap.capacity})` : ''}
-        </button>
-        <button type="button" class="ready-chip ${hasFood ? 'ok' : ''}" data-open-bottom="food" title="Zone Food Area in Bottom Dock">
-          ${hasFood ? '✓' : '○'} Food ${sc.food > 0 ? `(${sc.food})` : ''}
-        </button>
-        <button type="button" class="ready-chip ${hasHeads ? 'ok' : ''}" data-open-bottom="ops" title="Zone Restrooms (Toilets) in Utilities">
-          ${hasHeads ? '✓' : '○'} Toilets ${sc.utility > 0 ? `(${sc.utility})` : ''}
         </button>
       </div>`;
 
