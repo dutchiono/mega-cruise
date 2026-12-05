@@ -88,6 +88,8 @@ export interface HudBridge {
   getClipboardInfo: () => string | null;
   onCopyRoom: () => void;
   onPasteRoom: () => void;
+  /** Rotate the isometric view by one step (-1 = left, +1 = right). */
+  onRotateView: (direction: number) => void;
 }
 
 export class SimHud {
@@ -225,6 +227,9 @@ export class SimHud {
       this.bridge.onPasteRoom();
       this.forceRefresh();
     }, { signal });
+
+    document.getElementById('view-rotate-left')?.addEventListener('click', () => this.bridge.onRotateView(-1), { signal });
+    document.getElementById('view-rotate-right')?.addEventListener('click', () => this.bridge.onRotateView(1), { signal });
 
     document.getElementById('dock-deck-down')?.addEventListener('click', () => this.bridge.onDeckDown(), { signal });
     document.getElementById('dock-deck-up')?.addEventListener('click', () => this.bridge.onDeckUp(), { signal });

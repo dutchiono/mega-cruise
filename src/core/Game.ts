@@ -30,6 +30,11 @@ export class Game {
     };
 
     this.phaserGame = new Phaser.Game(config);
+
+    if (process.env.NODE_ENV !== 'production') {
+      // Dev-only handle for automated smoke tests / debugging.
+      (window as unknown as { __megaCruise?: Game }).__megaCruise = this;
+    }
   }
 
   getPhaserGame(): Phaser.Game {
