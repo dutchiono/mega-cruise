@@ -1095,80 +1095,113 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   margin-top: 2px;
 }
 
-/* ── ONI-STYLE CREW MANAGEMENT BOARD ── */
-.crew-board {
+/* ── CREW MANAGEMENT BY POSITION ── */
+.pos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+.pos-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-.crew-row {
-  display: grid;
-  grid-template-columns: minmax(110px, 1.05fr) minmax(86px, 0.75fr) minmax(190px, 1.8fr) minmax(105px, 0.9fr) auto;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 9px;
   background: rgba(16, 27, 41, 0.88);
 }
-.crew-row.locked { opacity: 0.6; }
-.crew-row.crew-head {
-  padding: 0 8px 1px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.58rem;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+.pos-card.locked { opacity: 0.6; }
+.pos-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.crew-name {
+.pos-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 1rem;
+}
+.pos-id {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  font-size: 0.76rem;
+  flex: 1;
+}
+.pos-id strong {
+  font-size: 0.78rem;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pos-meta {
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+.pos-head .pill {
+  flex: none;
+  font-size: 0.58rem;
+  padding: 1px 5px;
+}
+.pos-perk {
+  font-size: 0.63rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.pos-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(57, 85, 116, 0.45);
+}
+.pos-empty {
+  font-size: 0.64rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.pos-person {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.pos-person-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pos-person-name {
+  font-size: 0.72rem;
   font-weight: 700;
   color: #fff;
 }
-.crew-name small {
-  display: block;
-  margin-top: 1px;
-  font-size: 0.6rem;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--muted);
+.pos-person-head .pill {
+  font-size: 0.56rem;
+  padding: 1px 5px;
 }
-.crew-role {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: 0.68rem;
-  color: #d6e4f2;
-}
-.crew-role span {
-  font-size: 0.6rem;
-  color: var(--muted);
-}
-.crew-station { min-width: 0; }
-.crew-station .assign-hint {
+.pos-person-head .crew-release { margin-left: auto; }
+.pos-person-station { min-width: 0; }
+.pos-person-station .assign-hint {
   margin-top: 0;
-  font-size: 0.62rem;
+  font-size: 0.6rem;
 }
-.crew-station .assign-chip-row {
+.pos-person-station .assign-chip-row {
   margin-top: 3px;
   gap: 3px;
 }
-.crew-station .assign-chip {
+.pos-person-station .assign-chip {
   padding: 2px 6px;
-  font-size: 0.64rem;
-}
-.crew-status {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: flex-start;
-}
-.crew-status .pill {
-  font-size: 0.58rem;
-  padding: 1px 5px;
+  font-size: 0.62rem;
 }
 .crew-release {
   padding: 3px 7px;
@@ -1610,9 +1643,5 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
 }
 
 @media (max-width: 860px) {
-  .crew-row { grid-template-columns: 1fr 1fr; }
-  .crew-row.crew-head { display: none; }
-  .crew-station { grid-column: 1 / -1; }
-  .crew-release,
-  .crew-hire { justify-self: end; }
+  .pos-grid { grid-template-columns: 1fr; }
 }
