@@ -317,19 +317,23 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
   });
 }
 
-test('flipping the view preserves picking and remembers the camera facing after reload', async ({ page }) => {
+test('free-camera orbit preserves deck picking', async ({ page }) => {
   await seed(page, starterSave());
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  await page.locator('#btn-flip-view').click();
-  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
-  expect(await page.evaluate(() => localStorage.getItem('mega_cruise_view_facing_left'))).toBe('true');
-  const point = project(page, 0, 1, 10, 6, 0, Math.PI / 4 + Math.PI);
-  await page.mouse.click(point.x, point.y);
-  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
-  await page.reload();
-  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#btn-flip-view')).toHaveCount(0);
+  await expect(page.locator('#voyage-tracker')).toHaveCount(0);
+  const canvas = page.locator('canvas[data-renderer="three"]');
+  const box = await canvas.boundingBox();
+  expect(box).toBeTruthy();
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  // Middle-drag orbit (free camera) — flip-view button removed as redundant.
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(cx + 80, cy + 20);
+  await page.mouse.up({ button: 'middle' });
+  const point = project(page, 0, 1);
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
   await expect(page.locator('canvas')).toHaveCount(1);

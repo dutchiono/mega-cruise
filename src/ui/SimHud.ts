@@ -90,8 +90,6 @@ export interface HudBridge {
   onCopyRoom: () => void;
   onCancelCopy: () => void;
   onPasteRoom: () => void;
-  getViewFacingLeft: () => boolean;
-  onFlipView: () => void;
 }
 
 export class SimHud {
@@ -106,7 +104,6 @@ export class SimHud {
   private lastLeftRailSig = '';
   private lastMinimapSig = '';
   private lastInspectorSig = '';
-  private lastVoyageMapSig = '';
   private lastModalKey = '';
   private lastTopLogId = -1;
   private lastAchievementSeq = 0;
@@ -185,8 +182,6 @@ export class SimHud {
     const { signal } = this.abort;
     const soundButton = document.getElementById('btn-mute');
     if (soundButton) this.renderSoundButton(soundButton, soundFx.isMuted());
-    document.getElementById('btn-flip-view')?.addEventListener('click', () => this.bridge.onFlipView(), { signal });
-
     // Top bar management menu buttons
     document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
     document.getElementById('top-btn-finance')?.addEventListener('click', () => this.toggleTopMenu('finance'), { signal });
@@ -343,14 +338,7 @@ export class SimHud {
 
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
-    const flipButton = document.getElementById('btn-flip-view');
-    if (flipButton) {
-      const facingLeft = this.bridge.getViewFacingLeft();
-      flipButton.setAttribute('aria-pressed', String(facingLeft));
-      flipButton.title = `Ship faces ${facingLeft ? 'left' : 'right'}. Flip to face ${facingLeft ? 'right' : 'left'}.`;
-    }
     this.renderTopBar(snap);
-    this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);
     this.renderLiveTicker(snap);
     this.renderMinimapAndOverlays(snap);
@@ -413,6 +401,8 @@ export class SimHud {
       this.lastDrawerSig = drawerSig;
       this.renderDrawers(snap);
     }
+    // After drawers exist: animate vessel on the Voyage Planner map every frame.
+    this.updateVoyagePlannerShip(snap);
   }
 
   private renderTopBar(snap: SimSnapshot): void {
@@ -669,105 +659,59 @@ export class SimHud {
     }
   }
 
-  private renderVoyageTracker(snap: SimSnapshot): void {
-    const destPort = getPortById(snap.selectedRoute[snap.currentLegIndex] ?? snap.selectedRoute[0] ?? '');
-    const destName = destPort?.name ?? 'Bait Bay';
-    const lenLabel = CRUISE_LENGTHS[snap.selectedCruiseLength].shortLabel;
+  /** Route polyline waypoints for the Voyage Planner map (timed includes Home; perpetual cycles ports). */
+  private getVoyageRoutePoints(snap: SimSnapshot): { x: number; y: number }[] {
+    const ports = snap.selectedRoute
+      .map((id) => getPortById(id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => ({ x: p.mapX, y: p.mapY }));
+    if (ports.length === 0) {
+      return [{ x: HOME_PORT.mapX, y: HOME_PORT.mapY }];
+    }
+    if (snap.selectedCruiseLength === 'perpetual' || snap.isPerpetualVoyage) {
+      // Closed port-to-port cycle (every stop, not home→first only).
+      return [...ports, ports[0]];
+    }
+    return [
+      { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
+      ...ports,
+      { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
+    ];
+  }
 
-    if (snap.phase === 'drydock') {
-      this.setTextCached('vt-status', 'In Drydock at Pier 9');
-      this.setTextCached('vt-dest', `Route: ${destName} (${lenLabel})`);
-    } else if (snap.phase === 'docked') {
-      this.setTextCached('vt-status', `🏁 Returned to Pier 9 · Voyage #${snap.voyageNumber}`);
-      this.setTextCached('vt-dest', 'Review Debrief');
-    } else {
-      const pct = Math.round(snap.legProgress * 100);
+  /** Live vessel marker inside the Voyage Planner popup (routing lives there only). */
+  private updateVoyagePlannerShip(snap: SimSnapshot): void {
+    if (this.openTopMenu !== 'voyage' && this.openBottomMenu !== 'voyage') return;
+    const ship = document.getElementById('vp-ship');
+    if (!ship) return;
+
+    const points = this.getVoyageRoutePoints(snap);
+    let pos = points[0] ?? { x: HOME_PORT.mapX, y: HOME_PORT.mapY };
+    let heading = 0;
+
+    if (snap.phase === 'sailing' && points.length >= 2) {
+      const t = Math.max(0, Math.min(1, snap.legProgress));
       if (snap.isPerpetualVoyage) {
-        this.setTextCached('vt-status', `🌊 OPEN SEA · ∞ Perpetual Casino (Day ${snap.cruiseDay})`);
-        this.setTextCached('vt-dest', `${snap.passengers} trapped guests · ${pct}%`);
-      } else if (snap.inInternationalWaters) {
-        this.setTextCached('vt-status', `🌊 International Waters (12nm+) · Day ${snap.cruiseDay}`);
-        this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
-      } else if (snap.legProgress < 0.22) {
-        this.setTextCached('vt-status', `⛵ Departing Pier 9 · Day ${snap.cruiseDay}`);
-        this.setTextCached('vt-dest', `→ ${destName} (${pct}%)`);
+        const n = Math.max(1, snap.selectedRoute.length);
+        const fromIdx = (snap.currentLegIndex - 1 + n) % n;
+        const toIdx = snap.currentLegIndex % n;
+        const from = points[fromIdx] ?? points[0];
+        const to = points[toIdx] ?? from;
+        pos = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+        heading = Math.atan2(to.y - from.y, to.x - from.x) * (180 / Math.PI);
       } else {
-        this.setTextCached('vt-status', `⚓ Approaching ${destName} · Day ${snap.cruiseDay}`);
-        this.setTextCached('vt-dest', `${pct}% complete`);
+        // Timed: points = [Home, ...ports, Home]; currentLegIndex targets ports[leg] from previous.
+        const from = points[snap.currentLegIndex] ?? points[0];
+        const to = points[snap.currentLegIndex + 1] ?? from;
+        pos = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+        heading = Math.atan2(to.y - from.y, to.x - from.x) * (180 / Math.PI);
       }
     }
 
-    this.renderVoyageMap(snap);
-  }
-
-  /** Compact route map in the always-on voyage tracker (not just the Voyage drawer). */
-  private renderVoyageMap(snap: SimSnapshot): void {
-    const svg = document.getElementById('vt-map');
-    if (!svg) return;
-
-    // Wide, short projection so the map fills the tracker strip without
-    // squeezing labels into a postage stamp.
-    const mapX = (v: number) => 5 + (v / 100) * 90;
-    const mapY = (v: number) => 3 + (v / 90) * 14;
-    const points = [
-      { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
-      ...snap.selectedRoute
-        .map((id) => getPortById(id))
-        .filter((p): p is NonNullable<typeof p> => Boolean(p))
-        .map((p) => ({ x: p.mapX, y: p.mapY })),
-    ];
-
-    const sig = `${snap.selectedRoute.join(',')}|${snap.stars}|${snap.voyageNumber}|${snap.phase}`;
-    if (sig !== this.lastVoyageMapSig) {
-      this.lastVoyageMapSig = sig;
-      const poly = points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(' ');
-      const portNodes = PORT_CATALOG.map((p) => {
-        const unlocked = snap.stars >= p.minStars && snap.voyageNumber >= p.minVoyages;
-        const stopIdx = snap.selectedRoute.indexOf(p.id);
-        const selected = stopIdx >= 0;
-        const fill = !unlocked ? '#405064' : selected ? '#ffd54f' : '#4fc3f7';
-        const cx = mapX(p.mapX).toFixed(1);
-        const cy = mapY(p.mapY).toFixed(1);
-        return `
-          <g class="vt-map-node ${unlocked ? 'unlocked' : 'locked'} ${selected ? 'selected' : ''}">
-            <circle cx="${cx}" cy="${cy}" r="${selected ? 1.9 : 1.35}" fill="${fill}" stroke="#0b1420" stroke-width="0.45" />
-            ${selected ? `<text x="${cx}" y="${(Number(cy) + 0.6).toFixed(1)}" text-anchor="middle" font-size="1.5" font-weight="700" fill="#0b1420">${stopIdx + 1}</text>` : ''}
-            <text x="${cx}" y="${(Number(cy) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="${unlocked ? '#d7e6f5' : '#667a90'}">${p.name.split(' ')[0]}</text>
-          </g>`;
-      }).join('');
-
-      svg.innerHTML = `
-        <defs>
-          <linearGradient id="vt-ocean" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#0d2136" />
-            <stop offset="100%" stop-color="#071522" />
-          </linearGradient>
-        </defs>
-        <rect width="100" height="20" fill="url(#vt-ocean)" />
-        <path d="M0,16 Q10,11 18,14 T34,12 T50,17 L50,20 L0,20 Z" fill="#14312a" opacity="0.65" />
-        <circle cx="66" cy="7" r="2.6" fill="#1c3b33" opacity="0.6" />
-        <circle cx="84" cy="15" r="1.9" fill="#1c3b33" opacity="0.6" />
-        <polyline points="${poly}" fill="none" stroke="#ffd54f" stroke-width="0.8" stroke-dasharray="1.8 1.4" opacity="0.9" />
-        <circle cx="${mapX(HOME_PORT.mapX).toFixed(1)}" cy="${mapY(HOME_PORT.mapY).toFixed(1)}" r="1.7" fill="#6bcf8e" stroke="#0b1420" stroke-width="0.45" />
-        <text x="${mapX(HOME_PORT.mapX).toFixed(1)}" y="${(mapY(HOME_PORT.mapY) - 2.2).toFixed(1)}" text-anchor="middle" font-size="2.2" fill="#6bcf8e">Home</text>
-        ${portNodes}
-        <g id="vt-ship">
-          <path d="M-2,0.7 L2,0.7 L1.4,2 L-1.4,2 Z" fill="#ffd54f" stroke="#0b1420" stroke-width="0.4" />
-          <path d="M0,0.3 L0,-2.3 L1.4,-0.2 Z" fill="#ffffff" opacity="0.95" />
-        </g>`;
-    }
-
-    // Move the little ship along the current leg without rebuilding the map.
-    let pos = { x: HOME_PORT.mapX, y: HOME_PORT.mapY };
-    if (snap.phase === 'sailing') {
-      const from = points[snap.currentLegIndex] ?? points[0];
-      const to = points[snap.currentLegIndex + 1] ?? from;
-      const t = Math.max(0, Math.min(1, snap.legProgress));
-      pos = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
-    }
-    document
-      .getElementById('vt-ship')
-      ?.setAttribute('transform', `translate(${mapX(pos.x).toFixed(2)} ${mapY(pos.y).toFixed(2)})`);
+    ship.setAttribute(
+      'transform',
+      `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)}) rotate(${heading.toFixed(1)})`
+    );
   }
 
   private renderAchievementBanner(snap: SimSnapshot): void {
@@ -1325,9 +1269,8 @@ export class SimHud {
         </div>
         <div class="settings-options">
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
-          <div class="row space-between"><span>Ship faces ${this.bridge.getViewFacingLeft() ? 'left' : 'right'}</span><button type="button" data-flip-view>Flip view</button></div>
         </div>
-        <p class="hint">Right-drag to pan · Scroll to zoom<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);
@@ -1838,15 +1781,9 @@ export class SimHud {
           </button>`;
       }).join('');
 
-      const routePoints = [
-        { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
-        ...snap.selectedRoute
-          .map((id) => getPortById(id))
-          .filter((p): p is NonNullable<typeof p> => Boolean(p))
-          .map((p) => ({ x: p.mapX, y: p.mapY })),
-        { x: HOME_PORT.mapX, y: HOME_PORT.mapY },
-      ];
+      const routePoints = this.getVoyageRoutePoints(snap);
       const polyPts = routePoints.map((p) => `${p.x},${p.y}`).join(' ');
+      const showHomeNode = snap.selectedCruiseLength !== 'perpetual' && !snap.isPerpetualVoyage;
       const portNodesSvg = PORT_CATALOG.map((p) => {
         const unlocked = snap.stars >= p.minStars && snap.voyageNumber >= p.minVoyages;
         const stopIdx = snap.selectedRoute.indexOf(p.id);
@@ -1876,33 +1813,50 @@ export class SimHud {
           </button>`;
       }).join('');
 
+      const durationHint =
+        snap.selectedCruiseLength === 'day_trip'
+          ? 'Day Tripper: 1 port'
+          : snap.selectedCruiseLength === 'weekend'
+            ? 'Weekend: up to 2 ports'
+            : snap.selectedCruiseLength === 'week_liner'
+              ? '5-Day Week: up to 4 ports'
+              : 'Perpetual: cycles every port on your itinerary (up to 4)';
+
       return `
         <div class="drawer-header">
           <div>
             <h3>Voyage Planner · Ports (${snap.selectedRoute.length}/${snap.maxRouteStops} stops) & Cruise Duration</h3>
-            <p class="drawer-sub">Start with 1-port runs; unlock longer endurance, multi-port routes, and the Endgame Perpetual Casino!</p>
+            <p class="drawer-sub">Ports unlock with longer duration — ${durationHint}. Endgame Perpetual Casino cycles the full route!</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
         <div class="submenu-split">
           <div>
             <div class="route-map-wrap">
-              <svg viewBox="0 0 100 90" class="route-map">
+              <svg viewBox="0 0 100 90" class="route-map" id="vp-route-map">
                 <rect x="0" y="0" width="100" height="90" fill="#0c1b2a" rx="4" />
                 <path d="M 0,18 Q 22,12 18,44 T 10,85 L 0,90 Z" fill="#1b332d" opacity="0.85" />
                 <circle cx="66" cy="36" r="6" fill="#1e3b34" opacity="0.7" />
                 <circle cx="80" cy="72" r="5" fill="#1e3b34" opacity="0.7" />
                 <polyline points="${polyPts}" fill="none" stroke="#ffd54f" stroke-width="1.3" stroke-dasharray="2.5 2" opacity="0.85" />
-                <circle cx="${HOME_PORT.mapX}" cy="${HOME_PORT.mapY}" r="3.6" fill="#6bcf8e" stroke="#0b1420" stroke-width="1.2" />
-                <text x="${HOME_PORT.mapX}" y="${HOME_PORT.mapY + 8}" text-anchor="middle" font-size="3.4" fill="#6bcf8e">Home Pier</text>
+                ${
+                  showHomeNode
+                    ? `<circle cx="${HOME_PORT.mapX}" cy="${HOME_PORT.mapY}" r="3.6" fill="#6bcf8e" stroke="#0b1420" stroke-width="1.2" />
+                <text x="${HOME_PORT.mapX}" y="${HOME_PORT.mapY + 8}" text-anchor="middle" font-size="3.4" fill="#6bcf8e">Home Pier</text>`
+                    : ''
+                }
                 ${portNodesSvg}
+                <g id="vp-ship">
+                  <path d="M-3.2,1.1 L3.2,1.1 L2.2,2.8 L-2.2,2.8 Z" fill="#ffd54f" stroke="#0b1420" stroke-width="0.55" />
+                  <path d="M0,0.4 L0,-3.4 L2.2,-0.2 Z" fill="#ffffff" opacity="0.95" />
+                </g>
               </svg>
             </div>
-            <div class="sub-section-title">Cruise Endurance & Endgame</div>
+            <div class="sub-section-title">Cruise Duration & Endgame</div>
             <div class="submenu-grid" style="grid-template-columns:1fr;">${lengthCards}</div>
           </div>
           <div>
-            <div class="sub-section-title" style="margin-top:0;">Ports of Call</div>
+            <div class="sub-section-title" style="margin-top:0;">Ports of Call · ${durationHint}</div>
             <div class="submenu-grid">${portCards}</div>
           </div>
         </div>`;
@@ -1982,7 +1936,6 @@ export class SimHud {
       if (button) this.renderSoundButton(button, muted);
       this.forceRefresh();
     });
-    container.querySelector('[data-flip-view]')?.addEventListener('click', () => this.bridge.onFlipView());
     container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
       btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
     });

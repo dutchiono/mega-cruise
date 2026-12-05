@@ -55,7 +55,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
       'Click-to-Upgrade Lv 3 Rooms: Deluxe Suite & Michelin Restaurant',
       'New Zone: Medical Bay (Plague Defense)',
       'Elite Crew: Executive Chef, Waiter & Ship Medic',
-      '4-Day Grand Voyage + Multi-Port Routes (2–3 Stops)',
+      '5-Day Week Voyage + Multi-Port Routes (up to 4 Stops)',
     ],
   },
   {
@@ -68,7 +68,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     unlocks: [
       'Max-Tier Upgrade: Grand Theater (4 guests/cell) + headline Entertainers',
       'ENDGAME: Perpetual Casino Cruise (∞ Days until Return to Dock!)',
-      '3-Stop Global Routes',
+      'Up to 4-Stop Global Port Cycles',
     ],
   },
 ];
@@ -84,7 +84,7 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 1,
-    description: 'Quick starter loop (~24s). Sail out, watch guests spend, survive an event, and review your Balance Sheet.',
+    description: 'Quick starter loop (~24s). 1 port of call. Sail out, watch guests spend, survive an event, and review your Balance Sheet.',
   },
   weekend: {
     id: 'weekend',
@@ -96,19 +96,19 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 2,
-    description: 'Auto-unlocks at Tier 2 (2★ or Party Ferry). Bigger fares and deeper buffet & casino spend.',
+    description: 'Auto-unlocks at Tier 2 (2★ or Party Ferry). Up to 2 ports. Bigger fares and deeper buffet & casino spend.',
   },
   week_liner: {
     id: 'week_liner',
-    name: 'Grand Voyage (4-Day Run)',
-    shortLabel: '4 Days',
-    days: 4,
+    name: 'Week Voyage (5-Day Run)',
+    shortLabel: '5 Days',
+    days: 5,
     secondsPerDay: 30,
     fareMultiplier: 2.45,
     unlockCost: 0,
     minVoyages: 0,
     minStars: 3,
-    description: 'Auto-unlocks at Tier 3 (3★ or Resort Liner). Full SimTower multi-day run with escalating chaos.',
+    description: 'Auto-unlocks at Tier 3 (3★ or Resort Liner). Default multi-day voyage — up to 4 ports with escalating chaos.',
   },
   perpetual: {
     id: 'perpetual',
@@ -120,7 +120,7 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 4,
-    description: 'Auto-unlocks at Tier 4 (4★ or Mega-Leviathan). Never dock until YOU hit Return to Dock!',
+    description: 'Auto-unlocks at Tier 4 (4★ or Mega-Leviathan). Cycles every port on your itinerary until YOU hit Return to Dock!',
   },
 };
 
@@ -707,7 +707,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 2,
     minStars: 2,
     description: 'Chain multiple ports of call into one cruise for bigger payouts and port-logistics strategy.',
-    unlocksText: '2-Stop Routes now (3-Stop Routes at 4★ Mega-Cruise)',
+    unlocksText: 'Multi-port itineraries scale with cruise duration (Weekend 2 · Week 4 · Perpetual cycle)',
   },
   {
     id: 'flag_locker',
