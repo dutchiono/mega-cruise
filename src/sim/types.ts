@@ -307,7 +307,7 @@ export interface StaffMember {
   tipsEarned: number;
 }
 
-/** Soft cabin footprint fit vs ideal cell count (hints only — not a hard block). */
+/** Cabin footprint fit vs ideal cell count (placement soft; sailing penalties when off). */
 export type CabinSizeFit = 'ideal' | 'off';
 
 export interface HullRefitDef {
