@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ShipDeckScene } from '@/scenes/ShipDeckScene';
 import { CameraController } from '@/systems/CameraController';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { EnvironmentLighting } from '@/systems/EnvironmentLighting';
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -9,6 +11,8 @@ export class Game {
   private readonly assets = new ThreeAssets();
   private readonly camera: CameraController;
   private readonly gameScene: ShipDeckScene;
+  private readonly lighting: EnvironmentLighting;
+  private readonly environment: THREE.WebGLRenderTarget;
   private readonly resizeObserver: ResizeObserver;
   private readonly abort = new AbortController();
   private previousTime = 0;
@@ -33,23 +37,17 @@ export class Game {
     container.appendChild(canvas);
 
     this.scene.background = new THREE.Color(0x184750);
-    this.scene.add(new THREE.HemisphereLight(0xd8eff4, 0x87968b, 2.1));
-    const sun = new THREE.DirectionalLight(0xffedcf, 3.2);
-    sun.position.set(-8, 24, 12);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = sun.shadow.camera.bottom = -25;
-    sun.shadow.camera.right = sun.shadow.camera.top = 25;
-    sun.shadow.camera.far = 90;
-    sun.shadow.normalBias = 0.025;
-    sun.shadow.bias = -0.0002;
-    this.scene.add(sun, sun.target);
-    const fill = new THREE.DirectionalLight(0xbbdfe8, 0.8);
-    fill.position.set(12, 10, -10);
-    this.scene.add(fill);
+    const studio = new RoomEnvironment();
+    const reflections = new THREE.PMREMGenerator(this.renderer);
+    this.environment = reflections.fromScene(studio, 0.04);
+    this.scene.environment = this.environment.texture;
+    this.scene.environmentIntensity = 0.16;
+    studio.dispose();
+    reflections.dispose();
+    this.lighting = new EnvironmentLighting(this.scene);
 
     this.camera = new CameraController(canvas);
-    this.gameScene = new ShipDeckScene(canvas, this.scene, this.camera, this.assets);
+    this.gameScene = new ShipDeckScene(canvas, this.scene, this.camera, this.assets, this.lighting);
     const resize = () => {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
@@ -84,8 +82,10 @@ export class Game {
     this.resizeObserver.disconnect();
     this.abort.abort();
     this.gameScene.dispose();
+    this.lighting.dispose();
     this.camera.dispose();
     this.assets.dispose();
+    this.environment.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.DirectionalLight) object.shadow.dispose();
     });

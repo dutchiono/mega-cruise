@@ -10,7 +10,6 @@
   <symbol id="port" viewBox="0 0 24 24"><path d="m2 8 10-4 10 4-10 4Z" fill="#ecf7ff"/><path d="M3 12h18M5 12v7m5-7v7m5-7v7m5-7v7" stroke="#e1eef7" stroke-width="2"/></symbol>
   <symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V3h9c7 0 7 10 0 10H9" stroke="#ff183a" stroke-width="3.4"/></symbol>
   <symbol id="sail" viewBox="0 0 24 24"><path d="M12 2v16H2Z" fill="#e7ffff"/><path d="m14 5 8 13h-8Z" fill="url(#cyan)"/><path d="M2 20h20l-4 3H6Z" fill="#88e7f4"/></symbol>
-  <symbol id="flip" viewBox="0 0 24 24"><path d="M2 7h19m-19 0 4-4M2 7l4 4m16 6H3m19 0-4-4m4 4-4 4M12 3v5m0 8v5" stroke="url(#silver)" stroke-width="1.8"/></symbol>
   <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z" fill="url(#silver)"/><path d="M16 7c3 3 3 7 0 10m3-13c5 5 5 11 0 16" stroke="#ecf7ff" stroke-width="1.7"/></symbol>
   <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z" fill="url(#silver)"/><path d="m16 9 6 6m0-6-6 6" stroke="#ff697c" stroke-width="2"/></symbol>
   <symbol id="reset" viewBox="0 0 24 24"><rect x="8" y="3" width="12" height="12" rx="2" stroke="#e5f4ff" stroke-width="2.5"/><path d="M14 11v10H3V10h5m6 7H8m0 0 3-3m-3 3 3 3" stroke="#e5f4ff" stroke-width="2"/></symbol>
