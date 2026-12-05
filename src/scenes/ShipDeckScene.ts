@@ -234,8 +234,6 @@ export class ShipDeckScene extends Phaser.Scene {
       getOverlayData: () => this.computeActiveDeckOverlay(),
       getWallSegments: (z) => this.deckManager.getWallSegments(z),
       onResetShip: () => this.resetToNewShip(),
-      getViewFacingLeft: () => this.projection.facingLeft,
-      onFlipView: () => this.flipView(),
       getClipboardInfo: () => {
         if (!this.clipboard) return null;
         const rooms = this.clipboard.rooms;
@@ -248,6 +246,8 @@ export class ShipDeckScene extends Phaser.Scene {
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
       onPasteRoom: () => this.pasteClipboard(),
+      getViewFacingLeft: () => this.projection.facingLeft,
+      onFlipView: () => this.flipView(),
     });
 
     this.wireKeyboardShortcuts();

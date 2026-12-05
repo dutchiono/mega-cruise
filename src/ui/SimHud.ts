@@ -85,13 +85,13 @@ export interface HudBridge {
   getOverlayData: () => DeckOverlayData;
   getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
   onResetShip: () => void;
-  getViewFacingLeft: () => boolean;
-  onFlipView: () => void;
   /** Human-readable clipboard contents, or null when nothing is copied. */
   getClipboardInfo: () => string | null;
   onCopyRoom: () => void;
   onCancelCopy: () => void;
   onPasteRoom: () => void;
+  getViewFacingLeft: () => boolean;
+  onFlipView: () => void;
 }
 
 export class SimHud {
@@ -931,6 +931,7 @@ export class SimHud {
         <div class="tier-ladder">${ladderHtml}</div>
         ${nextVesselHint}
         ${nextTier ? `<div class="card-sub progress-next">Next unlock: <strong>${nextTier.name}</strong></div>` : ''}
+        <div class="card-sub">Hull, decks, vessels &amp; tech live in Ship Upgrades. Loans live in Finance.</div>
       </div>
 
       <div class="rail-block">
