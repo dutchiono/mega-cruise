@@ -542,7 +542,9 @@ export class DeckManager {
       }
     }
 
-    if (!found) return [{ x: goalX, y: goalY }];
+    // Unreachable goals used to return a fake single-tile path that made NPCs
+    // clip through walls / look like they teleported. Stay put instead.
+    if (!found) return [];
     const path: { x: number; y: number }[] = [];
     let cur = goalY * width + goalX;
     while (cur !== startIdx) {

@@ -42,6 +42,23 @@ export function isPassengerCabin(typeId: RoomTypeId): boolean {
   return PASSENGER_CABIN_IDS.includes(typeId);
 }
 
+/**
+ * Rooms guests may walk into / idle in. Crew Cabins and the Brig are crew-only;
+ * Medical Bay stays guest-accessible.
+ */
+export function isPassengerAccessibleRoom(typeId: RoomTypeId): boolean {
+  if (typeId === 'staff_cabin' || typeId === 'brig') return false;
+  const category = ROOM_CATALOG[typeId]?.category;
+  if (category === 'ops' && typeId !== 'medbay') return false;
+  return true;
+}
+
+export function filterPassengerAccessibleRooms(
+  rooms: readonly RoomInstance[]
+): RoomInstance[] {
+  return rooms.filter((room) => isPassengerAccessibleRoom(room.typeId));
+}
+
 export function housekeepingWeightForRoom(typeId: RoomTypeId): number {
   return HOUSEKEEPING_CABIN_WEIGHT[typeId] ?? 0;
 }
