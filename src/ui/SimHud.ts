@@ -84,6 +84,8 @@ export interface HudBridge {
   getOverlayData: () => DeckOverlayData;
   getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
   onResetShip: () => void;
+  getViewFacingLeft: () => boolean;
+  onFlipView: () => void;
 }
 
 export class SimHud {
@@ -170,6 +172,7 @@ export class SimHud {
 
   private wireStaticControls(): void {
     const { signal } = this.abort;
+    document.getElementById('btn-flip-view')?.addEventListener('click', () => this.bridge.onFlipView(), { signal });
 
     // Top bar management menu buttons
     document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
@@ -294,6 +297,12 @@ export class SimHud {
 
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
+    const flipButton = document.getElementById('btn-flip-view');
+    if (flipButton) {
+      const facingLeft = this.bridge.getViewFacingLeft();
+      flipButton.setAttribute('aria-pressed', String(facingLeft));
+      flipButton.title = `Ship faces ${facingLeft ? 'left' : 'right'}. Flip to face ${facingLeft ? 'right' : 'left'}.`;
+    }
     this.renderTopBar(snap);
     this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);

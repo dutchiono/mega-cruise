@@ -150,6 +150,7 @@ export function MegaCruiseApp() {
             ⚓ Return to Dock
           </button>
           <button type="button" id="btn-sail">⛵ Set Sail!</button>
+          <button type="button" id="btn-flip-view" className="icon-pill-btn" aria-label="Left-facing ship view" aria-pressed="true" title="Ship faces left. Flip to face right.">⇆ Flip view</button>
           <button type="button" id="btn-mute" className="icon-pill-btn" title="Toggle Ship Sound Effects">🔊</button>
           <button type="button" id="btn-reset-ship" className="icon-pill-btn" title="Start a Fresh Blank Ship (Clears Save)">🔄</button>
         </div>

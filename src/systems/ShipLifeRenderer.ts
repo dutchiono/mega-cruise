@@ -7,7 +7,8 @@ import {
 } from '@/config/game.config';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomInstance, SimSnapshot, StaffRole } from '@/sim/types';
-import { isoToScreen } from '@/utils/isometric';
+import { OceanRenderer } from '@/systems/OceanRenderer';
+import { IsometricProjection, isoToScreen } from '@/utils/isometric';
 
 export type TilePathFinder = (
   sx: number,
@@ -48,6 +49,7 @@ interface CrewAgent {
 interface FloatingPop {
   active: boolean;
   textObj: Phaser.GameObjects.Text;
+  /** Ship grid coordinates keep floating text anchored when the view flips. */
   x: number;
   y: number;
   age: number;
@@ -78,6 +80,7 @@ const MAX_POPS = 14;
  * - Pooled floating cash/emote pops (+$24, 🌭, 🎰, 🤢)
  */
 export class ShipLifeRenderer {
+  private oceanRenderer: OceanRenderer | null = null;
   private oceanBaseSprite: Phaser.GameObjects.TileSprite | null = null;
   private oceanShimmerSprite: Phaser.GameObjects.TileSprite | null = null;
   private lastIntlTexture = false;
@@ -94,18 +97,21 @@ export class ShipLifeRenderer {
   private lastHullKey = '';
   private popCooldown = 0;
 
-  constructor(private readonly scene: Phaser.Scene) {
-    // Full-viewport parallax animated ocean TileSprites (GPU accelerated, zero per-frame allocations!)
+  constructor(private readonly scene: Phaser.Scene, private readonly projection: IsometricProjection) {
+    if (scene.game.renderer.type === Phaser.WEBGL) {
+      this.oceanRenderer = new OceanRenderer(scene, projection);
+    }
+    // Retain animated texture water on devices using Phaser's Canvas renderer.
     const sw = Math.max(1920, scene.scale.width || 1280) + 128;
     const sh = Math.max(1200, scene.scale.height || 800) + 128;
-    if (scene.textures.exists('ocean-water-base')) {
+    if (!this.oceanRenderer && scene.textures.exists('ocean-water-base')) {
       this.oceanBaseSprite = scene.add
         .tileSprite(0, 0, sw, sh, 'ocean-water-base')
         .setOrigin(0, 0)
         .setScrollFactor(0)
         .setDepth(-4);
     }
-    if (scene.textures.exists('ocean-water-shimmer')) {
+    if (!this.oceanRenderer && scene.textures.exists('ocean-water-shimmer')) {
       this.oceanShimmerSprite = scene.add
         .tileSprite(0, 0, sw, sh, 'ocean-water-shimmer')
         .setOrigin(0, 0)
@@ -155,6 +161,7 @@ export class ShipLifeRenderer {
   }
 
   destroy(): void {
+    this.oceanRenderer?.destroy();
     this.oceanBaseSprite?.destroy();
     this.oceanShimmerSprite?.destroy();
     this.oceanGraphics.destroy();
@@ -166,6 +173,7 @@ export class ShipLifeRenderer {
   }
 
   onResize(viewW: number, viewH: number): void {
+    this.oceanRenderer?.fitCamera();
     const w = Math.max(viewW, 1280) + 128;
     const h = Math.max(viewH, 800) + 128;
     this.oceanBaseSprite?.setSize(w, h);
@@ -195,6 +203,10 @@ export class ShipLifeRenderer {
     findPath?: TilePathFinder
   ): void {
     const dt = Math.min(rawDtSec, 0.1);
+    // Mirror the existing hull artwork and wake around the same origin as the deck.
+    const scaleX = this.projection.horizontalScale;
+    this.hullGraphics.setScale(scaleX, 1).setX(offsetX * (1 - scaleX));
+    this.oceanGraphics.setScale(scaleX, 1).setX(offsetX * (1 - scaleX));
     const isSailing = snap.phase === 'sailing';
     const simSpeed = isSailing ? (snap.activeEvent ? 0 : snap.speed) : 1;
     this.timeSec += dt * (simSpeed === 0 ? 0.25 : simSpeed);
@@ -207,14 +219,18 @@ export class ShipLifeRenderer {
       .filter((r) => r.z < activeDeck)
       .map((r) => `${r.id}:${r.z}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}`)
       .join(',');
-    const hullKey = `${width}x${height}|${Math.round(offsetX)},${Math.round(baseOffsetY)}|${activeDeck}/${snap.deckCount}|${isSailing ? 1 : 0}|${lowerRoomsSig}`;
+    const hullKey = `${scaleX}|${width}x${height}|${Math.round(offsetX)},${Math.round(baseOffsetY)}|${activeDeck}/${snap.deckCount}|${isSailing ? 1 : 0}|${lowerRoomsSig}`;
     if (hullKey !== this.lastHullKey) {
       this.lastHullKey = hullKey;
       this.drawHullShell(snap, width, height, offsetX, baseOffsetY, activeDeck, isSailing);
     }
 
-    // 2. Animated ocean swells, bow spray & stern wake — ALWAYS anchored at Deck 0 waterline!
-    this.drawOceanAndWake(width, height, offsetX, baseOffsetY, isSailing, snap.inInternationalWaters);
+    // 2. Animated water and hull reflections stay anchored at Deck 0's waterline.
+    if (this.oceanRenderer) {
+      this.oceanRenderer.update(dt, snap, width, height, offsetX, baseOffsetY);
+    } else {
+      this.drawOceanAndWake(width, height, offsetX, baseOffsetY, isSailing, snap.inInternationalWaters);
+    }
 
     // 3. Simulate & draw walking passengers + uniformed crew on the active deck's elevation (wall-aware!)
     const roomsOnDeck = snap.rooms.filter((r) => r.z === activeDeck);
@@ -225,15 +241,13 @@ export class ShipLifeRenderer {
       roomsOnDeck,
       width,
       height,
-      offsetX,
-      activeOffsetY,
       findPath
     );
     this.updateCrew(dt * (simSpeed || 0.2), snap, activeDeck, roomsOnDeck, width, height, findPath);
     this.drawAgentsAndEffects(roomsOnDeck, offsetX, activeOffsetY);
 
     // 4. Update pooled floating cash/emote pops
-    this.updatePops(dt);
+    this.updatePops(dt, offsetX, activeOffsetY);
   }
 
   private drawHullShell(
@@ -312,16 +326,19 @@ export class ShipLifeRenderer {
       g.lineBetween(gx + pierOffX + 12, gy + pierOffY - 18, gx, gy - 4);
     }
 
-    // ── B. WATERLINE SHADOW & DEEP LOWER STEEL HULL (below Deck 0) ──
-    g.fillStyle(0x040b14, 0.58);
-    g.beginPath();
-    g.moveTo(c0.pLeft.x - 10, c0.pLeft.y + keel + 8);
-    g.lineTo(c0.pBottom.x, c0.pBottom.y + keel + 13);
-    g.lineTo(c0.bowTip.x + 10, c0.bowTip.y + keel + 5);
-    g.lineTo(c0.pRight.x + 10, c0.pRight.y + keel);
-    g.lineTo(c0.pTop.x, c0.pTop.y + 4);
-    g.closePath();
-    g.fillPath();
+    // The water shader supplies soft contact shadows and distorted reflections.
+    // Keep the painted shadow for the Canvas fallback.
+    if (!this.oceanRenderer) {
+      g.fillStyle(0x040b14, 0.58);
+      g.beginPath();
+      g.moveTo(c0.pLeft.x - 10, c0.pLeft.y + keel + 8);
+      g.lineTo(c0.pBottom.x, c0.pBottom.y + keel + 13);
+      g.lineTo(c0.bowTip.x + 10, c0.bowTip.y + keel + 5);
+      g.lineTo(c0.pRight.x + 10, c0.pRight.y + keel);
+      g.lineTo(c0.pTop.x, c0.pTop.y + 4);
+      g.closePath();
+      g.fillPath();
+    }
 
     // Deck 0 outer white hull apron (bow & stern foredeck)
     g.fillStyle(0xdbe5ef, 0.95);
@@ -660,12 +677,12 @@ export class ShipLifeRenderer {
     const cam = this.scene.cameras.main;
     const driftSpeed = isSailing ? this.oceanScroll : this.timeSec * 8;
     if (this.oceanBaseSprite) {
-      this.oceanBaseSprite.tilePositionX = cam.scrollX * 0.85 + driftSpeed * 1.15;
+      this.oceanBaseSprite.tilePositionX = cam.scrollX * 0.85 + driftSpeed * 1.15 * this.projection.horizontalScale;
       this.oceanBaseSprite.tilePositionY = cam.scrollY * 0.85 + driftSpeed * 0.58;
     }
     if (this.oceanShimmerSprite) {
       this.oceanShimmerSprite.tilePositionX =
-        cam.scrollX * 0.92 + driftSpeed * 1.6 + Math.sin(this.timeSec * 0.9) * 14;
+        cam.scrollX * 0.92 + driftSpeed * 1.6 * this.projection.horizontalScale + Math.sin(this.timeSec * 0.9) * 14;
       this.oceanShimmerSprite.tilePositionY =
         cam.scrollY * 0.92 + driftSpeed * 0.8 + Math.cos(this.timeSec * 0.7) * 8;
       this.oceanShimmerSprite.setAlpha(isSailing ? 0.65 : 0.42);
@@ -746,8 +763,6 @@ export class ShipLifeRenderer {
     roomsOnDeck: RoomInstance[],
     width: number,
     height: number,
-    offsetX: number,
-    offsetY: number,
     findPath?: TilePathFinder
   ): void {
     // Only spawn walking passengers when actually sailing with boarded guests (empty boat = empty deck!)
@@ -791,16 +806,15 @@ export class ShipLifeRenderer {
             if (room) {
               const def = ROOM_CATALOG[room.typeId];
               const st = snap.roomStaffing[room.id];
-              const scr = isoToScreen(p.gx, p.gy);
               if (snap.stats.health < 40 && Math.random() < 0.45) {
-                this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, '🤢', '#ff8a80');
+                this.spawnPop(p.gx, p.gy, '🤢', '#ff8a80');
               } else if (def.spendPerGuest > 0 && !room.broken && (st?.multiplier ?? 1) > 0) {
                 const amt = Math.max(8, Math.round(def.spendPerGuest * 0.55 * (st?.multiplier ?? 1)));
-                this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, `+$${amt}`, '#6bcf8e');
+                this.spawnPop(p.gx, p.gy, `+$${amt}`, '#6bcf8e');
               } else if (def.category === 'food') {
-                this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, '🌭', '#ffd54f');
+                this.spawnPop(p.gx, p.gy, '🌭', '#ffd54f');
               } else if (def.category === 'fun') {
-                this.spawnPop(scr.x + offsetX, scr.y + offsetY - 18, '🎰', '#e68ae0');
+                this.spawnPop(p.gx, p.gy, '🎰', '#e68ae0');
               }
               this.popCooldown = 1.1;
             }
@@ -958,7 +972,7 @@ export class ShipLifeRenderer {
     for (const room of roomsOnDeck) {
       if (!room.broken) continue;
       const c = room.cells[0];
-      const scr = isoToScreen(c.x, c.y);
+      const scr = this.projection.isoToScreen(c.x, c.y);
       const pulse = (this.timeSec * 1.4) % 1;
       g.lineStyle(2, 0x9ccc65, (1 - pulse) * 0.85);
       g.strokeCircle(scr.x + offsetX, scr.y + offsetY - 8 - pulse * 14, 5 + pulse * 11);
@@ -968,7 +982,7 @@ export class ShipLifeRenderer {
     for (let i = 0; i < MAX_PASSENGERS; i++) {
       const p = this.passengers[i];
       if (!p.active) continue;
-      const scr = isoToScreen(p.gx, p.gy);
+      const scr = this.projection.isoToScreen(p.gx, p.gy);
       const x = scr.x + offsetX;
       const bounce = p.waitSec > 0 ? 0 : Math.abs(Math.sin(this.timeSec * 9 + p.phaseOffset)) * 2.6;
       const y = scr.y + offsetY - bounce;
@@ -986,7 +1000,7 @@ export class ShipLifeRenderer {
 
     // Draw uniformed crew meeples (slightly taller + uniform hat + subtle gold halo if stationed)
     for (const agent of this.crewById.values()) {
-      const scr = isoToScreen(agent.gx, agent.gy);
+      const scr = this.projection.isoToScreen(agent.gx, agent.gy);
       const x = scr.x + offsetX;
       const bob = Math.abs(Math.sin(this.timeSec * 6.5 + agent.phaseOffset)) * 1.8;
       const y = scr.y + offsetY - bob;
@@ -1019,10 +1033,10 @@ export class ShipLifeRenderer {
     slot.y = y;
     slot.age = 0;
     slot.life = 1.25;
-    slot.textObj.setText(text).setColor(color).setPosition(x, y).setAlpha(1).setVisible(true);
+    slot.textObj.setText(text).setColor(color).setAlpha(1).setVisible(true);
   }
 
-  private updatePops(dt: number): void {
+  private updatePops(dt: number, offsetX: number, offsetY: number): void {
     for (const pop of this.pops) {
       if (!pop.active) continue;
       pop.age += dt;
@@ -1032,7 +1046,8 @@ export class ShipLifeRenderer {
         continue;
       }
       const t = pop.age / pop.life;
-      pop.textObj.setPosition(pop.x, pop.y - t * 24).setAlpha(1 - t * t);
+      const point = this.projection.isoToScreen(pop.x, pop.y);
+      pop.textObj.setPosition(point.x + offsetX, point.y + offsetY - 18 - t * 24).setAlpha(1 - t * t);
     }
   }
 }
