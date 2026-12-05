@@ -1,14 +1,16 @@
 # Mega Cruise
 
-Greenfield **Next.js (App Router) + Phaser 3 + TypeScript** isometric cruise-ship SimTower game.
+**Next.js (App Router) + Three.js + TypeScript** cruise-ship management game, with a fully modeled 3D ship and an orthographic miniature view.
 
 ## What's in this build
 
-- Isometric diamond deck grid, two-click orthogonal extruded walls, hover/select, right-drag pan & wheel zoom (`src/core/`, `src/systems/`, `src/scenes/`)
-- Responsive desktop canvas (`Phaser.Scale.RESIZE`) + keyboard shortcuts (`Q`/`E` decks, `Space` pause, `1`/`2` speed, `Esc` cancel/select)
-- Left-facing ship view by default; **Flip view** in the top bar switches left/right and remembers your choice. Right-drag pans and the mouse wheel zooms in either view.
+- Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
+- Raycast construction grid, drag-to-zone rooms, two-click walls, doors, hover/select, and demolition.
+- Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `R` to reset the view.
+- Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, and `Esc` to cancel/select.
+- Hallway zones, drag-to-extend rooms, box-copy blueprints, branching upgrades, and the management HUD.
 - Decoupled pure-TypeScript game simulation (`src/sim/`):
-  - **Build-the-boat-up progression:** start on a `6×4`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
+  - **Build-the-boat-up progression:** start on a `10×6`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
   - **Discrete voyage loops + Cruise Length upgrades + Endgame Perpetual Casino Cruise (`∞`)** with live **Return to Dock** button
   - **Two-gear staff management:** early **Smart Manager** auto-dispatch OR manual room assignment (e.g. *Carl → Room 2B*) for `+30%` Hands-On perk + VIP tips
   - **Flags of Convenience, False Flags, Maritime Heat & International Waters** (Velcro Multi-Flag hot-swapping!)
@@ -28,11 +30,33 @@ Open `http://localhost:3000`.
 ```bash
 npm install
 npm run build
-npm run start
 ```
 
 ## Stack
 
 - Next.js 15 (App Router) + React 19
-- Phaser `^3.70` (client-only dynamic mount)
+- Three.js (client-only dynamic mount, WebGL2)
 - TypeScript (strict) with `@/*` → `src/*`
+
+The production build is a static export in `out/`, ready for a static host or the OpenGame CLI. Models and textures are generated locally; the viewport has no remote asset dependency. Existing `mega_cruise_save_v2` saves keep the same simulation, walls, and doors format.
+
+## Verification
+
+```powershell
+npm run typecheck
+npx playwright install chromium
+npm test
+npm run build
+```
+
+The browser suite covers construction, walls and doors, cancellation, save/reload, crew and voyages, hull upgrades and stacked decks, overlays and camera controls, all five competition viewport sizes, the largest vessel, every room model, and fresh-game reset. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use an existing Chromium installation, or `PLAYWRIGHT_BASE_URL` to test a served production export.
+
+## Rendering architecture
+
+- `src/core/Game.ts`: renderer, lighting, resize handling, animation loop, and disposal.
+- `src/scenes/ShipDeckScene.ts`: simulation and HUD integration, building tools, and persistence.
+- `src/systems/ShipRenderer.ts`: curved hull, deck cutaways, bulkheads, room surfaces, overlays, and previews.
+- `src/systems/RoomModels.ts`: models for all 15 room types.
+- `src/systems/ShipAgents.ts`: wall-aware walking passengers and assigned crew, rendered with instancing.
+- `src/systems/OceanRenderer.ts`: animated water, sailing wake, harbor pier, and boarding gangway.
+- `src/systems/ThreeAssets.ts` and `DeckMaterials.ts`: shared GPU resources, static geometry batching, and procedural textures.

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
 import type { HudIconName } from '@/ui/hudIcons';
 
 function HudIcon({ name }: { name: HudIconName }) {
@@ -9,13 +10,14 @@ function HudIcon({ name }: { name: HudIconName }) {
 
 export function MegaCruiseApp() {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [bootError, setBootError] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     let cancelled = false;
-    let instance: { getPhaserGame: () => { destroy: (removeCanvas: boolean) => void } } | null = null;
+    let instance: { destroy: () => void } | null = null;
 
     void import('@/core/Game')
       .then(({ Game }) => {
@@ -23,13 +25,14 @@ export function MegaCruiseApp() {
         instance = new Game(containerRef.current);
       })
       .catch((err) => {
-        console.error('Mega Cruise Phaser boot failed:', err);
+        console.error('Mega Cruise Three.js boot failed:', err);
+        if (!cancelled) setBootError(true);
       });
 
     return () => {
       cancelled = true;
       if (instance) {
-        instance.getPhaserGame().destroy(true);
+        instance.destroy();
         instance = null;
       }
       container.innerHTML = '';
@@ -41,7 +44,13 @@ export function MegaCruiseApp() {
       {/* FULL-BLEED ISOMETRIC OCEAN & LIVING SHIP VIEWPORT */}
       <main id="viewport">
         <div id="game-container" ref={containerRef} />
+        {bootError && <div className="viewport-error" role="alert">The 3D view could not start. Enable hardware acceleration in your browser, then reload the game.</div>}
       </main>
+
+      <div className="camera-tools" aria-label="Camera controls">
+        <span>Right drag <b>Pan</b><i />Alt + drag <b>Orbit</b><i />Scroll <b>Zoom</b></span>
+        <button type="button" id="btn-view-home" title="Reset camera (R)">Reset view <kbd>R</kbd></button>
+      </div>
 
       {/* FLOATING TOP TELEMETRY BAR */}
       <header id="topbar">

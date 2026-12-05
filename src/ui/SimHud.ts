@@ -114,16 +114,19 @@ export class SimHud {
   private toastTimeout: number | null = null;
   private achTimeout: number | null = null;
   private abort = new AbortController();
+  private unsubscribe: (() => void) | null = null;
 
   constructor(
     private readonly sim: GameSim,
     private readonly bridge: HudBridge
   ) {
     this.wireStaticControls();
-    this.sim.subscribe((snap) => this.render(snap));
+    this.unsubscribe = this.sim.subscribe((snap) => this.render(snap));
   }
 
   dispose(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
     this.abort.abort();
     if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
     if (this.achTimeout !== null) window.clearTimeout(this.achTimeout);
