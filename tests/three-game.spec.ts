@@ -317,19 +317,16 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
   });
 }
 
-test('flipping the view preserves picking and remembers the camera facing after reload', async ({ page }) => {
+test('saved camera facing preserves picking after reload', async ({ page }) => {
   await seed(page, starterSave());
+  await page.addInitScript(() => localStorage.setItem('mega_cruise_view_facing_left', 'true'));
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  await page.locator('#btn-flip-view').click();
-  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
-  expect(await page.evaluate(() => localStorage.getItem('mega_cruise_view_facing_left'))).toBe('true');
   const point = project(page, 0, 1, 10, 6, 0, Math.PI / 4 + Math.PI);
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  await expect(page.locator('#btn-flip-view')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
   await expect(page.locator('canvas')).toHaveCount(1);

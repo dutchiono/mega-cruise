@@ -162,8 +162,6 @@ export class ShipDeckScene {
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
       onPasteRoom: () => this.pasteClipboard(),
-      getViewFacingLeft: () => this.cameraController.isFacingLeft(),
-      onFlipView: () => this.flipView(),
     });
 
 
@@ -231,20 +229,6 @@ export class ShipDeckScene {
 
   private updateActiveDeck(): void {
     this.cameraController.setDeck(deckElevation(this.deckManager.getActiveDeck()));
-  }
-
-  private flipView(): void {
-    const facingLeft = this.cameraController.flip();
-    this.cancelWallPlacement();
-    this.clearSelectionHover();
-    this.redrawSelection();
-    this.redrawHover();
-    this.hud.forceRefresh();
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, String(facingLeft));
-    } catch {
-      // View flipping does not depend on browser storage.
-    }
   }
 
   private stepDeck(delta: number): void { this.selectDeck(this.deckManager.getActiveDeck() + delta); }

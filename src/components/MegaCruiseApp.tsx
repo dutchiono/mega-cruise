@@ -174,7 +174,6 @@ export function MegaCruiseApp() {
             ⚓ Return to Dock
           </button>
           <button type="button" id="btn-sail"><HudIcon name="sail" />Set Sail!</button>
-          <button type="button" id="btn-flip-view" className="icon-pill-btn" aria-label="Flip ship view" aria-pressed="true" title="Ship faces left. Flip to face right."><HudIcon name="flip" />Flip view</button>
           <button type="button" id="btn-mute" className="icon-pill-btn" aria-label="Mute ship sound effects" aria-pressed="false" title="Toggle Ship Sound Effects"><HudIcon name="sound" /></button>
           <button type="button" id="btn-reset-ship" className="icon-pill-btn" aria-label="Start a fresh ship" title="Start a Fresh Blank Ship (Clears Save)"><HudIcon name="reset" /></button>
           <button type="button" id="top-btn-settings" className="icon-pill-btn" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="top-drawer"><HudIcon name="settings" /></button>

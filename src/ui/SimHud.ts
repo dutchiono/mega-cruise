@@ -90,8 +90,6 @@ export interface HudBridge {
   onCopyRoom: () => void;
   onCancelCopy: () => void;
   onPasteRoom: () => void;
-  getViewFacingLeft: () => boolean;
-  onFlipView: () => void;
 }
 
 export class SimHud {
@@ -185,7 +183,6 @@ export class SimHud {
     const { signal } = this.abort;
     const soundButton = document.getElementById('btn-mute');
     if (soundButton) this.renderSoundButton(soundButton, soundFx.isMuted());
-    document.getElementById('btn-flip-view')?.addEventListener('click', () => this.bridge.onFlipView(), { signal });
 
     // Top bar management menu buttons
     document.getElementById('top-btn-shipyard')?.addEventListener('click', () => this.toggleTopMenu('shipyard'), { signal });
@@ -343,12 +340,6 @@ export class SimHud {
 
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
-    const flipButton = document.getElementById('btn-flip-view');
-    if (flipButton) {
-      const facingLeft = this.bridge.getViewFacingLeft();
-      flipButton.setAttribute('aria-pressed', String(facingLeft));
-      flipButton.title = `Ship faces ${facingLeft ? 'left' : 'right'}. Flip to face ${facingLeft ? 'right' : 'left'}.`;
-    }
     this.renderTopBar(snap);
     this.renderVoyageTracker(snap);
     this.renderBottomDockChrome(snap);
@@ -1325,7 +1316,6 @@ export class SimHud {
         </div>
         <div class="settings-options">
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
-          <div class="row space-between"><span>Ship faces ${this.bridge.getViewFacingLeft() ? 'left' : 'right'}</span><button type="button" data-flip-view>Flip view</button></div>
         </div>
         <p class="hint">Right-drag to pan · Scroll to zoom<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
@@ -1982,7 +1972,6 @@ export class SimHud {
       if (button) this.renderSoundButton(button, muted);
       this.forceRefresh();
     });
-    container.querySelector('[data-flip-view]')?.addEventListener('click', () => this.bridge.onFlipView());
     container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {
       btn.addEventListener('click', () => this.toggleBottomMenu(btn.dataset.openBottom as BottomMenuId));
     });

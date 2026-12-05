@@ -78,17 +78,10 @@ export class CameraController {
     this.deckY = elevation;
   }
 
-  isFacingLeft(): boolean { return Math.cos(this.azimuth) < 0; }
-
   setFacingLeft(facingLeft: boolean): void {
     this.preferredFacingLeft = facingLeft;
     this.azimuth = Math.PI / 4 + (facingLeft ? Math.PI : 0);
     this.sync();
-  }
-
-  flip(): boolean {
-    this.setFacingLeft(!this.isFacingLeft());
-    return this.preferredFacingLeft;
   }
 
   resize(width: number, height: number): void {
