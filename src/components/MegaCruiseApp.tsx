@@ -90,7 +90,7 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn"
             id="top-btn-voyage"
-            title="Route: Ports of Call & Cruise Length"
+            title="Route: Ports of Call & Cruise Duration"
           >
             <HudIcon name="port" /><span id="top-route-pill">PortMiami</span>
             <span className="caret">▾</span>
@@ -174,7 +174,6 @@ export function MegaCruiseApp() {
             ⚓ Return to Dock
           </button>
           <button type="button" id="btn-sail"><HudIcon name="sail" />Set Sail!</button>
-          <button type="button" id="btn-flip-view" className="icon-pill-btn" aria-label="Flip ship view" aria-pressed="true" title="Ship faces left. Flip to face right."><HudIcon name="flip" />Flip view</button>
           <button type="button" id="btn-mute" className="icon-pill-btn" aria-label="Mute ship sound effects" aria-pressed="false" title="Toggle Ship Sound Effects"><HudIcon name="sound" /></button>
           <button type="button" id="btn-reset-ship" className="icon-pill-btn" aria-label="Start a fresh ship" title="Start a Fresh Blank Ship (Clears Save)"><HudIcon name="reset" /></button>
           <button type="button" id="top-btn-settings" className="icon-pill-btn" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="top-drawer"><HudIcon name="settings" /></button>
@@ -199,23 +198,6 @@ export function MegaCruiseApp() {
           <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
         </button>
       </section>
-
-      {/* LIVE SHIP POSITION / VOYAGE TRACKER STRIP (Always shows where your boat is!) */}
-      <div id="voyage-tracker" className="voyage-tracker">
-        <div className="vt-head">
-          <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
-          <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>
-        </div>
-        <div className="vt-map-wrap">
-          <svg
-            id="vt-map"
-            className="vt-map"
-            viewBox="0 0 100 20"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          />
-        </div>
-      </div>
 
       {/* COMPACT LEFT PROGRESSION & SHIP UPGRADE RAIL (Always shows boat upgrade path, next upgrade & achievements!) */}
       <aside id="left-rail" className="left-rail">

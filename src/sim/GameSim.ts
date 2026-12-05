@@ -909,9 +909,27 @@ export class GameSim {
     }
   }
 
+  /** Ports of call cap by selected cruise duration (day tripper 1, weekend 2, 5-day week / perpetual 4). */
   getMaxRouteStops(): number {
-    if (!this.unlockedTech.has('multi_port')) return 1;
-    return this.getStars() >= 4 ? 3 : 2;
+    switch (this.selectedCruiseLength) {
+      case 'day_trip':
+        return 1;
+      case 'weekend':
+        return 2;
+      case 'week_liner':
+      case 'perpetual':
+        return 4;
+      default:
+        return 1;
+    }
+  }
+
+  /** Drop trailing ports when the selected duration allows fewer stops. */
+  private trimRouteToMaxStops(): void {
+    const maxStops = this.getMaxRouteStops();
+    if (this.selectedRoute.length > maxStops) {
+      this.selectedRoute = this.selectedRoute.slice(0, maxStops);
+    }
   }
 
   isRoomUnlocked(typeId: RoomTypeId): boolean {
@@ -973,7 +991,7 @@ export class GameSim {
     this.pushLog(
       id === 'perpetual'
         ? 'ENDGAME UNLOCKED: Perpetual Casino Cruise! Guests are trapped aboard until YOU click Return to Dock!'
-        : `Unlocked Cruise Endurance: ${def.name}!`,
+        : `Unlocked Cruise Duration: ${def.name}!`,
       'good'
     );
     this.checkMilestones();
@@ -983,12 +1001,13 @@ export class GameSim {
 
   selectCruiseLength(id: CruiseLengthId): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') {
-      return { ok: false, message: 'Change cruise length while in Drydock.' };
+      return { ok: false, message: 'Change cruise duration while in Drydock.' };
     }
     if (!this.unlockedCruiseLengths.has(id)) {
-      return { ok: false, message: 'Unlock this cruise length first.' };
+      return { ok: false, message: 'Unlock this cruise duration first.' };
     }
     this.selectedCruiseLength = id;
+    this.trimRouteToMaxStops();
     this.emit();
     return { ok: true };
   }
@@ -2134,6 +2153,7 @@ export class GameSim {
     if (this.selectedRoute.length === 0) {
       return { ok: false, message: 'Select at least one Port of Call.' };
     }
+    this.trimRouteToMaxStops();
 
     this.voyageNumber += 1;
     this.phase = 'sailing';
@@ -2175,7 +2195,7 @@ export class GameSim {
     this.stats.boredom = 80;
     this.stats.health = clamp(this.stats.health * 0.5 + 46, 55, 96);
 
-    // Upfront ticket fares across all legs in route (scaled by Cruise Length endurance!)
+    // Upfront ticket fares across all legs in route (scaled by Cruise Duration!)
     const routePorts = this.selectedRoute.map((id) => getPortById(id)!).filter(Boolean);
     const cabinQualityBonus = this.computeAverageCabinFare();
     const flagDef = FLAG_CATALOG[this.activeFlag];
@@ -2283,7 +2303,9 @@ export class GameSim {
         this.activeEvent = {
           def: evt,
           triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
-          portName: this.isPerpetualVoyage ? `Open Sea (Day ${this.cruiseDay})` : currentPort.name,
+          portName: this.isPerpetualVoyage
+            ? `${currentPort.name} · Perpetual Day ${this.cruiseDay}`
+            : currentPort.name,
         };
         this.firedEventIdsThisVoyage.add(evt.id);
         if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
@@ -2297,14 +2319,19 @@ export class GameSim {
     // 4. Leg / Day completion
     if (this.legElapsedSec >= legDuration) {
       if (this.isPerpetualVoyage) {
-        this.settleLegCosts(`Perpetual Day ${this.cruiseDay}`);
+        this.settleLegCosts(currentPort.name);
         this.cruiseDay += 1;
         this.legElapsedSec = 0;
+        // Cycle every port of call — not home→first only.
+        if (this.selectedRoute.length > 1) {
+          this.currentLegIndex = (this.currentLegIndex + 1) % this.selectedRoute.length;
+        }
+        const nextPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
         // Refresh event pool every 3 days so endless casino voyages stay chaotic!
         if (this.cruiseDay % 3 === 1) this.firedEventIdsThisVoyage.clear();
-        this.scheduleLegEvents(Math.min(5, currentPort.chaosRating + 1));
+        this.scheduleLegEvents(Math.min(5, (nextPort?.chaosRating ?? currentPort.chaosRating) + 1));
         this.pushLog(
-          `Perpetual Casino Day ${this.cruiseDay} underway — guests still trapped happily at the tables!`,
+          `Perpetual Day ${this.cruiseDay}: steaming toward ${nextPort?.name ?? currentPort.name} — guests still trapped happily at the tables!`,
           'good'
         );
       } else {

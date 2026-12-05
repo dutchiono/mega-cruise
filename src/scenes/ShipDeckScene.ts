@@ -162,8 +162,6 @@ export class ShipDeckScene {
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
       onPasteRoom: () => this.pasteClipboard(),
-      getViewFacingLeft: () => this.cameraController.isFacingLeft(),
-      onFlipView: () => this.flipView(),
     });
 
 
@@ -231,20 +229,6 @@ export class ShipDeckScene {
 
   private updateActiveDeck(): void {
     this.cameraController.setDeck(deckElevation(this.deckManager.getActiveDeck()));
-  }
-
-  private flipView(): void {
-    const facingLeft = this.cameraController.flip();
-    this.cancelWallPlacement();
-    this.clearSelectionHover();
-    this.redrawSelection();
-    this.redrawHover();
-    this.hud.forceRefresh();
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, String(facingLeft));
-    } catch {
-      // View flipping does not depend on browser storage.
-    }
   }
 
   private stepDeck(delta: number): void { this.selectDeck(this.deckManager.getActiveDeck() + delta); }
@@ -446,6 +430,20 @@ export class ShipDeckScene {
       this.renderer.highlight([], segments.length ? segments : this.hoveredEdge ? [this.hoveredEdge] : [], this.toolMode === 'door');
       return;
     }
+    // Clear tool: ghost the targeted wall/door section (esp. shared walls between adjacent rooms).
+    if (this.toolMode === 'demolish') {
+      const cells: HighlightCell[] = [];
+      const walls = this.hoveredEdge ? [this.hoveredEdge] : [];
+      if (!this.hoveredEdge && this.hoveredCell) {
+        cells.push({ ...this.hoveredCell, color: 0xf27765 });
+      }
+      const doorGhost = Boolean(
+        this.hoveredEdge &&
+          this.deckManager.hasDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)
+      );
+      this.renderer.highlight(cells, walls, doorGhost, true);
+      return;
+    }
     const cells: HighlightCell[] = [];
     if (this.toolMode === 'copy') {
       const z = this.deckManager.getActiveDeck();
@@ -483,7 +481,7 @@ export class ShipDeckScene {
         cells.push({ x, y, color: invalid ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor });
     } else if (this.hoveredCell) {
       const occupied = this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck());
-      const color = this.toolMode === 'demolish' ? 0xf27765 : this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
+      const color = this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
       cells.push({ ...this.hoveredCell, color });
     }
     this.renderer.highlight(cells);
@@ -695,6 +693,7 @@ export class ShipDeckScene {
     const z = this.deckManager.getActiveDeck();
     let changed = false;
 
+    // Prefer the ghost-targeted wall/door so shared edges between adjacent rooms clear cleanly.
     if (this.hoveredEdge) {
       const wk = `${this.hoveredEdge.x},${this.hoveredEdge.y},${this.hoveredEdge.edge},${z}`;
       if (!this.demolishedWallKeys.has(wk)) {
@@ -708,9 +707,7 @@ export class ShipDeckScene {
           changed = true;
         }
       }
-    }
-
-    if (this.hoveredCell) {
+    } else if (this.hoveredCell) {
       const room = this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z);
       if (room && !this.demolishedRoomIds.has(room.id)) {
         const res = this.sim.removeRoom(this.hoveredCell.x, this.hoveredCell.y, z);
@@ -1004,7 +1001,10 @@ export class ShipDeckScene {
       const nearest = GridInteraction.nearestEdge(cell, point);
       const hasWall = this.deckManager.hasWall(cell.x, cell.y, nearest.edge) || this.deckManager.hasDoor(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
-      if (this.toolMode !== 'demolish' || hasWall && (!hasRoom || nearest.distance < 0.2)) nextEdge = { ...cell, edge: nearest.edge };
+      // Clear tool: allow wall targeting near shared edges between adjacent rooms (looser than 0.2).
+      if (this.toolMode !== 'demolish' || (hasWall && (!hasRoom || nearest.distance < 0.32))) {
+        nextEdge = { ...cell, edge: nearest.edge };
+      }
     }
     const changed = !this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y ||
       this.hoveredEdge?.edge !== nextEdge?.edge || this.hoveredEdge?.x !== nextEdge?.x || this.hoveredEdge?.y !== nextEdge?.y;
