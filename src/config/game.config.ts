@@ -2,6 +2,7 @@ export const GAME_CONFIG = {
   width: 1280,
   height: 800,
   backgroundColor: '#1a2433',
+  initialZoom: 0.68,
 };
 
 /** Isometric diamond size — same 2:1 ratio as parking-lot-tycoon. */

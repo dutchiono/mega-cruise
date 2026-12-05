@@ -6,6 +6,7 @@ Greenfield **Next.js (App Router) + Phaser 3 + TypeScript** isometric cruise-shi
 
 - Isometric diamond deck grid, two-click orthogonal extruded walls, hover/select, right-drag pan & wheel zoom (`src/core/`, `src/systems/`, `src/scenes/`)
 - Responsive desktop canvas (`Phaser.Scale.RESIZE`) + keyboard shortcuts (`Q`/`E` decks, `Space` pause, `1`/`2` speed, `Esc` cancel/select)
+- Left-facing ship view by default; **Flip view** in the top bar switches left/right and remembers your choice. Right-drag pans and the mouse wheel zooms in either view.
 - Decoupled pure-TypeScript game simulation (`src/sim/`):
   - **Build-the-boat-up progression:** start on a `6×4`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
   - **Discrete voyage loops + Cruise Length upgrades + Endgame Perpetual Casino Cruise (`∞`)** with live **Return to Dock** button

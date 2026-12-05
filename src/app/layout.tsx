@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './hud.css';
 
 export const metadata: Metadata = {
   title: 'Mega Cruise',
   description: 'Isometric cruise-ship SimTower management game',
+  icons: { icon: '/hud/logo.svg' },
 };
 
 export const viewport: Viewport = {

@@ -13,14 +13,18 @@ import { GameSim } from '@/sim/GameSim';
 import { OverlayMode, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
+import { DRYDOCK_ARTWORK_KEY, DRYDOCK_CORE_KEY } from '@/systems/DrydockRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
 import { IsoTilesetAtlas } from '@/systems/IsoTilesetAtlas';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
+import { OCEAN_FOAM_ART_KEY } from '@/systems/OceanFoamTexture';
+import { SHIP_ARTWORK_KEY } from '@/systems/ShipHullRenderer';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
-import { getIsometricTilePoints, isoToScreen } from '@/utils/isometric';
+import { IsometricProjection } from '@/utils/isometric';
 
 const SAVE_STORAGE_KEY = 'mega_cruise_save_v2';
+const VIEW_STORAGE_KEY = 'mega_cruise_view_facing_left';
 
 /**
  * Playable isometric multi-deck cruise scene:
@@ -28,6 +32,10 @@ const SAVE_STORAGE_KEY = 'mega_cruise_save_v2';
  * progression unlocks, Smart Manager + manual room micro, and chaotic story events.
  */
 export class ShipDeckScene extends Phaser.Scene {
+  private readonly projection = new IsometricProjection();
+  private readonly deckRenderer = new DeckRenderer(this.projection);
+  private readonly gridInteraction = new GridInteraction(this.projection);
+
   private deckManager!: DeckManager;
   private sim!: GameSim;
   private hud!: SimHud;
@@ -97,7 +105,19 @@ export class ShipDeckScene extends Phaser.Scene {
     super('ShipDeckScene');
   }
 
+  preload(): void {
+    this.load.image(OCEAN_FOAM_ART_KEY, '/water/foam-detail-v1.png');
+    this.load.image(SHIP_ARTWORK_KEY, '/ship/reference-hull.png');
+    this.load.image(DRYDOCK_CORE_KEY, '/ship/pier-9-drydock-wide.png');
+    this.load.image(DRYDOCK_ARTWORK_KEY, '/ship/pier-9-drydock-outpaint.png');
+  }
+
   create(): void {
+    try {
+      this.projection.facingLeft = window.localStorage.getItem(VIEW_STORAGE_KEY) !== 'false';
+    } catch {
+      // Use the left-facing default when storage is unavailable.
+    }
     this.deckManager = new DeckManager(
       STARTING_FOOTPRINT.width,
       STARTING_FOOTPRINT.height,
@@ -113,7 +133,7 @@ export class ShipDeckScene extends Phaser.Scene {
     this.overlayGraphics = this.add.graphics().setDepth(2.6);
     this.selectGraphics = this.add.graphics().setDepth(4);
     this.hoverGraphics = this.add.graphics().setDepth(5);
-    this.lifeRenderer = new ShipLifeRenderer(this);
+    this.lifeRenderer = new ShipLifeRenderer(this, this.projection);
 
     this.sim = new GameSim({
       onResizeFootprint: (w, h) => {
@@ -163,8 +183,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redraw();
 
     this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
-    // Clean default zoom framing the roomy 10×6 Coastal Bucket cleanly between Left Rail & Minimap!
-    this.cameras.main.setZoom(1.08);
+    // Show the complete Pier 9 basin and its surrounding work areas on arrival.
+    this.cameras.main.setZoom(GAME_CONFIG.initialZoom);
     this.input.mouse?.disableContextMenu();
 
     this.cameraController = new CameraController(
@@ -226,6 +246,8 @@ export class ShipDeckScene extends Phaser.Scene {
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
       onPasteRoom: () => this.pasteClipboard(),
+      getViewFacingLeft: () => this.projection.facingLeft,
+      onFlipView: () => this.flipView(),
     });
 
     this.wireKeyboardShortcuts();
@@ -256,7 +278,6 @@ export class ShipDeckScene extends Phaser.Scene {
       this.deckManager.getHeight(),
       this.gridOffsetX,
       this.gridOffsetY,
-      this.baseGridOffsetY,
       (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z)
     );
     // Refresh room cleanliness bars / overlays ~4x/sec while sailing
@@ -407,16 +428,34 @@ export class ShipDeckScene extends Phaser.Scene {
   private centerGrid(): void {
     const w = this.deckManager.getWidth();
     const h = this.deckManager.getHeight();
-    const first = isoToScreen(0, 0);
-    const last = isoToScreen(w - 1, h - 1);
+    const first = this.projection.isoToScreen(0, 0);
+    const last = this.projection.isoToScreen(w - 1, h - 1);
     const midX = (first.x + last.x) / 2;
     const midY = (first.y + last.y) / 2;
     const viewW = this.scale.width || GAME_CONFIG.width;
     const viewH = this.scale.height || GAME_CONFIG.height;
-    // Slight offset right to balance the Left Command Rail & slight downward room for stacked upper decks!
-    this.gridOffsetX = viewW / 2 - midX + 85;
+    // Center the ship in the basin between the command rail and minimap.
+    this.gridOffsetX = viewW / 2 - midX;
     this.baseGridOffsetY = viewH / 2 - midY + TILE_HEIGHT * 0.35;
     this.updateActiveDeckOffset();
+  }
+
+  private flipView(): void {
+    this.projection.facingLeft = !this.projection.facingLeft;
+    this.cancelWallPlacement();
+    this.zoneDragStart = null;
+    this.zoneDragEnd = null;
+    this.cancelDemolishDrag();
+    this.hoveredCell = null;
+    this.hoveredEdge = null;
+    this.centerGrid();
+    this.redraw();
+    this.hud.forceRefresh();
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, String(this.projection.facingLeft));
+    } catch {
+      // The control remains usable without storage.
+    }
   }
 
   private selectDeck(z: number): void {
@@ -453,7 +492,7 @@ export class ShipDeckScene extends Phaser.Scene {
     const roomsOnDeck = snap.rooms.filter((r) => r.z === z);
     const data = this.computeActiveDeckOverlay();
     const conn = this.deckManager.computeHallwayConnectivity(roomsOnDeck, z);
-    DeckRenderer.drawOverlay(
+    this.deckRenderer.drawOverlay(
       this.overlayMode,
       data,
       roomsOnDeck,
@@ -542,7 +581,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
     for (let x = 0; x < w; x++) {
       for (let y = 0; y < h; y++) {
-        const scr = isoToScreen(x, y);
+        const scr = this.projection.isoToScreen(x, y);
         const sx = Math.round(scr.x + this.gridOffsetX);
         const sy = Math.round(scr.y + this.gridOffsetY);
         const isGw = x === gangway.x && y === gangway.y;
@@ -560,6 +599,7 @@ export class ShipDeckScene extends Phaser.Scene {
           if (img.texture.key !== key) img.setTexture(key);
           img.setPosition(sx, sy).setVisible(true);
         }
+        img.setFlipX(this.projection.facingLeft);
         used++;
       }
     }
@@ -588,7 +628,7 @@ export class ShipDeckScene extends Phaser.Scene {
         if (img.texture.key !== key) img.setTexture(key);
         img.setPosition(x, y).setDepth(depth).setVisible(true);
       }
-      return img;
+      return img.setFlipX(this.projection.facingLeft);
     };
 
     for (const room of roomsOnDeck) {
@@ -619,7 +659,7 @@ export class ShipDeckScene extends Phaser.Scene {
       const propStride = isPool ? 4 : 2;
 
       room.cells.forEach((cell, cellIdx) => {
-        const scr = isoToScreen(cell.x, cell.y);
+        const scr = this.projection.isoToScreen(cell.x, cell.y);
         const sx = Math.round(scr.x + this.gridOffsetX);
         const sy = Math.round(scr.y + this.gridOffsetY);
 
@@ -690,7 +730,7 @@ export class ShipDeckScene extends Phaser.Scene {
     const manualRoomIds = new Set(manualByRoomId.keys());
     this.syncDeckManagerRoomTypes(snap.rooms);
     this.redrawAutotiledRoomSprites(roomsOnDeck);
-    DeckRenderer.drawRooms(
+    this.deckRenderer.drawRooms(
       roomsOnDeck,
       manualRoomIds,
       this.roomGraphics,
@@ -699,7 +739,7 @@ export class ShipDeckScene extends Phaser.Scene {
     );
 
     // Draw reserved Boarding Gangway (Deck 1) / Deck Stairs (Deck 2+) marker
-    GridInteraction.fillCellHighlight(
+    this.gridInteraction.fillCellHighlight(
       gangway.x,
       gangway.y,
       this.roomGraphics,
@@ -708,7 +748,7 @@ export class ShipDeckScene extends Phaser.Scene {
       0x38bdf8,
       0.24
     );
-    GridInteraction.drawCellHighlight(
+    this.gridInteraction.drawCellHighlight(
       gangway.x,
       gangway.y,
       this.roomGraphics,
@@ -718,7 +758,7 @@ export class ShipDeckScene extends Phaser.Scene {
       0.92,
       2
     );
-    const gp = isoToScreen(gangway.x, gangway.y);
+    const gp = this.projection.isoToScreen(gangway.x, gangway.y);
     const gx = Math.round(gp.x + this.gridOffsetX);
     const gy = Math.round(gp.y + this.gridOffsetY - 2);
     const gangwayText = z === 0 ? '⚓\nGANGWAY' : '🪜\nSTAIRS';
@@ -744,7 +784,7 @@ export class ShipDeckScene extends Phaser.Scene {
     for (const room of roomsOnDeck) {
       if (!disconnectedSet.has(room.id)) continue;
       for (const cell of room.cells) {
-        GridInteraction.drawCellHighlight(
+        this.gridInteraction.drawCellHighlight(
           cell.x,
           cell.y,
           this.roomGraphics,
@@ -796,7 +836,7 @@ export class ShipDeckScene extends Phaser.Scene {
       let sumX = 0;
       let sumY = 0;
       for (const cell of room.cells) {
-        const p = isoToScreen(cell.x, cell.y);
+        const p = this.projection.isoToScreen(cell.x, cell.y);
         sumX += p.x;
         sumY += p.y;
       }
@@ -889,7 +929,7 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private redrawWalls(): void {
-    const active = DeckRenderer.drawWalls(
+    const active = this.deckRenderer.drawWalls(
       this.deckManager,
       (coordKey, depth) => {
         let g = this.wallGraphicsByKey.get(coordKey);
@@ -914,7 +954,7 @@ export class ShipDeckScene extends Phaser.Scene {
   private redrawSelection(): void {
     this.selectGraphics.clear();
     if (!this.selectedCell) return;
-    GridInteraction.fillCellHighlight(
+    this.gridInteraction.fillCellHighlight(
       this.selectedCell.x,
       this.selectedCell.y,
       this.selectGraphics,
@@ -923,7 +963,7 @@ export class ShipDeckScene extends Phaser.Scene {
       0xffcc33,
       0.26
     );
-    GridInteraction.drawCellHighlight(
+    this.gridInteraction.drawCellHighlight(
       this.selectedCell.x,
       this.selectedCell.y,
       this.selectGraphics,
@@ -964,7 +1004,7 @@ export class ShipDeckScene extends Phaser.Scene {
       const preview = this.getWallPreviewSegments();
       if (preview.length > 0) {
         for (const seg of preview) {
-          DeckRenderer.drawWallOnEdge(
+          this.deckRenderer.drawWallOnEdge(
             this.hoverGraphics,
             seg.x,
             seg.y,
@@ -977,7 +1017,7 @@ export class ShipDeckScene extends Phaser.Scene {
         return;
       }
       if (this.hoveredEdge) {
-        DeckRenderer.drawWallOnEdge(
+        this.deckRenderer.drawWallOnEdge(
           this.hoverGraphics,
           this.hoveredEdge.x,
           this.hoveredEdge.y,
@@ -992,7 +1032,7 @@ export class ShipDeckScene extends Phaser.Scene {
 
     if (this.toolMode === 'door') {
       if (this.hoveredEdge) {
-        DeckRenderer.drawDoorOnEdge(
+        this.deckRenderer.drawDoorOnEdge(
           this.hoverGraphics,
           this.hoveredEdge.x,
           this.hoveredEdge.y,
@@ -1001,7 +1041,7 @@ export class ShipDeckScene extends Phaser.Scene {
           this.gridOffsetY,
           { ghost: true }
         );
-        GridInteraction.drawEdgeHighlight(
+        this.gridInteraction.drawEdgeHighlight(
           this.hoveredEdge.x,
           this.hoveredEdge.y,
           this.hoveredEdge.edge,
@@ -1029,7 +1069,7 @@ export class ShipDeckScene extends Phaser.Scene {
         for (let x = rect.x0; x <= rect.x1; x++) {
           for (let y = rect.y0; y <= rect.y1; y++) {
             addRoomAt(x, y);
-            GridInteraction.fillCellHighlight(
+            this.gridInteraction.fillCellHighlight(
               x,
               y,
               this.hoverGraphics,
@@ -1038,7 +1078,7 @@ export class ShipDeckScene extends Phaser.Scene {
               0x6bcf8e,
               0.2
             );
-            GridInteraction.drawCellHighlight(
+            this.gridInteraction.drawCellHighlight(
               x,
               y,
               this.hoverGraphics,
@@ -1057,7 +1097,7 @@ export class ShipDeckScene extends Phaser.Scene {
       // drag still shows the full zone that gets copied.
       for (const room of touched.values()) {
         for (const cell of room.cells) {
-          GridInteraction.fillCellHighlight(
+          this.gridInteraction.fillCellHighlight(
             cell.x,
             cell.y,
             this.hoverGraphics,
@@ -1066,7 +1106,7 @@ export class ShipDeckScene extends Phaser.Scene {
             0x9ef0b8,
             0.32
           );
-          GridInteraction.drawCellHighlight(
+          this.gridInteraction.drawCellHighlight(
             cell.x,
             cell.y,
             this.hoverGraphics,
@@ -1108,7 +1148,7 @@ export class ShipDeckScene extends Phaser.Scene {
       const color = invalid ? 0xe57373 : accent;
       for (let x = rect.x0; x <= rect.x1; x++) {
         for (let y = rect.y0; y <= rect.y1; y++) {
-          GridInteraction.fillCellHighlight(
+          this.gridInteraction.fillCellHighlight(
             x,
             y,
             this.hoverGraphics,
@@ -1117,7 +1157,7 @@ export class ShipDeckScene extends Phaser.Scene {
             color,
             invalid ? 0.38 : 0.34
           );
-          GridInteraction.drawCellHighlight(
+          this.gridInteraction.drawCellHighlight(
             x,
             y,
             this.hoverGraphics,
@@ -1139,7 +1179,7 @@ export class ShipDeckScene extends Phaser.Scene {
         this.hoveredEdge.edge
       );
       if (isDoor) {
-        DeckRenderer.drawDoorOnEdge(
+        this.deckRenderer.drawDoorOnEdge(
           this.hoverGraphics,
           this.hoveredEdge.x,
           this.hoveredEdge.y,
@@ -1149,7 +1189,7 @@ export class ShipDeckScene extends Phaser.Scene {
           { ghost: true }
         );
       } else {
-        DeckRenderer.drawWallOnEdge(
+        this.deckRenderer.drawWallOnEdge(
           this.hoverGraphics,
           this.hoveredEdge.x,
           this.hoveredEdge.y,
@@ -1159,7 +1199,7 @@ export class ShipDeckScene extends Phaser.Scene {
           { ghost: true }
         );
       }
-      GridInteraction.drawEdgeHighlight(
+      this.gridInteraction.drawEdgeHighlight(
         this.hoveredEdge.x,
         this.hoveredEdge.y,
         this.hoveredEdge.edge,
@@ -1188,7 +1228,7 @@ export class ShipDeckScene extends Phaser.Scene {
       } else if (this.toolMode === 'demolish') {
         color = occupied ? 0xff5252 : 0x8fa0b3;
       }
-      GridInteraction.fillCellHighlight(
+      this.gridInteraction.fillCellHighlight(
         this.hoveredCell.x,
         this.hoveredCell.y,
         this.hoverGraphics,
@@ -1197,7 +1237,7 @@ export class ShipDeckScene extends Phaser.Scene {
         color,
         0.24
       );
-      GridInteraction.drawCellHighlight(
+      this.gridInteraction.drawCellHighlight(
         this.hoveredCell.x,
         this.hoveredCell.y,
         this.hoverGraphics,
@@ -1697,7 +1737,7 @@ export class ShipDeckScene extends Phaser.Scene {
   }
 
   private updateHover(pointer: Phaser.Input.Pointer): void {
-    const cell = GridInteraction.getCellAtPointer(
+    const cell = this.gridInteraction.getCellAtPointer(
       pointer,
       this.cameras.main,
       this.deckManager.getWidth(),
@@ -1716,7 +1756,7 @@ export class ShipDeckScene extends Phaser.Scene {
     }
 
     if (this.toolMode === 'wall' || this.toolMode === 'door') {
-      const edge = GridInteraction.getNearestEdge(
+      const edge = this.gridInteraction.getNearestEdge(
         cell.x,
         cell.y,
         pointer,
@@ -1750,7 +1790,7 @@ export class ShipDeckScene extends Phaser.Scene {
     }
 
     if (this.toolMode === 'demolish') {
-      const edge = GridInteraction.getNearestEdge(
+      const edge = this.gridInteraction.getNearestEdge(
         cell.x,
         cell.y,
         pointer,
@@ -1769,7 +1809,7 @@ export class ShipDeckScene extends Phaser.Scene {
         } else {
           // Near edge prioritizes wall deletion; center of tile targets the room
           const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-          const pts = getIsometricTilePoints(cell.x, cell.y);
+          const pts = this.projection.getIsometricTilePoints(cell.x, cell.y);
           const p1 = { x: pts[edge].x + this.gridOffsetX, y: pts[edge].y + this.gridOffsetY };
           const p2 = { x: pts[(edge + 1) % 4].x + this.gridOffsetX, y: pts[(edge + 1) % 4].y + this.gridOffsetY };
           const dx = p2.x - p1.x;

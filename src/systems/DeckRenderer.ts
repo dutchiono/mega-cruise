@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
-import { TILE_WIDTH, TILE_HEIGHT, WALL_HEIGHT_PX } from '@/config/game.config';
-import { getIsometricTilePoints } from '@/utils/isometric';
+import { WALL_HEIGHT_PX } from '@/config/game.config';
+import { IsometricProjection } from '@/utils/isometric';
 import { DeckManager, WallEdge } from '@/core/DeckManager';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
@@ -20,7 +20,9 @@ const DECK_PALETTES: [number, number][] = [
  * (solid panels instead of mesh — same screen-Y vertical extrude).
  */
 export class DeckRenderer {
-  static drawFloor(
+  constructor(private readonly projection: IsometricProjection) {}
+
+  drawFloor(
     deckManager: DeckManager,
     graphics: Phaser.GameObjects.Graphics,
     gridOffsetX: number,
@@ -39,7 +41,7 @@ export class DeckRenderer {
     }
   }
 
-  static drawCell(
+  drawCell(
     gridX: number,
     gridY: number,
     cellData: { color?: number } | undefined,
@@ -48,17 +50,8 @@ export class DeckRenderer {
     gridOffsetY: number,
     palette: [number, number]
   ): void {
-    const screenX = (gridX - gridY) * (TILE_WIDTH / 2) + gridOffsetX;
-    const screenY = (gridX + gridY) * (TILE_HEIGHT / 2) + gridOffsetY;
-
-    const topX = screenX;
-    const topY = screenY - TILE_HEIGHT / 2;
-    const rightX = screenX + TILE_WIDTH / 2;
-    const rightY = screenY;
-    const bottomX = screenX;
-    const bottomY = screenY + TILE_HEIGHT / 2;
-    const leftX = screenX - TILE_WIDTH / 2;
-    const leftY = screenY;
+    const [top, right, bottom, left] = this.projection.getIsometricTilePoints(gridX, gridY)
+      .map((p) => ({ x: p.x + gridOffsetX, y: p.y + gridOffsetY }));
 
     const color =
       cellData?.color !== undefined
@@ -68,24 +61,24 @@ export class DeckRenderer {
           : palette[1];
 
     graphics.fillStyle(color, 1);
-    graphics.fillTriangle(topX, topY, rightX, rightY, bottomX, bottomY);
-    graphics.fillTriangle(topX, topY, bottomX, bottomY, leftX, leftY);
+    graphics.fillTriangle(top.x, top.y, right.x, right.y, bottom.x, bottom.y);
+    graphics.fillTriangle(top.x, top.y, bottom.x, bottom.y, left.x, left.y);
 
     graphics.lineStyle(1, 0x1a2433, 0.45);
-    graphics.lineBetween(topX, topY, rightX, rightY);
-    graphics.lineBetween(rightX, rightY, bottomX, bottomY);
-    graphics.lineBetween(bottomX, bottomY, leftX, leftY);
-    graphics.lineBetween(leftX, leftY, topX, topY);
+    graphics.lineBetween(top.x, top.y, right.x, right.y);
+    graphics.lineBetween(right.x, right.y, bottom.x, bottom.y);
+    graphics.lineBetween(bottom.x, bottom.y, left.x, left.y);
+    graphics.lineBetween(left.x, left.y, top.x, top.y);
   }
 
-  private static getEdgeCoords(
+  private getEdgeCoords(
     cellX: number,
     cellY: number,
     edge: WallEdge,
     gridOffsetX: number,
     gridOffsetY: number
   ): { startX: number; startY: number; endX: number; endY: number } {
-    const points = getIsometricTilePoints(cellX, cellY).map((p) => ({
+    const points = this.projection.getIsometricTilePoints(cellX, cellY).map((p) => ({
       x: p.x + gridOffsetX,
       y: p.y + gridOffsetY,
     }));
@@ -97,7 +90,7 @@ export class DeckRenderer {
   /**
    * 3D directional-lit cruise ship bulkhead wall panel (sunlit vs shaded faces + steel kickplate + handrail).
    */
-  static drawWallSegment(
+  drawWallSegment(
     graphics: Phaser.GameObjects.Graphics,
     startX: number,
     startY: number,
@@ -154,7 +147,7 @@ export class DeckRenderer {
     graphics.lineBetween(bx1, by1, ux1, uy1);
   }
 
-  static drawWallOnEdge(
+  drawWallOnEdge(
     graphics: Phaser.GameObjects.Graphics,
     cellX: number,
     cellY: number,
@@ -167,7 +160,7 @@ export class DeckRenderer {
     this.drawWallSegment(graphics, c.startX, c.startY, c.endX, c.endY, options);
   }
 
-  static drawDoorOnEdge(
+  drawDoorOnEdge(
     graphics: Phaser.GameObjects.Graphics,
     cellX: number,
     cellY: number,
@@ -184,7 +177,7 @@ export class DeckRenderer {
    * Door = same bulkhead material as walls, with a framed opening cut out.
    * Just enough geometry to read as a doorway (side jambs + lintel), not a full wall.
    */
-  static drawDoorSegment(
+  drawDoorSegment(
     graphics: Phaser.GameObjects.Graphics,
     startX: number,
     startY: number,
@@ -269,7 +262,7 @@ export class DeckRenderer {
    * Draw all walls + doors with shared iso depth: higher on screen (smaller Y) first,
    * lower on screen (larger Y) on top — same formula for both.
    */
-  static drawWalls(
+  drawWalls(
     deckManager: DeckManager,
     acquireGraphics: (coordKey: string, depth: number) => Phaser.GameObjects.Graphics,
     gridOffsetX: number,
@@ -293,7 +286,7 @@ export class DeckRenderer {
         kind: 'wall',
         ...c,
         bottomY,
-        coordKey: `w:${Math.round(c.startX)},${Math.round(c.startY)}-${Math.round(c.endX)},${Math.round(c.endY)}`,
+        coordKey: `w:${seg.x},${seg.y},${seg.edge}`,
       });
     }
     for (const seg of deckManager.getDoorSegments()) {
@@ -303,7 +296,7 @@ export class DeckRenderer {
         kind: 'door',
         ...c,
         bottomY,
-        coordKey: `d:${Math.round(c.startX)},${Math.round(c.startY)}-${Math.round(c.endX)},${Math.round(c.endY)}`,
+        coordKey: `d:${seg.x},${seg.y},${seg.edge}`,
       });
     }
     segs.sort((a, b) => a.bottomY - b.bottomY);
@@ -326,7 +319,7 @@ export class DeckRenderer {
    * Colorized isometric floor zones for the active deck.
    * Each multi-cell room paints its floor tiles with its zone color + clean outer perimeter border.
    */
-  static drawRooms(
+  drawRooms(
     roomsOnDeck: RoomInstance[],
     manualRoomIds: Set<string>,
     graphics: Phaser.GameObjects.Graphics,
@@ -346,7 +339,7 @@ export class DeckRenderer {
       let sumY = 0;
 
       for (const cell of room.cells) {
-        const pts = getIsometricTilePoints(cell.x, cell.y).map((p) => ({
+        const pts = this.projection.getIsometricTilePoints(cell.x, cell.y).map((p) => ({
           x: p.x + gridOffsetX,
           y: p.y + gridOffsetY,
         }));
@@ -400,7 +393,7 @@ export class DeckRenderer {
   /**
    * Oxygen-Not-Included-style tile heatmap overlay painted cleanly across the active isometric deck!
    */
-  static drawOverlay(
+  drawOverlay(
     mode: OverlayMode,
     data: DeckOverlayData,
     roomsOnDeck: RoomInstance[],
@@ -467,7 +460,7 @@ export class DeckRenderer {
         }
 
         if (alpha <= 0) continue;
-        const pts = getIsometricTilePoints(x, y).map((p) => ({
+        const pts = this.projection.getIsometricTilePoints(x, y).map((p) => ({
           x: p.x + gridOffsetX,
           y: p.y + gridOffsetY,
         }));

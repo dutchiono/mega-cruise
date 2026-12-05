@@ -1,12 +1,14 @@
 import * as Phaser from 'phaser';
-import { screenToIso, getIsometricTilePoints } from '@/utils/isometric';
+import { IsometricProjection } from '@/utils/isometric';
 
 /**
  * Pointer → grid conversion and highlight helpers.
  * Ported from parking-lot-tycoon `GridInteractionHandler`.
  */
 export class GridInteraction {
-  static getCellAtPointer(
+  constructor(private readonly projection: IsometricProjection) {}
+
+  getCellAtPointer(
     pointer: Phaser.Input.Pointer,
     camera: Phaser.Cameras.Scene2D.Camera,
     gridWidth: number,
@@ -15,7 +17,7 @@ export class GridInteraction {
     gridOffsetY: number
   ): { x: number; y: number } | null {
     const world = camera.getWorldPoint(pointer.x, pointer.y);
-    const iso = screenToIso(world.x - gridOffsetX, world.y - gridOffsetY);
+    const iso = this.projection.screenToIso(world.x - gridOffsetX, world.y - gridOffsetY);
     const gridX = Math.round(iso.x);
     const gridY = Math.round(iso.y);
     if (gridX >= 0 && gridX < gridWidth && gridY >= 0 && gridY < gridHeight) {
@@ -24,8 +26,8 @@ export class GridInteraction {
     return null;
   }
 
-  /** Nearest diamond edge: 0=top, 1=right, 2=bottom, 3=left. */
-  static getNearestEdge(
+  /** Nearest logical ship edge, independent of the current view direction. */
+  getNearestEdge(
     gridX: number,
     gridY: number,
     pointer: Phaser.Input.Pointer,
@@ -34,7 +36,7 @@ export class GridInteraction {
     gridOffsetY: number
   ): number {
     const world = camera.getWorldPoint(pointer.x, pointer.y);
-    const points = getIsometricTilePoints(gridX, gridY).map((p) => ({
+    const points = this.projection.getIsometricTilePoints(gridX, gridY).map((p) => ({
       x: p.x + gridOffsetX,
       y: p.y + gridOffsetY,
     }));
@@ -68,7 +70,7 @@ export class GridInteraction {
     return nearest;
   }
 
-  static drawCellHighlight(
+  drawCellHighlight(
     gridX: number,
     gridY: number,
     graphics: Phaser.GameObjects.Graphics,
@@ -78,7 +80,7 @@ export class GridInteraction {
     alpha = 0.7,
     lineWidth = 2
   ): void {
-    const points = getIsometricTilePoints(gridX, gridY).map((p) => ({
+    const points = this.projection.getIsometricTilePoints(gridX, gridY).map((p) => ({
       x: p.x + gridOffsetX,
       y: p.y + gridOffsetY,
     }));
@@ -90,7 +92,7 @@ export class GridInteraction {
     }
   }
 
-  static drawEdgeHighlight(
+  drawEdgeHighlight(
     gridX: number,
     gridY: number,
     edge: number,
@@ -101,7 +103,7 @@ export class GridInteraction {
     alpha = 0.85,
     lineWidth = 3
   ): void {
-    const points = getIsometricTilePoints(gridX, gridY).map((p) => ({
+    const points = this.projection.getIsometricTilePoints(gridX, gridY).map((p) => ({
       x: p.x + gridOffsetX,
       y: p.y + gridOffsetY,
     }));
@@ -111,7 +113,7 @@ export class GridInteraction {
     graphics.lineBetween(start.x, start.y, end.x, end.y);
   }
 
-  static fillCellHighlight(
+  fillCellHighlight(
     gridX: number,
     gridY: number,
     graphics: Phaser.GameObjects.Graphics,
@@ -120,7 +122,7 @@ export class GridInteraction {
     color = 0xffff00,
     alpha = 0.25
   ): void {
-    const points = getIsometricTilePoints(gridX, gridY).map((p) => ({
+    const points = this.projection.getIsometricTilePoints(gridX, gridY).map((p) => ({
       x: p.x + gridOffsetX,
       y: p.y + gridOffsetY,
     }));
