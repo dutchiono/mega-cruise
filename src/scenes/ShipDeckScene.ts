@@ -13,9 +13,11 @@ import { GameSim } from '@/sim/GameSim';
 import { OverlayMode, RoomInstance, RoomTypeId, SimSnapshot } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { DeckRenderer } from '@/systems/DeckRenderer';
+import { DRYDOCK_ARTWORK_KEY, DRYDOCK_CORE_KEY } from '@/systems/DrydockRenderer';
 import { GridInteraction } from '@/systems/GridInteraction';
 import { IsoTilesetAtlas } from '@/systems/IsoTilesetAtlas';
 import { ShipLifeRenderer } from '@/systems/ShipLifeRenderer';
+import { SHIP_ARTWORK_KEY } from '@/systems/ShipHullRenderer';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 import { IsometricProjection } from '@/utils/isometric';
@@ -91,6 +93,12 @@ export class ShipDeckScene extends Phaser.Scene {
     super('ShipDeckScene');
   }
 
+  preload(): void {
+    this.load.image(SHIP_ARTWORK_KEY, '/ship/reference-hull.png');
+    this.load.image(DRYDOCK_CORE_KEY, '/ship/pier-9-drydock-wide.png');
+    this.load.image(DRYDOCK_ARTWORK_KEY, '/ship/pier-9-drydock-outpaint.png');
+  }
+
   create(): void {
     try {
       this.projection.facingLeft = window.localStorage.getItem(VIEW_STORAGE_KEY) !== 'false';
@@ -162,8 +170,8 @@ export class ShipDeckScene extends Phaser.Scene {
     this.redraw();
 
     this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
-    // Clean default zoom framing the roomy 10×6 Coastal Bucket cleanly between Left Rail & Minimap!
-    this.cameras.main.setZoom(1.08);
+    // Show the complete Pier 9 basin and its surrounding work areas on arrival.
+    this.cameras.main.setZoom(GAME_CONFIG.initialZoom);
     this.input.mouse?.disableContextMenu();
 
     this.cameraController = new CameraController(
@@ -241,7 +249,6 @@ export class ShipDeckScene extends Phaser.Scene {
       this.deckManager.getHeight(),
       this.gridOffsetX,
       this.gridOffsetY,
-      this.baseGridOffsetY,
       (sx, sy, tx, ty, z) => this.deckManager.findTilePath(sx, sy, tx, ty, z)
     );
     // Refresh room cleanliness bars / overlays ~4x/sec while sailing
@@ -374,8 +381,8 @@ export class ShipDeckScene extends Phaser.Scene {
     const midY = (first.y + last.y) / 2;
     const viewW = this.scale.width || GAME_CONFIG.width;
     const viewH = this.scale.height || GAME_CONFIG.height;
-    // Slight offset right to balance the Left Command Rail & slight downward room for stacked upper decks!
-    this.gridOffsetX = viewW / 2 - midX + 85;
+    // Center the ship in the basin between the command rail and minimap.
+    this.gridOffsetX = viewW / 2 - midX;
     this.baseGridOffsetY = viewH / 2 - midY + TILE_HEIGHT * 0.35;
     this.updateActiveDeckOffset();
   }

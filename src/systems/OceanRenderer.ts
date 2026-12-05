@@ -1,7 +1,6 @@
 import * as Phaser from 'phaser';
-import { HULL_KEEL_HEIGHT_PX } from '@/config/game.config';
 import { SimSnapshot } from '@/sim/types';
-import { IsometricProjection } from '@/utils/isometric';
+import { IsometricProjection, Point2D } from '@/utils/isometric';
 
 /** One background draw: world-space harbor swells, lighting and hull reflections. */
 const OCEAN_FRAGMENT = `
@@ -10,7 +9,7 @@ precision highp float;
 uniform vec2 resolution;
 uniform vec2 uWorldOrigin;
 uniform vec2 uShipOrigin;
-uniform vec2 uHullSize;
+uniform vec2 uHullContour[32];
 uniform float uOceanTime;
 uniform float uOffshore;
 uniform float uFacing;
@@ -99,28 +98,23 @@ void main() {
     color += vec3(0.92, 0.89, 0.72) * (pow(specular, 85.0) * 0.32
              + pow(specular, 420.0) * 1.45) * sunPath;
 
-    // Match the existing hull's six waterline vertices, including bow and stern.
+    // Trace the actual keel sampled from the reference artwork.
     vec2 q = vec2((world.x - uShipOrigin.x) * uFacing,
                   (world.y - uShipOrigin.y) * 2.0);
-    float w = uHullSize.x, h = uHullSize.y;
-    vec2 top = vec2(0.0, -32.0);
-    vec2 right = vec2(w * 32.0, (w - 1.0) * 32.0);
-    vec2 bottom = vec2((w - h) * 32.0, (w + h - 1.0) * 32.0);
-    vec2 left = vec2(-h * 32.0 - 4.0, (h - 1.0) * 32.0 - 8.0);
-    vec2 bow = (right + bottom) * 0.5 + vec2(75.52, 63.52);
-    vec2 stern = (top + left) * 0.5 - vec2(26.88, 26.88);
-    float hull = min(min(segmentDistance(q, top, right), segmentDistance(q, right, bow)),
-                     min(segmentDistance(q, bow, bottom), segmentDistance(q, bottom, left)));
-    hull = min(hull, min(segmentDistance(q, left, stern), segmentDistance(q, stern, top)));
+    float hull = 10000.0;
+    vec2 reflectionPoint = q - vec2(slope.x * 9.0, 15.0 + slope.y * 12.0);
+    float reflectionDistance = 10000.0;
+    for (int i = 0; i < 31; i++) {
+        hull = min(hull, segmentDistance(q, uHullContour[i], uHullContour[i + 1]));
+        reflectionDistance = min(reflectionDistance,
+            segmentDistance(reflectionPoint, uHullContour[i], uHullContour[i + 1]));
+    }
     float contact = exp(-hull / 19.0);
     float breakup = noise(q * 0.075 + vec2(uOceanTime * 0.25, -uOceanTime * 0.18));
     color *= 1.0 - contact * 0.28;
     color += vec3(0.025, 0.15, 0.12) * exp(-hull / 33.0);
 
     // Broken, refracted hull reflection on the two camera-facing sides.
-    vec2 reflectionPoint = q - vec2(slope.x * 9.0, 15.0 + slope.y * 12.0);
-    float reflectionDistance = min(segmentDistance(reflectionPoint, left, bottom),
-                                   segmentDistance(reflectionPoint, bottom, bow));
     float reflection = exp(-reflectionDistance / 21.0) * (0.25 + 0.35 * breakup);
     color = mix(color, vec3(0.08, 0.17, 0.23), reflection);
 
@@ -139,12 +133,13 @@ export class OceanRenderer {
   private readonly shader: Phaser.GameObjects.Shader;
   private oceanTime = 0;
   private offshore = 0;
+  private lastContour: Point2D[] | null = null;
 
   constructor(private readonly scene: Phaser.Scene, private readonly projection: IsometricProjection) {
     const source = new Phaser.Display.BaseShader('cruise-ocean', OCEAN_FRAGMENT, undefined, {
       uWorldOrigin: { type: '2f', value: { x: 0, y: 0 } },
       uShipOrigin: { type: '2f', value: { x: 0, y: 0 } },
-      uHullSize: { type: '2f', value: { x: 10, y: 6 } },
+      uHullContour: { type: '2fv', value: new Float32Array(64) },
       uOceanTime: { type: '1f', value: 0 },
       uOffshore: { type: '1f', value: 0 },
       uFacing: { type: '1f', value: -1 },
@@ -154,21 +149,27 @@ export class OceanRenderer {
   }
 
   update(
-    dt: number, snap: SimSnapshot, width: number, height: number, offsetX: number, baseOffsetY: number
+    dt: number, snap: SimSnapshot, offsetX: number, offsetY: number, contour: Point2D[]
   ): void {
     this.oceanTime += dt;
     const blend = 1 - Math.exp(-dt * 1.5);
     this.offshore += ((snap.inInternationalWaters ? 1 : 0) - this.offshore) * blend;
+    if (contour !== this.lastContour && contour.length === 32) {
+      this.lastContour = contour;
+      this.shader.setUniform('uHullContour.value', new Float32Array(contour.flatMap(p => [p.x, p.y * 2])));
+    }
 
     this.fitCamera();
     this.shader
       .setUniform('uShipOrigin.value.x', offsetX)
-      .setUniform('uShipOrigin.value.y', baseOffsetY + HULL_KEEL_HEIGHT_PX)
-      .setUniform('uHullSize.value.x', width)
-      .setUniform('uHullSize.value.y', height)
+      .setUniform('uShipOrigin.value.y', offsetY)
       .setUniform('uOceanTime.value', this.oceanTime)
       .setUniform('uOffshore.value', this.offshore)
       .setUniform('uFacing.value', this.projection.horizontalScale);
+  }
+
+  setVisible(visible: boolean): void {
+    this.shader.setVisible(visible);
   }
 
   /** Cover the viewport at every pan/zoom without stretching the wave field. */

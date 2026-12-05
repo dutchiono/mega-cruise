@@ -1,0 +1,10 @@
+Use case: precise-object-edit / background-extraction.
+Asset type: transparent PNG boat shell for an existing isometric game. Image 1 is the user's EXACT reference and the edit target.
+Primary request: preserve this exact boat's exterior artwork, silhouette, perspective, framing, proportions, warm realistic 3D rendering, materials, hull, windows, portholes, teak foredeck, perimeter walkway, brass rails, white rails and lit brass bollard lamps. This is an extraction and localized cleanup, NOT a redesign.
+Make only these changes:
+1. Remove the dark background and all blurred UI outside the boat. Output true transparent alpha outside the boat, including between the thin perimeter rail bars. Keep the warm lights and the boat edges.
+2. Remove ALL gameplay contents inside the rectangular central playable deck: all colored rectangular/diamond room floor pads, all furniture/props, all room codes 1A through 1L, all icons, coins, and the GANGWAY tile and text. Replace those contents with the same uninterrupted realistic teak planks as the rest of the central deck.
+3. Remove the two tall white interior bulkhead walls bordering the central rectangular playing deck. Replace those walls with empty teak floor to their original footprints. KEEP the outer perimeter guardrails and all outer lamps.
+4. Preserve the thin white rectangular inlay marking the central board boundary on the floor. The game will render its live floor, walls, and furniture over that region.
+Constraints: match the input exterior exactly, no new objects, no text, no labels, no grid, no HUD, no added boat superstructure, no change to camera, no change to outside contours. Keep all the original polished enamel white hull, thin gold trim, deep dark navy lower hull, thin red keel stripe, realistic wood grain, warm recessed rectangular hull windows and six small round brass bow portholes. Preserve the reference's very broad rounded bow facing lower left and squarer stern toward upper right.
+Keep the same original canvas aspect and placement; do not crop or reframe the boat. Use the supplied original artwork directly as much as possible.
