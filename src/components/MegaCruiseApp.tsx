@@ -85,7 +85,7 @@ export function MegaCruiseApp() {
             type="button"
             className="top-menu-btn"
             id="top-btn-voyage"
-            title="Route: Ports of Call & Cruise Length"
+            title="Route: Ports of Call & Cruise Duration"
           >
             <HudIcon name="port" /><span id="top-route-pill">Bait Bay</span>
             <span className="caret">▾</span>
@@ -175,27 +175,24 @@ export function MegaCruiseApp() {
         </div>
       </header>
 
-      {/* ALWAYS-VISIBLE MANAGEMENT READOUT: provided capacity versus what this ship needs. */}
-      <section id="operations-hud" aria-label="Ship readiness">
-        <div className="ops-metric primary" title="Passengers aboard / available berths">
-          <span>Passengers</span><strong id="ops-passengers">0 / 0</strong>
+      {/* ALWAYS-VISIBLE OPS TIPS: Food / Entertainment / Hygiene satisfaction + staffing fill. */}
+      <section id="operations-hud" aria-label="Ship operations tips">
+        <div className="ops-metric" id="ops-food-card" title="Food Service vs Fed meter trajectory over the selected cruise">
+          <span>Food Service</span><strong id="ops-food">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-restrooms-card" title="Restroom service provided / required">
-          <span>Restrooms</span><strong id="ops-restrooms">0 / 0 required</strong>
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment vs Fun meter trajectory over the selected cruise">
+          <span>Entertainment</span><strong id="ops-fun">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-food-card" title="Food service provided / required">
-          <span>Food service</span><strong id="ops-food">0 / 0 required</strong>
+        <div className="ops-metric" id="ops-hygiene-card" title="Hygiene vs Health meter trajectory (toilets, medbay, filth, broken, smell, medics)">
+          <span>Hygiene</span><strong id="ops-hygiene">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-fun-card" title="Entertainment provided / required">
-          <span>Entertainment</span><strong id="ops-fun">0 / 0 required</strong>
-        </div>
-        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management">
-          <span>Staff coverage</span><strong id="ops-crew">0 / 0 required</strong>
+        <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management — filled roles vs needed">
+          <span>Staffing</span><strong id="ops-crew">0 / 0</strong>
         </button>
       </section>
 
-      {/* Voyage tracker can be dismissed during refits and always returns at sea. */}
-      <div id="voyage-tracker" className="voyage-tracker">
+      {/* Drydock-only voyage tracker (dismissible). Sailing route graphic lives in the Voyage Planner (#15). */}
+      <div id="voyage-tracker" className="voyage-tracker" hidden>
         <div className="vt-head">
           <span className="vt-status"><HudIcon name="anchor" /><span id="vt-status">In Drydock at Pier 9</span></span>
           <span id="vt-dest" className="vt-dest">Next: Bait Bay (1 Day)</span>

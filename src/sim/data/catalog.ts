@@ -55,7 +55,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
       'Click-to-Upgrade Lv 3 Rooms: Deluxe Suite & Michelin Restaurant',
       'New Zone: Medical Bay (Plague Defense)',
       'Elite Crew: Executive Chef, Waiter & Ship Medic',
-      '4-Day Grand Voyage + Multi-Port Routes (2–3 Stops)',
+      '5-Day Week Voyage + Multi-Port Routes (up to 4 Stops)',
     ],
   },
   {
@@ -68,7 +68,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     unlocks: [
       'Max-Tier Upgrade: Grand Theater (4 guests/cell) + headline Entertainers',
       'ENDGAME: Perpetual Casino Cruise (∞ Days until Return to Dock!)',
-      '3-Stop Global Routes',
+      'Up to 4-Stop Global Port Cycles',
     ],
   },
 ];
@@ -84,7 +84,7 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 1,
-    description: 'Quick starter loop (~24s). Sail out, watch guests spend, survive an event, and review your Balance Sheet.',
+    description: 'Quick starter loop (~24s). 1 port of call. Sail out, watch guests spend, survive an event, and review your Balance Sheet.',
   },
   weekend: {
     id: 'weekend',
@@ -96,19 +96,19 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 2,
-    description: 'Auto-unlocks at Tier 2 (2★ or Party Ferry). Bigger fares and deeper buffet & casino spend.',
+    description: 'Auto-unlocks at Tier 2 (2★ or Party Ferry). Up to 2 ports. Bigger fares and deeper buffet & casino spend.',
   },
   week_liner: {
     id: 'week_liner',
-    name: 'Grand Voyage (4-Day Run)',
-    shortLabel: '4 Days',
-    days: 4,
+    name: 'Week Voyage (5-Day Run)',
+    shortLabel: '5 Days',
+    days: 5,
     secondsPerDay: 30,
     fareMultiplier: 2.45,
     unlockCost: 0,
     minVoyages: 0,
     minStars: 3,
-    description: 'Auto-unlocks at Tier 3 (3★ or Resort Liner). Full SimTower multi-day run with escalating chaos.',
+    description: 'Auto-unlocks at Tier 3 (3★ or Resort Liner). Default multi-day voyage — up to 4 ports with escalating chaos.',
   },
   perpetual: {
     id: 'perpetual',
@@ -120,7 +120,7 @@ export const CRUISE_LENGTHS: Record<CruiseLengthId, CruiseLengthDef> = {
     unlockCost: 0,
     minVoyages: 0,
     minStars: 4,
-    description: 'Auto-unlocks at Tier 4 (4★ or Mega-Leviathan). Never dock until YOU hit Return to Dock!',
+    description: 'Auto-unlocks at Tier 4 (4★ or Mega-Leviathan). Cycles every port on your itinerary until YOU hit Return to Dock!',
   },
 };
 
@@ -188,11 +188,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     healthRelief: 0.2,
     happinessBonus: 0,
     spendPerGuest: 0,
-    messRate: 1.0,
+    messRate: 0,
     requiredTier: 1,
-    preferredRole: 'janitor',
     description:
-      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires!',
+      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires! No dirt — crew keep their own bunks.',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
@@ -707,7 +706,7 @@ export const TECH_CATALOG: TechDef[] = [
     minVoyages: 2,
     minStars: 2,
     description: 'Chain multiple ports of call into one cruise for bigger payouts and port-logistics strategy.',
-    unlocksText: '2-Stop Routes now (3-Stop Routes at 4★ Mega-Cruise)',
+    unlocksText: 'Multi-port itineraries scale with cruise duration (Weekend 2 · Week 4 · Perpetual cycle)',
   },
   {
     id: 'flag_locker',
@@ -883,12 +882,43 @@ export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
   deluxe_cabin: 4,
 };
 
-/** Ideal footprint (cells) for soft cabin size-fit hints. */
+/**
+ * Janitor coverage budget in floor cells (not room-type weight).
+ * One hire covers e.g. a 4×5 restaurant or ten 1-cell toilets.
+ */
+export const JANITOR_CELL_BUDGET = 20;
+
+/** Ideal footprint (cells) for passenger cabin size-fit. */
 export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
   bunk: 1,
   cabin: 2,
   deluxe_cabin: 3,
 };
+
+/**
+ * Tunable sailing penalties when occupied passenger cabins miss ideal footprint.
+ * Placement stays free (soft fit); these fire only while passengers are aboard.
+ */
+export const CABIN_SIZE_PENALTY = {
+  /** Happiness target drag per cell below ideal (cramped after in-place upgrade). */
+  undersizeHappyPerCell: 1.6,
+  /** Happiness target drag per cell above ideal (open-plan / hostel feel). */
+  oversizeHappyPerCell: 0.85,
+  /** Cap happiness drag contributed by a single cabin. */
+  happyDragPerCabinCap: 6,
+  /** Cap ship-wide happiness target drag from size-fit. */
+  shipHappyCap: 18,
+  /** Extra happinessBonus when footprint matches ideal. */
+  idealComfortBonus: 0.35,
+  /** Ticket fare quality lost per cell off ideal (capacity-weighted). */
+  fareMultPerCellOff: 0.07,
+  /** Floor for a cabin's size-fit fare multiplier. */
+  fareMultFloor: 0.8,
+  /** Cabin onboard spend (Double/Deluxe) lost per cell off ideal. */
+  spendMultPerCellOff: 0.09,
+  /** Floor for a cabin's size-fit spend multiplier. */
+  spendMultFloor: 0.72,
+} as const;
 
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
@@ -899,7 +929,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerLeg: 150,
     requiredTier: 1,
-    perkSummary: 'Toilets & utility only — unclogs heads and keeps plumbing fresh. Station for +30%!',
+    perkSummary: `Food, entertainment & utility (incl. toilets): cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
   },
   housekeeping: {
     label: 'Housekeeping',

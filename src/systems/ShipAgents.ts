@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
-import { RoomInstance, SimSnapshot, StaffRole } from '@/sim/types';
+import {
+  filterPassengerAccessibleRooms,
+  getAssignedRoomIds,
+  getEligibleRoomsForRole,
+  isPassengerAccessibleRoom,
+} from '@/sim/staffing';
+import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
 import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
 
 export type TilePathFinder = (
@@ -13,12 +19,16 @@ export type TilePathFinder = (
 
 interface PassengerAgent {
   active: boolean;
+  /** Deck the passenger currently occupies (virtual world Z). */
+  z: number;
   gx: number;
   gy: number;
   targetX: number;
   targetY: number;
   path: { x: number; y: number }[];
   targetRoomId: string | null;
+  /** Remaining in-room wander steps before choosing a new destination room. */
+  wanderLeft: number;
   waitSec: number;
   speed: number;
   shirtColor: number;
@@ -28,17 +38,22 @@ interface PassengerAgent {
 interface CrewAgent {
   staffId: string;
   role: StaffRole;
+  /** Deck the crew member currently occupies (virtual world Z). */
+  z: number;
   gx: number;
   gy: number;
   targetX: number;
   targetY: number;
   path: { x: number; y: number }[];
   lastTargetKey: string;
-  /** Room id we're committed to until arrival (blocks mid-path repath thrash). */
+  /** Room id we're committed to until arrival + idle/wander finish. */
   commitRoomId: string | null;
+  waitSec: number;
+  wanderLeft: number;
+  /** Housekeeping cycle index into assignedRoomIds when auto-cycling. */
+  hkCycleIndex: number;
   phaseOffset: number;
 }
-
 
 const SHIRT_PALETTE = [0xe89058, 0xe9c15b, 0x58a9a8, 0x9c7aaf, 0x7eab78, 0xd77c92, 0x6a94bd, 0xd4a16a];
 const ROLE_COLORS: Record<StaffRole, { body: number; hat: number }> = {
@@ -51,6 +66,11 @@ const ROLE_COLORS: Record<StaffRole, { body: number; hat: number }> = {
   mechanic: { body: 0x546e7a, hat: 0x90a4ae },
 };
 const MAX_PASSENGERS = 44;
+const CREW_SPEED = 1.9;
+const PASSENGER_ROOM_WANDER_MIN = 2;
+const PASSENGER_ROOM_WANDER_MAX = 4;
+const CREW_ROOM_WANDER_MIN = 2;
+const CREW_ROOM_WANDER_MAX = 5;
 
 /** Wall-aware passenger and staff behavior retained from the simulation's original presentation. */
 export class ShipAgents {
@@ -85,28 +105,61 @@ export class ShipAgents {
   resetAgents(): void {
     this.crewById.clear();
     this.passengers = Array.from({ length: MAX_PASSENGERS }, (_, i) => ({
-      active: false, gx: 0, gy: 0, targetX: 0, targetY: 0, path: [], targetRoomId: null,
-      waitSec: 0, speed: 1.05 + i % 5 * 0.14, shirtColor: SHIRT_PALETTE[i % SHIRT_PALETTE.length], phaseOffset: i * 1.17,
+      active: false,
+      z: 0,
+      gx: 0,
+      gy: 0,
+      targetX: 0,
+      targetY: 0,
+      path: [],
+      targetRoomId: null,
+      wanderLeft: 0,
+      waitSec: 0,
+      speed: 1.05 + (i % 5) * 0.14,
+      shirtColor: SHIRT_PALETTE[i % SHIRT_PALETTE.length],
+      phaseOffset: i * 1.17,
     }));
-    this.pops.forEach((p) => { p.sprite.removeFromParent(); p.sprite.material.map?.dispose(); p.sprite.material.dispose(); });
+    this.pops.forEach((p) => {
+      p.sprite.removeFromParent();
+      p.sprite.material.map?.dispose();
+      p.sprite.material.dispose();
+    });
     this.pops = [];
   }
 
   update(dt: number, snap: SimSnapshot, activeDeck: number, width: number, height: number, findPath: TilePathFinder): void {
-    if (this.activeDeck !== activeDeck) { this.activeDeck = activeDeck; this.resetAgents(); }
-    const speed = snap.phase === 'sailing' ? snap.activeEvent ? 0 : snap.speed : 1;
+    // Keep virtual world positions across deck flips — only update which Z we draw.
+    if (this.activeDeck !== activeDeck) this.activeDeck = activeDeck;
+    const speed = snap.phase === 'sailing' ? (snap.activeEvent ? 0 : snap.speed) : 1;
     const step = dt * speed;
     this.timeSec += step;
-    const rooms = snap.rooms.filter((room) => room.z === activeDeck);
-    this.updatePassengers(step, snap, activeDeck, rooms, width, height, findPath);
-    this.updateCrew(step, snap, activeDeck, rooms, width, height, findPath);
+    this.updatePassengers(step, snap, width, height, findPath);
+    this.updateCrew(step, snap, width, height, findPath);
     this.boxCount = this.headCount = 0;
     for (const passenger of this.passengers) {
-      if (passenger.active) this.person(passenger.gx, passenger.gy, passenger.shirtColor, passenger.path,
-        passenger.waitSec > 0 ? 0 : Math.sin(this.timeSec * 9 + passenger.phaseOffset), null);
+      if (!passenger.active || passenger.z !== activeDeck) continue;
+      this.person(
+        passenger.gx,
+        passenger.gy,
+        passenger.shirtColor,
+        passenger.path,
+        passenger.waitSec > 0 ? 0 : Math.sin(this.timeSec * 9 + passenger.phaseOffset),
+        null
+      );
     }
-    for (const agent of this.crewById.values()) this.person(agent.gx, agent.gy, ROLE_COLORS[agent.role].body,
-      agent.path, agent.path.length ? Math.sin(this.timeSec * 10 + agent.phaseOffset) : 0, ROLE_COLORS[agent.role].hat);
+    for (const agent of this.crewById.values()) {
+      if (agent.z !== activeDeck) continue;
+      this.person(
+        agent.gx,
+        agent.gy,
+        ROLE_COLORS[agent.role].body,
+        agent.path,
+        agent.waitSec > 0 || agent.path.length === 0
+          ? 0
+          : Math.sin(this.timeSec * 10 + agent.phaseOffset),
+        ROLE_COLORS[agent.role].hat
+      );
+    }
     this.boxes.count = this.boxCount;
     this.heads.count = this.headCount;
     this.boxes.instanceMatrix.needsUpdate = this.heads.instanceMatrix.needsUpdate = true;
@@ -116,7 +169,10 @@ export class ShipAgents {
       const pop = this.pops[i];
       pop.age += dt;
       if (pop.age >= 1.6) {
-        pop.sprite.removeFromParent(); pop.sprite.material.map?.dispose(); pop.sprite.material.dispose(); this.pops.splice(i, 1);
+        pop.sprite.removeFromParent();
+        pop.sprite.material.map?.dispose();
+        pop.sprite.material.dispose();
+        this.pops.splice(i, 1);
       } else {
         pop.sprite.position.set(pop.x, pop.y + pop.age * 0.5, pop.z);
         pop.sprite.material.opacity = Math.min(1, (1.6 - pop.age) * 2);
@@ -131,7 +187,8 @@ export class ShipAgents {
     this.local.position.set(x, deckElevation(this.activeDeck) + 0.025, z);
     this.local.rotation.set(0, yaw, 0);
     this.local.scale.setScalar(1);
-    this.local.updateMatrix(); this.base.copy(this.local.matrix);
+    this.local.updateMatrix();
+    this.base.copy(this.local.matrix);
     const skin = 0xe4bb91;
     this.part(false, 0, 0.28, 0, 0.17, 0.2, 0.105, shirt);
     this.part(true, 0, 0.46, 0, 0.145, 0.16, 0.145, skin);
@@ -145,7 +202,10 @@ export class ShipAgents {
   private part(head: boolean, x: number, y: number, z: number, w: number, h: number, d: number, color: number, angle = 0): void {
     const mesh = head ? this.heads : this.boxes;
     const index = head ? this.headCount++ : this.boxCount++;
-    this.local.position.set(x, y, z); this.local.rotation.set(angle, 0, 0); this.local.scale.set(w, h, d); this.local.updateMatrix();
+    this.local.position.set(x, y, z);
+    this.local.rotation.set(angle, 0, 0);
+    this.local.scale.set(w, h, d);
+    this.local.updateMatrix();
     this.combined.multiplyMatrices(this.base, this.local.matrix);
     mesh.setMatrixAt(index, this.combined);
     mesh.setColorAt(index, this.color.setHex(color));
@@ -162,58 +222,92 @@ export class ShipAgents {
 
   dispose(): void {
     this.resetAgents();
-    this.boxes.removeFromParent(); this.heads.removeFromParent();
-    this.boxes.dispose(); this.heads.dispose();
+    this.boxes.removeFromParent();
+    this.heads.removeFromParent();
+    this.boxes.dispose();
+    this.heads.dispose();
   }
 
   private updatePassengers(
     dt: number,
     snap: SimSnapshot,
-    activeDeck: number,
-    roomsOnDeck: RoomInstance[],
     width: number,
     height: number,
     findPath?: TilePathFinder
   ): void {
-    // Only spawn walking passengers when actually sailing with boarded guests (empty boat = empty deck!)
     const targetCount =
       snap.phase === 'sailing' && snap.passengers > 0
         ? Math.min(MAX_PASSENGERS, snap.passengers)
         : 0;
 
     this.popCooldown = Math.max(0, this.popCooldown - dt);
+    const accessibleByDeck = new Map<number, RoomInstance[]>();
+    const accessibleFor = (z: number): RoomInstance[] => {
+      let list = accessibleByDeck.get(z);
+      if (!list) {
+        list = filterPassengerAccessibleRooms(snap.rooms.filter((room) => room.z === z));
+        accessibleByDeck.set(z, list);
+      }
+      return list;
+    };
 
     for (let i = 0; i < MAX_PASSENGERS; i++) {
       const p = this.passengers[i];
       if (i >= targetCount) {
         p.active = false;
         p.path.length = 0;
+        p.waitSec = 0;
+        p.wanderLeft = 0;
         continue;
       }
 
       if (!p.active) {
         p.active = true;
-        // Spawn cleanly at the Gangway/Stairs or a room on the active deck
+        const decksWithAccess = [
+          ...new Set(
+            snap.rooms
+              .filter((room) => isPassengerAccessibleRoom(room.typeId) && room.cells.length > 0)
+              .map((room) => room.z)
+          ),
+        ].sort((a, b) => a - b);
+        const preferredDeck =
+          decksWithAccess.length > 0
+            ? decksWithAccess[i % decksWithAccess.length]
+            : this.activeDeck >= 0
+              ? this.activeDeck
+              : 0;
+        const roomsOnDeck = accessibleFor(preferredDeck);
         const gw = snap.hallwayReport.gangwayCell;
+        p.z = preferredDeck;
         if (roomsOnDeck.length === 0 || i % 2 === 0) {
-          p.gx = gw.x;
-          p.gy = gw.y;
+          // Gangway is on deck 0; off-deck guests start in a room on their deck.
+          if (preferredDeck === 0 || roomsOnDeck.length === 0) {
+            p.gx = gw.x;
+            p.gy = gw.y;
+            p.z = 0;
+          } else {
+            const startRoom = roomsOnDeck[i % roomsOnDeck.length];
+            const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
+            p.gx = startCell.x + 0.5;
+            p.gy = startCell.y + 0.5;
+            p.targetRoomId = startRoom.id;
+          }
         } else {
           const startRoom = roomsOnDeck[i % roomsOnDeck.length];
-          const startCell = startRoom.cells[0];
-          p.gx = startCell.x;
-          p.gy = startCell.y;
+          const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
+          p.gx = startCell.x + 0.5;
+          p.gy = startCell.y + 0.5;
+          p.targetRoomId = startRoom.id;
         }
-        this.assignNextPassengerTarget(p, activeDeck, roomsOnDeck, width, height, findPath);
+        this.assignNextPassengerTarget(p, accessibleFor(p.z), width, height, findPath, true);
       }
 
       if (p.waitSec > 0) {
         p.waitSec -= dt;
         if (p.waitSec <= 0) {
-          // Spawn a floating cash/emote pop when finishing a visit during sailing!
-          if (snap.phase === 'sailing' && this.popCooldown <= 0 && p.targetRoomId) {
-            const room = roomsOnDeck.find((r) => r.id === p.targetRoomId);
-            if (room) {
+          if (snap.phase === 'sailing' && this.popCooldown <= 0 && p.targetRoomId && p.z === this.activeDeck) {
+            const room = snap.rooms.find((r) => r.id === p.targetRoomId);
+            if (room && isPassengerAccessibleRoom(room.typeId)) {
               const def = ROOM_CATALOG[room.typeId];
               const st = snap.roomStaffing[room.id];
               if (snap.stats.health < 40 && Math.random() < 0.45) {
@@ -229,140 +323,131 @@ export class ShipAgents {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, activeDeck, roomsOnDeck, width, height, findPath);
+          this.assignNextPassengerTarget(p, accessibleFor(p.z), width, height, findPath, false);
         }
         continue;
       }
 
-      // Walk along wall-aware BFS waypoints so passengers use hallways & doorways!
-      const wp = p.path.length > 0 ? p.path[0] : { x: p.targetX, y: p.targetY };
-      const dx = wp.x - p.gx;
-      const dy = wp.y - p.gy;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 0.08) {
-        p.gx = wp.x;
-        p.gy = wp.y;
-        if (p.path.length > 0) {
-          p.path.shift();
-        }
-        if (p.path.length === 0) {
-          p.waitSec = 1.2 + (i % 4) * 0.65;
-        }
-      } else {
-        const step = Math.min(dist, p.speed * dt);
-        p.gx += (dx / dist) * step;
-        p.gy += (dy / dist) * step;
-      }
+      this.stepAlongPath(p, p.speed * dt, () => {
+        p.waitSec = 1.2 + (i % 4) * 0.65;
+      });
     }
   }
 
+  /**
+   * After arriving: wander inside the current guest room a few times, then pick
+   * another passenger-accessible room. Never targets crew-only spaces.
+   */
   private assignNextPassengerTarget(
     p: PassengerAgent,
-    activeDeck: number,
     roomsOnDeck: RoomInstance[],
     width: number,
     height: number,
-    findPath?: TilePathFinder
+    findPath: TilePathFinder | undefined,
+    forceNewRoom: boolean
   ): void {
+    const currentRoom =
+      p.targetRoomId != null ? roomsOnDeck.find((r) => r.id === p.targetRoomId) : undefined;
+
+    // Prefer in-room wander while we still have steps left.
+    if (!forceNewRoom && currentRoom && currentRoom.cells.length > 0 && p.wanderLeft > 0) {
+      p.wanderLeft -= 1;
+      this.setAgentPathToRoomCell(p, currentRoom, width, height, findPath);
+      return;
+    }
+
     let tx = Math.floor(Math.random() * Math.max(1, width));
     let ty = Math.floor(Math.random() * Math.max(1, height));
-    if (roomsOnDeck.length > 0 && Math.random() < 0.85) {
+    if (roomsOnDeck.length > 0 && Math.random() < 0.9) {
       const room = roomsOnDeck[Math.floor(Math.random() * roomsOnDeck.length)];
       const cell = room.cells[Math.floor(Math.random() * room.cells.length)];
       p.targetRoomId = room.id;
+      p.wanderLeft =
+        PASSENGER_ROOM_WANDER_MIN +
+        Math.floor(Math.random() * (PASSENGER_ROOM_WANDER_MAX - PASSENGER_ROOM_WANDER_MIN + 1));
       tx = cell.x;
       ty = cell.y;
     } else {
+      // Random hallway-ish tile — still never a crew cabin cell.
       p.targetRoomId = null;
+      p.wanderLeft = 0;
     }
     p.targetX = clamp(tx + (Math.random() - 0.5) * 0.36, 0.1, width - 0.9);
     p.targetY = clamp(ty + (Math.random() - 0.5) * 0.36, 0.1, height - 0.9);
-    if (findPath) {
-      const tiles = findPath(p.gx, p.gy, tx, ty, activeDeck);
-      p.path = tiles.map((pt, idx) =>
-        idx === tiles.length - 1 ? { x: p.targetX, y: p.targetY } : { x: pt.x, y: pt.y }
-      );
-    } else {
-      p.path = [{ x: p.targetX, y: p.targetY }];
-    }
+    this.applyPath(p, tx, ty, findPath);
   }
 
   private updateCrew(
     dt: number,
     snap: SimSnapshot,
-    activeDeck: number,
-    roomsOnDeck: RoomInstance[],
     width: number,
     height: number,
     findPath?: TilePathFinder
   ): void {
-    void roomsOnDeck;
     const activeIds = new Set<string>();
+    const gw = snap.hallwayReport.gangwayCell;
 
     for (const member of snap.staff) {
-      const roomId =
-        member.activeRoomId ??
-        (member.role === 'housekeeping' && member.assignedRoomIds?.length
-          ? member.assignedRoomIds[0]
-          : member.assignedRoomId);
-      // Stay on the staff member's assigned deck — never fall back onto rooms on the viewed Z.
-      const targetRoom = roomId ? snap.rooms.find((r) => r.id === roomId) : undefined;
-      if (!targetRoom || targetRoom.cells.length === 0 || targetRoom.z !== activeDeck) continue;
+      const targetRoom = this.resolveCrewStation(member, snap);
+      if (!targetRoom || targetRoom.cells.length === 0) continue;
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);
-      const cell = targetRoom.cells[0];
-      const tx = clamp(cell.x + 0.16, 0.1, width - 0.9);
-      const ty = clamp(cell.y - 0.12, 0.1, height - 0.9);
-      const tKey = `${activeDeck}:${targetRoom.id}:${cell.x},${cell.y}`;
+      const cell = pickRoomCell(targetRoom, agent?.gx, agent?.gy);
+      const tx = clamp(cell.x + (Math.random() - 0.5) * 0.4, 0.1, width - 0.9);
+      const ty = clamp(cell.y + (Math.random() - 0.5) * 0.4, 0.1, height - 0.9);
+      const tKey = `${targetRoom.z}:${targetRoom.id}`;
 
       if (!agent) {
+        // Spawn at gangway on the station deck (or a soft offset) — never parked on cells[0].
+        const spawnX = clamp(gw.x + ((this.crewById.size % 3) - 1) * 0.35, 0.1, width - 0.9);
+        const spawnY = clamp(gw.y + ((this.crewById.size % 5) - 2) * 0.2, 0.1, height - 0.9);
         agent = {
           staffId: member.id,
           role: member.role,
-          gx: tx,
-          gy: ty,
+          z: targetRoom.z,
+          gx: spawnX,
+          gy: spawnY,
           targetX: tx,
           targetY: ty,
           path: [],
-          lastTargetKey: tKey,
-          commitRoomId: targetRoom.id,
+          lastTargetKey: '',
+          commitRoomId: null,
+          waitSec: 0,
+          wanderLeft: 0,
+          hkCycleIndex: 0,
           phaseOffset: this.crewById.size * 1.7,
         };
         this.crewById.set(member.id, agent);
+        this.commitCrewToRoom(agent, targetRoom, cell.x, cell.y, tx, ty, tKey, findPath, true);
       } else {
+        agent.role = member.role;
+        if (agent.waitSec > 0) agent.waitSec -= dt;
+
         const enRoute = agent.path.length > 0;
         const atDest =
-          !enRoute &&
-          Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) <= 0.08;
+          !enRoute && Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) <= 0.08;
         const roomChanged = agent.commitRoomId !== targetRoom.id;
-        // Finish the current path before accepting a new room (kills vibrate/oscillate).
-        const canRepath =
-          agent.lastTargetKey !== tKey && (!enRoute || atDest || !agent.commitRoomId);
-        if (canRepath && (roomChanged || !enRoute)) {
-          agent.lastTargetKey = tKey;
-          agent.commitRoomId = targetRoom.id;
-          agent.targetX = tx;
-          agent.targetY = ty;
-          agent.path = findPath
-            ? findPath(agent.gx, agent.gy, cell.x, cell.y, activeDeck).map((pt, idx, arr) =>
-                idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
-              )
-            : [{ x: tx, y: ty }];
+
+        if (agent.waitSec <= 0 && canRepathCrew(agent, tKey, enRoute, atDest, roomChanged)) {
+          // New station (or first commit) — path there before any wander.
+          this.commitCrewToRoom(agent, targetRoom, cell.x, cell.y, tx, ty, tKey, findPath, true);
+        } else if (agent.waitSec <= 0 && atDest && agent.path.length === 0) {
+          // Dwelling finished (or just arrived with wait already consumed) — wander / HK cycle.
+          this.continueCrewIdleOrWander(agent, member, targetRoom, snap, width, height, findPath);
         }
       }
 
-      const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };
-      const dx = wp.x - agent.gx;
-      const dy = wp.y - agent.gy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 0.06) {
-        const step = Math.min(dist, 1.9 * dt);
-        agent.gx += (dx / dist) * step;
-        agent.gy += (dy / dist) * step;
-      } else if (agent.path.length > 0) {
-        agent.path.shift();
-      }
+      if (agent.waitSec > 0) continue;
+
+      this.stepAlongPath(agent, CREW_SPEED * dt, () => {
+        agent!.waitSec = crewIdleSeconds(member.role);
+        if (agent!.wanderLeft <= 0) {
+          agent!.wanderLeft =
+            CREW_ROOM_WANDER_MIN +
+            Math.floor(Math.random() * (CREW_ROOM_WANDER_MAX - CREW_ROOM_WANDER_MIN + 1));
+        }
+      });
     }
 
     for (const id of [...this.crewById.keys()]) {
@@ -370,6 +455,230 @@ export class ShipAgents {
     }
   }
 
+  /**
+   * Resolve the room a crew NPC should occupy for draw + pathing.
+   * Prefer sim activeRoomId, then manual assignments (HK cycles the list),
+   * then eligible stations / crew cabin so cooks & dealers still appear in drydock.
+   */
+  private resolveCrewStation(member: StaffMember, snap: SimSnapshot): RoomInstance | undefined {
+    if (member.activeRoomId) {
+      const active = snap.rooms.find((r) => r.id === member.activeRoomId);
+      if (active && active.cells.length > 0) return active;
+    }
+
+    const assigned = getAssignedRoomIds(member)
+      .map((id) => snap.rooms.find((r) => r.id === id))
+      .filter((r): r is RoomInstance => Boolean(r && r.cells.length > 0));
+
+    if (
+      (member.role === 'housekeeping' || member.role === 'janitor') &&
+      assigned.length > 0
+    ) {
+      const agent = this.crewById.get(member.id);
+      const idx = agent ? agent.hkCycleIndex % assigned.length : 0;
+      return assigned[idx] ?? assigned[0];
+    }
+    if (assigned.length > 0) return assigned[0];
+
+    const eligible = getEligibleRoomsForRole(member.role, snap.rooms).filter((r) => r.cells.length > 0);
+    if (eligible.length > 0) {
+      // Prefer rooms on the currently viewed deck so drydock staff are visible.
+      const onView = eligible.filter((r) => r.z === this.activeDeck);
+      return (onView[0] ?? eligible[0])!;
+    }
+
+    const cabins = snap.rooms.filter((r) => r.typeId === 'staff_cabin' && r.cells.length > 0);
+    if (cabins.length > 0) {
+      const onView = cabins.filter((r) => r.z === this.activeDeck);
+      return onView[0] ?? cabins[0];
+    }
+    return undefined;
+  }
+
+  private commitCrewToRoom(
+    agent: CrewAgent,
+    room: RoomInstance,
+    cellX: number,
+    cellY: number,
+    tx: number,
+    ty: number,
+    tKey: string,
+    findPath: TilePathFinder | undefined,
+    resetWander: boolean
+  ): void {
+    agent.lastTargetKey = tKey;
+    agent.commitRoomId = room.id;
+    agent.z = room.z;
+    agent.targetX = tx;
+    agent.targetY = ty;
+    agent.waitSec = 0;
+    if (resetWander) {
+      agent.wanderLeft =
+        CREW_ROOM_WANDER_MIN +
+        Math.floor(Math.random() * (CREW_ROOM_WANDER_MAX - CREW_ROOM_WANDER_MIN + 1));
+    }
+    agent.path = findPath
+      ? findPath(agent.gx, agent.gy, cellX, cellY, room.z).map((pt, idx, arr) =>
+          idx === arr.length - 1 ? { x: tx, y: ty } : { x: pt.x, y: pt.y }
+        )
+      : [{ x: tx, y: ty }];
+    // Same-tile / empty path → already there; dwell immediately.
+    if (agent.path.length === 0) {
+      agent.gx = tx;
+      agent.gy = ty;
+      agent.waitSec = crewIdleSeconds(agent.role);
+    }
+  }
+
+  private continueCrewIdleOrWander(
+    agent: CrewAgent,
+    member: StaffMember,
+    targetRoom: RoomInstance,
+    snap: SimSnapshot,
+    width: number,
+    height: number,
+    findPath: TilePathFinder | undefined
+  ): void {
+    // Housekeeping with multi-room coverage and no sticky activeRoomId: after finishing
+    // wanders in one cabin, advance to the next assigned cabin so they path between rooms.
+    if (member.role === 'housekeeping' && !member.activeRoomId) {
+      const ids = getAssignedRoomIds(member).filter((id) =>
+        snap.rooms.some((r) => r.id === id && r.cells.length > 0)
+      );
+      if (ids.length > 1 && agent.wanderLeft <= 0) {
+        agent.hkCycleIndex = (agent.hkCycleIndex + 1) % ids.length;
+        agent.lastTargetKey = '';
+        agent.commitRoomId = null;
+        agent.wanderLeft =
+          CREW_ROOM_WANDER_MIN +
+          Math.floor(Math.random() * (CREW_ROOM_WANDER_MAX - CREW_ROOM_WANDER_MIN + 1));
+        return;
+      }
+    }
+
+    if (agent.wanderLeft > 0 && targetRoom.cells.length > 0) {
+      agent.wanderLeft -= 1;
+      this.setAgentPathToRoomCell(agent, targetRoom, width, height, findPath);
+      return;
+    }
+
+    // Restart wander loop inside the committed room (cleaning feel / pacing).
+    agent.wanderLeft =
+      CREW_ROOM_WANDER_MIN +
+      Math.floor(Math.random() * (CREW_ROOM_WANDER_MAX - CREW_ROOM_WANDER_MIN + 1));
+    this.setAgentPathToRoomCell(agent, targetRoom, width, height, findPath);
+  }
+
+  private setAgentPathToRoomCell(
+    agent: { gx: number; gy: number; z: number; targetX: number; targetY: number; path: { x: number; y: number }[] },
+    room: RoomInstance,
+    width: number,
+    height: number,
+    findPath: TilePathFinder | undefined
+  ): void {
+    const cell = pickRoomCell(room, agent.gx, agent.gy);
+    const tx = clamp(cell.x + (Math.random() - 0.5) * 0.45, 0.1, width - 0.9);
+    const ty = clamp(cell.y + (Math.random() - 0.5) * 0.45, 0.1, height - 0.9);
+    agent.targetX = tx;
+    agent.targetY = ty;
+    agent.z = room.z;
+    this.applyPath(agent, cell.x, cell.y, findPath);
+  }
+
+  private applyPath(
+    agent: { gx: number; gy: number; z: number; targetX: number; targetY: number; path: { x: number; y: number }[] },
+    tileX: number,
+    tileY: number,
+    findPath: TilePathFinder | undefined
+  ): void {
+    if (findPath) {
+      const tiles = findPath(agent.gx, agent.gy, tileX, tileY, agent.z);
+      if (tiles.length === 0) {
+        // Unreachable — stay put rather than clip through walls.
+        agent.path = [];
+        return;
+      }
+      agent.path = tiles.map((pt, idx) =>
+        idx === tiles.length - 1 ? { x: agent.targetX, y: agent.targetY } : { x: pt.x, y: pt.y }
+      );
+    } else {
+      agent.path = [{ x: agent.targetX, y: agent.targetY }];
+    }
+  }
+
+  private stepAlongPath(
+    agent: { gx: number; gy: number; targetX: number; targetY: number; path: { x: number; y: number }[] },
+    stepBudget: number,
+    onArrive: () => void
+  ): void {
+    const wp = agent.path.length > 0 ? agent.path[0] : { x: agent.targetX, y: agent.targetY };
+    const dx = wp.x - agent.gx;
+    const dy = wp.y - agent.gy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.08) {
+      agent.gx = wp.x;
+      agent.gy = wp.y;
+      if (agent.path.length > 0) agent.path.shift();
+      if (agent.path.length === 0) onArrive();
+    } else {
+      const step = Math.min(dist, stepBudget);
+      agent.gx += (dx / dist) * step;
+      agent.gy += (dy / dist) * step;
+    }
+  }
 }
 
-function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, value)); }
+function canRepathCrew(
+  agent: CrewAgent,
+  tKey: string,
+  enRoute: boolean,
+  atDest: boolean,
+  roomChanged: boolean
+): boolean {
+  if (agent.lastTargetKey === tKey) return false;
+  // Finish the current path / dwell before accepting a new room (kills vibrate/oscillate).
+  if (enRoute && agent.commitRoomId && !roomChanged) return false;
+  if (enRoute && !atDest && agent.commitRoomId && roomChanged) {
+    // Allow room switch only when idle/arrived — commit blocks mid-path thrash.
+    return false;
+  }
+  return !enRoute || atDest || !agent.commitRoomId;
+}
+
+function crewIdleSeconds(role: StaffRole): number {
+  if (role === 'housekeeping') return 2.4 + Math.random() * 1.8;
+  if (role === 'janitor') return 1.8 + Math.random() * 1.4;
+  if (role === 'mechanic') return 1.6 + Math.random() * 1.2;
+  return 1.3 + Math.random() * 1.6;
+}
+
+/** Prefer a cell away from the agent's current tile so wander is visible. */
+function pickRoomCell(
+  room: RoomInstance,
+  fromX?: number,
+  fromY?: number
+): { x: number; y: number } {
+  const cells = room.cells;
+  if (cells.length === 1) return cells[0];
+  if (fromX == null || fromY == null) {
+    return cells[Math.floor(Math.random() * cells.length)];
+  }
+  let best = cells[0];
+  let bestScore = -1;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    const dist = Math.hypot(c.x + 0.5 - fromX, c.y + 0.5 - fromY);
+    const score = dist + Math.random() * 0.35;
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  // Occasionally still pick purely random for variety.
+  if (Math.random() < 0.25) return cells[Math.floor(Math.random() * cells.length)];
+  return best;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}

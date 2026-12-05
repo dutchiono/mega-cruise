@@ -244,7 +244,7 @@ export class ShipRenderer {
     this.assets.batch(this.walls);
   }
 
-  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false): void {
+  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5): void {
     const horizontal = segment.edge === 0 || segment.edge === 2;
     const x = segment.x + (segment.edge === 1 ? 0.5 : segment.edge === 3 ? -0.5 : 0);
     const z = segment.y + (segment.edge === 2 ? 0.5 : segment.edge === 0 ? -0.5 : 0);
@@ -263,7 +263,7 @@ export class ShipRenderer {
       a.box(group, 0, 0.075, 0.049, 1.02, 0.1, 0.018, 0x567875);
     }
     if (ghost) group.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.material = this.transparent(0x70d5c5, 0.48);
+      if (object instanceof THREE.Mesh) object.material = this.transparent(ghostColor, 0.52);
     });
   }
 
@@ -329,13 +329,25 @@ export class ShipRenderer {
     }
   }
 
-  highlight(cells: HighlightCell[], walls: EdgeCell[] = [], door = false,
-    placements: PlacementPreview[] = [], doors: EdgeCell[] = []): void {
+  /**
+   * Build / wall / door / demolish / paste preview.
+   * 4th arg is either demolish (boolean) from Clear tool, or placement furniture ghosts from #17 rotation.
+   */
+  highlight(
+    cells: HighlightCell[],
+    walls: EdgeCell[] = [],
+    door = false,
+    demolishOrPlacements: boolean | PlacementPreview[] = false,
+    doors: EdgeCell[] = []
+  ): void {
     this.assets.clear(this.preview);
     this.preview.position.y = this.elevation;
     for (const cell of cells) this.cell(this.preview, cell.x, cell.y, cell.color, 0.4, 0.065);
-    for (const wall of walls) this.wall(this.preview, wall, door, true);
-    for (const segment of doors) this.wall(this.preview, segment, true, true);
+    const demolish = demolishOrPlacements === true;
+    const placements = Array.isArray(demolishOrPlacements) ? demolishOrPlacements : [];
+    const ghostColor = demolish ? 0xf27765 : 0x70d5c5;
+    for (const wall of walls) this.wall(this.preview, wall, door, true, ghostColor);
+    for (const segment of doors) this.wall(this.preview, segment, true, true, ghostColor);
     if (placements.length) {
       const furniture = new THREE.Group();
       for (const placement of placements) {

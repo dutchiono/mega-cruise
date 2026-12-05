@@ -264,6 +264,15 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .ops-metric.short strong { color: var(--warn); }
 .ops-metric.critical { border-color: #963f4c; background: #351b22; }
 .ops-metric.critical strong { color: #ff8b98; }
+/* Ops satisfaction tiers (Food / Entertainment / Hygiene). */
+.ops-metric.nonexistent { border-color: #963f4c; background: #351b22; }
+.ops-metric.nonexistent strong { color: #ff8b98; }
+.ops-metric.lacking { border-color: #956322; background: #332716; }
+.ops-metric.lacking strong { color: var(--warn); }
+.ops-metric.sufficient { border-color: #347858; background: #142f24; }
+.ops-metric.sufficient strong { color: #6bcf8e; }
+.ops-metric.abundant { border-color: #1f8f8a; background: #123532; }
+.ops-metric.abundant strong { color: #4fd4c8; }
 
 .staffing-plan { margin-bottom: 10px; }
 .staffing-steps {
