@@ -10,14 +10,9 @@ export class CameraController {
   private dragStartY = 0;
   private cameraStartX = 0;
   private cameraStartY = 0;
-  private isRotating = false;
-  private rotateStartX = 0;
-  private cameraStartRotation = 0;
-  private currentRotation = 0;
   private readonly minZoom = 0.5;
   private readonly maxZoom = 2.0;
   private readonly zoomStep = 0.1;
-  private readonly rotateSpeed = 0.006;
 
   constructor(
     private readonly getCamera: () => Phaser.Cameras.Scene2D.Camera,
@@ -41,23 +36,10 @@ export class CameraController {
   }
 
   isPanning(): boolean {
-    return this.isDragging || this.isRotating;
-  }
-
-  /** Snap the isometric view back to its default orientation. */
-  resetRotation(): void {
-    this.currentRotation = 0;
-    this.getCamera().setRotation(0);
+    return this.isDragging;
   }
 
   private readonly onPointerDown = (pointer: Phaser.Input.Pointer): void => {
-    // Middle-drag orbits the whole isometric view; R resets it.
-    if (pointer.middleButtonDown()) {
-      this.isRotating = true;
-      this.rotateStartX = pointer.x;
-      this.cameraStartRotation = this.currentRotation;
-      return;
-    }
     if (!pointer.rightButtonDown()) return;
     const camera = this.getCamera();
     this.isDragging = true;
@@ -69,17 +51,9 @@ export class CameraController {
 
   private readonly onPointerUp = (): void => {
     this.isDragging = false;
-    this.isRotating = false;
   };
 
   private readonly onPointerMove = (pointer: Phaser.Input.Pointer): void => {
-    if (this.isRotating && pointer.middleButtonDown()) {
-      const camera = this.getCamera();
-      this.currentRotation =
-        this.cameraStartRotation + (pointer.x - this.rotateStartX) * this.rotateSpeed;
-      camera.setRotation(this.currentRotation);
-      return;
-    }
     if (!this.isDragging || !pointer.rightButtonDown()) return;
     const camera = this.getCamera();
     const deltaX = pointer.x - this.dragStartX;

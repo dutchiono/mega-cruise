@@ -90,11 +90,6 @@ export class ShipDeckScene extends Phaser.Scene {
   private roomRedrawAccum = 0;
   private keyAbort: AbortController | null = null;
 
-  /** Stop the browser's middle-click autoscroll while middle-drag rotates the view. */
-  private readonly preventMiddleMouse = (e: MouseEvent): void => {
-    if (e.button === 1) e.preventDefault();
-  };
-
   constructor() {
     super('ShipDeckScene');
   }
@@ -168,8 +163,6 @@ export class ShipDeckScene extends Phaser.Scene {
     // Clean default zoom framing the roomy 10×6 Coastal Bucket cleanly between Left Rail & Minimap!
     this.cameras.main.setZoom(1.08);
     this.input.mouse?.disableContextMenu();
-    this.game.canvas.addEventListener('mousedown', this.preventMiddleMouse, { passive: false });
-    this.game.canvas.addEventListener('auxclick', this.preventMiddleMouse, { passive: false });
 
     this.cameraController = new CameraController(
       () => this.cameras.main,
@@ -282,8 +275,6 @@ export class ShipDeckScene extends Phaser.Scene {
     this.input?.off('pointerup', this.onPointerUp);
     this.input?.off('pointermove', this.onPointerMove);
     this.scale?.off('resize', this.onResize);
-    this.game?.canvas?.removeEventListener('mousedown', this.preventMiddleMouse);
-    this.game?.canvas?.removeEventListener('auxclick', this.preventMiddleMouse);
   };
 
   private readonly onResize = (): void => {
@@ -326,10 +317,6 @@ export class ShipDeckScene extends Phaser.Scene {
           this.stepDeck(-1);
         } else if (key === 'e' || e.key === 'PageUp') {
           this.stepDeck(1);
-        } else if (key === 'r') {
-          // Reset a middle-mouse view rotation without moving the camera.
-          this.cameraController.resetRotation();
-          this.hud.showToast('View rotation reset.', 'ok');
         } else if (key === 'escape') {
           if (this.wallStart) {
             this.cancelWallPlacement();
