@@ -14,9 +14,11 @@ function fixture(width = 10, height = 6) {
     sign: new THREE.MeshStandardMaterial(), lamp: new THREE.MeshStandardMaterial(), glow: new THREE.MeshBasicMaterial(),
   };
   const layout = createDrydockLayout(width, height), front = layout.back + 3.1;
-  buildPier9Hangar(root, assets, materials, layout.left, layout.right, front, 2.35);
+  // Test the complete authored model; the yard renderer fits it to the compact quay.
+  const authoredRight = Math.max(32, width + 20);
+  buildPier9Hangar(root, assets, materials, layout.left, authoredRight, front, 2.35);
   root.updateMatrixWorld(true);
-  return { root, materials, layout, front, dispose: () => {
+  return { root, materials, layout, authoredRight, front, dispose: () => {
     assets.clear(root); assets.dispose(); Object.values(materials).forEach(m => m.dispose());
   } };
 }
@@ -27,9 +29,9 @@ function hit(root: THREE.Object3D, origin: number[], direction: number[], far: n
 }
 
 test('hangar encloses both curved ends and the rear, with unobstructed clerestory glazing', () => {
-  const { root, materials, layout, front, dispose } = fixture();
+  const { root, materials, layout, authoredRight, front, dispose } = fixture();
   try {
-    for (const [side, direction] of [[layout.left, 1], [layout.right, -1]]) {
+    for (const [side, direction] of [[layout.left, 1], [authoredRight, -1]]) {
       for (const y of [3.5, 5.4, 6.1, 6.8, 7.5, 8.1]) {
         expect(hit(root, [side - direction * 1.5, y, front + 4.4], [direction, 0, 0], 1.8), `Missing side at ${side}, ${y}`).toBeTruthy();
       }
@@ -48,7 +50,7 @@ test('hangar encloses both curved ends and the rear, with unobstructed clerestor
 });
 
 test('workshop entrances open into a real interior while service doors and roof stay closed', () => {
-  const { root, layout, front, dispose } = fixture();
+  const { root, layout, authoredRight, front, dispose } = fixture();
   try {
     for (const x of [-5.5, -1.5, 2.5]) {
       expect(hit(root, [x, 4.8, front - 0.5], [0, 0, 1], 1)).toBeUndefined();
@@ -58,7 +60,7 @@ test('workshop entrances open into a real interior while service doors and roof 
     }
     expect(hit(root, [27, 4.2, front - 0.5], [0, 0, 1], 1)).toBeTruthy();
     expect(hit(root, [22.7, 4.2, front - 0.5], [0, 0, 1], 1)).toBeTruthy();
-    for (let x = layout.left + 0.5; x < layout.right; x += 2) {
+    for (let x = layout.left + 0.5; x < authoredRight; x += 2) {
       for (const dz of [0.5, 3.5, 4.8, 7.8]) expect(hit(root, [x, 10, front + dz], [0, -1, 0], 3.2)).toBeTruthy();
     }
   } finally { dispose(); }
@@ -68,11 +70,11 @@ test('every vessel gets finite, batched hangar geometry behind the basin and rel
   for (const vessel of Object.values(VESSEL_CLASSES)) for (const [w, h] of [
     [vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight],
   ]) {
-    const { root, layout, dispose } = fixture(w, h);
+    const { root, layout, authoredRight, dispose } = fixture(w, h);
     try {
       const bounds = new THREE.Box3().setFromObject(root);
       expect(bounds.min.z).toBeGreaterThan(layout.back);
-      expect(bounds.max.x).toBeGreaterThanOrEqual(layout.right);
+      expect(bounds.max.x).toBeGreaterThanOrEqual(authoredRight);
       const geometries: THREE.BufferGeometry[] = [];
       let triangles = 0;
       root.traverse(object => {

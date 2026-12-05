@@ -6,6 +6,7 @@
 
 - Curved 3D hull, stacked deck cutaways, furnished rooms, real shadows, animated ocean and dock, and instanced walking passengers and crew.
 - Modeled Pier 9 drydock: two enclosed repair basins, continuous port land, a central quay, and two entrance locks with paired inner/outer gates and flooded chambers. Keel supports, warehouse workshops, yellow access stairs, work lights, and repair equipment surround the playable ship. Sailing restores the ocean; arrivals use the mooring pier.
+- Compact repair basins and smaller hangar/yard details make the unchanged ship more prominent. Both entrance locks retain their original dimensions and positions, and the hull supports retain their original alignment.
 - Complete Pier 9 hangar: enclosed curved ends, corrugated barrel roof, skylights and clerestory windows, structural frames, three furnished workshop bays, roller and personnel doors, a five-tonne gantry crane, engine repair equipment, utilities, drainage, and a rear compressor apron. Static geometry is batched by material and rebuilt for hull refits.
 - Raycast construction grid, drag-to-zone rooms, two-click walls, doors, hover/select, and demolition.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `V` to reset the view.

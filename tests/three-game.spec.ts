@@ -528,3 +528,26 @@ test('drydock land leaves both basins and full-length lock channels clear for ev
     }
   }
 });
+
+test('compact drydock preserves the original locks and fits every unchanged ship footprint', () => {
+  // Recorded lock anchors for the base and maximum size of each existing vessel.
+  for (const [width, height, outerX, secondCenter] of [
+    [10, 6, -26, -29], [12, 7, -26, -29], [12, 8, -26, -31], [14, 9, -28, -33],
+    [16, 10, -30, -35], [18, 11, -32, -37], [20, 12, -34, -39], [22, 13, -36, -41],
+  ]) {
+    const layout = createDrydockLayout(width, height);
+    expect(layout.locks).toEqual([
+      { centerZ: (height - 1) / 2, width: height + 5, outerX, innerX: -8 },
+      { centerZ: secondCenter, width: height + 5, outerX, innerX: -8 },
+    ]);
+    const [basin] = layout.basins;
+    expect(basin.minX).toBeLessThan(-2);
+    expect(basin.maxX).toBeGreaterThan(width + 2);
+    expect(basin.minZ).toBeLessThan(-2);
+    expect(basin.maxZ).toBeGreaterThan(height + 2);
+    const area = layout.basins.reduce((total, rect) => total + (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ), 0);
+    const previousArea = (Math.max(32, width + 20) + 8)
+      * (height + 5.6 + Math.max(12, height + 5) + Math.max(24, height * 2 + 10));
+    expect(area).toBeLessThan(previousArea * 0.5);
+  }
+});
