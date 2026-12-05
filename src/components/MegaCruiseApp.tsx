@@ -92,7 +92,7 @@ export function MegaCruiseApp() {
             id="top-btn-voyage"
             title="Route: Ports of Call & Cruise Length"
           >
-            <HudIcon name="port" /><span id="top-route-pill">PortMiami</span>
+            <HudIcon name="port" /><span id="top-route-pill">Bait Bay</span>
             <span className="caret">▾</span>
           </button>
           <button
