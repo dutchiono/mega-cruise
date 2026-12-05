@@ -302,7 +302,8 @@ export class ShipAgents {
     for (const member of snap.staff) {
       const roomId =
         member.activeRoomId ??
-        (member.role === 'housekeeping' && member.assignedRoomIds?.length
+        ((member.role === 'housekeeping' || member.role === 'janitor') &&
+        member.assignedRoomIds?.length
           ? member.assignedRoomIds[0]
           : member.assignedRoomId);
       // Stay on the staff member's assigned deck — never fall back onto rooms on the viewed Z.

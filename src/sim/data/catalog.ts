@@ -188,11 +188,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     healthRelief: 0.2,
     happinessBonus: 0,
     spendPerGuest: 0,
-    messRate: 1.0,
+    messRate: 0,
     requiredTier: 1,
-    preferredRole: 'janitor',
     description:
-      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires!',
+      'Crew housing (min 2 cells): 1 bunk per 2 cells (floor — 2→1, 3→1, 4→2). Bigger Crew Cabins = more hires! No dirt — crew keep their own bunks.',
     chaosHint: 'Unlocks below-deck crew gossip & bunk drama.',
   },
   snack: {
@@ -883,6 +882,12 @@ export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
   deluxe_cabin: 4,
 };
 
+/**
+ * Janitor coverage budget in floor cells (not room-type weight).
+ * One hire covers e.g. a 4×5 restaurant or ten 1-cell toilets.
+ */
+export const JANITOR_CELL_BUDGET = 20;
+
 /** Ideal footprint (cells) for soft cabin size-fit hints. */
 export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
   bunk: 1,
@@ -899,7 +904,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerLeg: 150,
     requiredTier: 1,
-    perkSummary: 'Toilets & utility only — unclogs heads and keeps plumbing fresh. Station for +30%!',
+    perkSummary: `Food, entertainment & utility (incl. toilets): cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
   },
   housekeeping: {
     label: 'Housekeeping',

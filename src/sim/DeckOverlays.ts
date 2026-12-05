@@ -124,6 +124,8 @@ export function computeDeckOverlayData(
   const stinkQueue: { x: number; y: number; val: number }[] = [];
 
   for (const r of roomsOnDeck) {
+    // Crew cabins never generate dirt / odor.
+    if (r.typeId === 'staff_cabin') continue;
     let emit = 0;
     if (r.typeId === 'toilet') {
       emit = r.broken ? 95 : r.cleanliness < 55 ? 62 : 26;

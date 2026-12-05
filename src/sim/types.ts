@@ -294,11 +294,12 @@ export interface StaffMember {
   wagePerLeg: number;
   /**
    * Primary manual station (single-room roles). Null = Auto / Unassigned.
-   * Housekeeping also mirrors the first of `assignedRoomIds`.
+   * Housekeeping / Janitor also mirror the first of `assignedRoomIds`.
    */
   assignedRoomId: string | null;
   /**
-   * Housekeeping multi-room stations (weight budget). Other roles keep at most one id here.
+   * Multi-room stations for Housekeeping (cabin weight budget) and Janitor
+   * (cell budget). Other roles keep at most one id here.
    */
   assignedRoomIds: string[];
   /** Current room being serviced (manual or auto-dispatched). */
