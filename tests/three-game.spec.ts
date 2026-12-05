@@ -132,16 +132,18 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await page.locator('[data-hire-role="housekeeping"]').click();
   await expect(page.locator('#top-crew-pill')).toContainText('1/2');
   await page.keyboard.press('Escape');
+  // Drydock-only dismissible tracker (#17); hidden while sailing (#15 owns planner route).
+  await expect(page.locator('#voyage-tracker')).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 4, y: 4 } });
   await expect(page.locator('#voyage-tracker')).toBeHidden();
   await page.locator('#btn-sail').click();
   await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dismiss voyage tracker' })).toBeHidden();
+  await expect(page.locator('#voyage-tracker')).toBeHidden();
+  await expect(page.locator('#btn-flip-view')).toHaveCount(0);
   await expect(page.locator('#top-passengers')).toContainText('1/');
   await page.keyboard.press('Space');
   await expect(page.locator('#btn-speed-0')).toHaveClass(/active/);
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
+  await expect(page.locator('#voyage-tracker')).toBeHidden();
   await page.keyboard.press('2');
   await expect(page.locator('#btn-speed-2')).toHaveClass(/active/);
   await page.locator('#btn-return-now').click();
@@ -152,8 +154,7 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await page.getByRole('button', { name: 'Dismiss voyage tracker' }).click({ position: { x: 28, y: 28 } });
   await expect(page.locator('#voyage-tracker')).toBeHidden();
   await page.locator('#btn-sail').click();
-  await expect(page.locator('#voyage-tracker')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dismiss voyage tracker' })).toBeHidden();
+  await expect(page.locator('#voyage-tracker')).toBeHidden();
 });
 
 test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a single usable canvas', async ({ page }) => {
