@@ -97,6 +97,7 @@ export class SimHud {
   private selectedBuildRoom: RoomTypeId = 'bunk';
 
   private lastSnap: SimSnapshot | null = null;
+  private expandedCrew = new Set<string>();
   private lastDrawerSig = '';
   private lastLeftRailSig = '';
   private lastMinimapSig = '';
@@ -362,6 +363,7 @@ export class SimHud {
       tech: snap.unlockedTech,
       ms: snap.milestones.filter((m) => m.completed).length,
       staff: snap.staff.map((s) => `${s.id}:${s.assignedRoomId}:${s.activeRoomId}:${s.tipsEarned}`),
+      expandedCrew: [...this.expandedCrew].sort(),
       rooms: snap.rooms.map((r) => `${r.id}:${r.typeId}:${r.code}:${r.cells.length}:${r.broken ? 1 : 0}`),
       logTop: snap.logs[0]?.id ?? 0,
     });
@@ -1601,15 +1603,20 @@ export class SimHud {
                               })
                               .join('')}
                           </div>`;
+                    const expanded = this.expandedCrew.has(m.id);
                     return `
-                      <div class="pos-person">
+                      <div class="pos-person ${expanded ? 'expanded' : ''}">
                         <div class="pos-person-head">
-                          <span class="pos-person-name">${m.name}</span>
-                          ${badge}
-                          ${m.tipsEarned > 0 ? `<span class="tip-badge">Tips: $${m.tipsEarned}</span>` : ''}
+                          <button type="button" class="pos-person-toggle" data-toggle-crew="${m.id}" aria-expanded="${expanded}">
+                            <span class="pos-person-name">${m.name}</span>
+                            ${badge}
+                            ${m.tipsEarned > 0 ? `<span class="tip-badge">Tips: $${m.tipsEarned}</span>` : ''}
+                            <span class="pos-person-action">${assignedIds.length > 0 ? 'Change' : 'Station'}</span>
+                            <span class="pos-caret">${expanded ? '▴' : '▾'}</span>
+                          </button>
                           <button type="button" class="crew-release" data-fire-staff="${m.id}" title="Release ${m.name}">✕</button>
                         </div>
-                        <div class="pos-person-station">${chips}</div>
+                        ${expanded ? `<div class="pos-person-station">${chips}</div>` : ''}
                       </div>`;
                   })
                   .join('');
@@ -1637,7 +1644,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Crew Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Each position lists its crew. Tap eligible room chips to station someone (+30%); housekeeping multi-selects cabins until weight is spent.'}</p>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per 2 cells) in 🛏 Cabins to hire more.' : 'Tap a crew member to open their stationing options (+30%); housekeeping multi-selects cabins until weight is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1929,6 +1936,16 @@ export class SimHud {
 
     container.querySelectorAll<HTMLElement>('[data-fire-staff]').forEach((btn) => {
       btn.addEventListener('click', () => this.sim.fireStaff(btn.dataset.fireStaff!));
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-toggle-crew]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const staffId = btn.dataset.toggleCrew!;
+        if (this.expandedCrew.has(staffId)) this.expandedCrew.delete(staffId);
+        else this.expandedCrew.add(staffId);
+        this.lastDrawerSig = '';
+        if (this.lastSnap) this.render(this.lastSnap);
+      });
     });
 
     const onPortToggle = (portId: string) => {

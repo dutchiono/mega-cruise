@@ -1174,12 +1174,40 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.03);
 }
+.pos-person.expanded { background: rgba(78, 128, 176, 0.14); }
 .pos-person-head {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
 }
+.pos-person-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pos-person-toggle:hover .pos-person-name { color: var(--accent); }
+.pos-person-action {
+  margin-left: auto;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.pos-caret {
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+.pos-person.expanded .pos-caret { color: var(--accent); }
 .pos-person-name {
   font-size: 0.72rem;
   font-weight: 700;
@@ -1189,7 +1217,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 0.56rem;
   padding: 1px 5px;
 }
-.pos-person-head .crew-release { margin-left: auto; }
+.pos-person-head .crew-release { margin-left: 0; flex: none; }
 .pos-person-station { min-width: 0; }
 .pos-person-station .assign-hint {
   margin-top: 0;
